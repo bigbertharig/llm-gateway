@@ -42,7 +42,7 @@ for the local service; the existing Pi default remains for compatibility. Harnes
 this API and knows neither the conversation database nor the service-control implementation.
 
 When local Coding uses Harness, Gateway links each completed turn to the previous
-Harness run in that conversation. Harness reconstructs the completed conversation within the selected model context window; Gateway
+Harness run in that conversation. Harness reconstructs the completed conversation and applies the conversation compaction policy within the selected model context window; Gateway
 records the run ID and its final-edit verification status in Coding activity. A
 failed turn can reuse its request ID safely. Unlinked runs still work independently.
 
@@ -100,3 +100,15 @@ Gateway restart, second inference, and unload passed through the owner API. Rest
 Gateway preserved the independent controller process and model lease. Conversation
 counts and the saved usage-limit continuation were unchanged. Site service units,
 rollback source and full receipts belong in the deployment's external operations folder.
+
+
+Local Chat and direct local Coding now use a durable conversation checkpoint when
+their saved text approaches the selected model context window. The checkpoint
+summarizes older complete exchanges, retains recent messages, keeps the original
+transcript in Gateway's message store, and appears in the conversation timeline.
+Coding routed through Harness uses the same conversation policy there. Only the
+tool grants differ: Chat exposes search/public sources by request; Coding exposes
+the selected workspace. Standalone Harness task agents use a later compaction
+trigger and still recover when a task fills its context. Shared-KV chats retain
+their separate live-KV handoff path: a separate summary request would mutate
+that cache, so they do not yet use this checkpoint mechanism.

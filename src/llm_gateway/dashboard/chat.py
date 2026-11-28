@@ -463,6 +463,40 @@ def context_history(messages: list[dict], context_length: int | None, max_chars:
     return list(reversed(kept))
 
 
+def active_context(messages: list[dict], checkpoint: dict | None) -> list[dict]:
+    """Project the immutable transcript through the latest durable summary."""
+    if not checkpoint:
+        return list(messages)
+    through = checkpoint["through_message_id"]
+    return ([{"id": through, "role": "assistant", "content": checkpoint["summary"]}] +
+            [item for item in messages if item["id"] > through])
+
+
+def context_checkpoint_cut(messages: list[dict], context_length: int | None,
+                           output_tokens: int = 768, incoming_text: str = '') -> int | None:
+    """Select an old whole-exchange prefix when main-chat context is pressured."""
+    if not isinstance(context_length, int) or context_length <= 0 or len(messages) < 5:
+        return None
+    def cost(item):
+        return (len(_message_content(item).encode("utf-8")) + 2) // 3 + 16
+    used = sum(cost(item) for item in messages)
+    reserve = output_tokens + max(256, context_length // 20) + (len(incoming_text.encode('utf-8')) + 2) // 3
+    if used + reserve <= int(context_length * 0.8):
+        return None
+    keep_budget = max(256, int(context_length * 0.12))
+    tail_cost, cut = 0, len(messages)
+    for index in range(len(messages) - 1, -1, -1):
+        item_cost = cost(messages[index])
+        if tail_cost and tail_cost + item_cost > keep_budget:
+            break
+        tail_cost += item_cost
+        cut = index
+    # End the summarized span on an assistant response, preserving pairs.
+    while cut > 0 and messages[cut - 1]["role"] != "assistant":
+        cut -= 1
+    return cut if cut > 0 and isinstance(messages[cut - 1].get("id"), int) else None
+
+
 def shared_history_handoff(messages: list[dict], context_length: int | None) -> str:
     """Replay saved text when a shared KV chat gets a fresh context."""
     kept = context_history(messages, context_length, max_chars=64000)
@@ -521,6 +555,13 @@ class ChatStore:
                     FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, id);
+                CREATE TABLE IF NOT EXISTS context_checkpoints (
+                    conversation_id TEXT PRIMARY KEY, through_message_id INTEGER NOT NULL,
+                    model TEXT NOT NULL, summary TEXT NOT NULL, usage TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS conversation_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
                     type TEXT NOT NULL CHECK(type IN ('compacted')),
@@ -668,6 +709,36 @@ class ChatStore:
             db.execute("INSERT INTO conversations (id,title,model,created_at,updated_at,provider,cwd,mode) "
                        "VALUES (?,?,?,?,?,?,?,?)", (cid, "New conversation", model, now, now, provider, cwd, mode))
         return self.get(cid)
+
+    def context_checkpoint(self, cid: str) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM context_checkpoints WHERE conversation_id=?",
+                             (cid,)).fetchone()
+        return dict(row) if row else None
+
+    def save_context_checkpoint(self, cid: str, through_id: int, model: str,
+                                summary: str, usage: dict) -> None:
+        if not isinstance(summary, str) or not summary.strip():
+            raise ValueError("empty context checkpoint")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT model FROM conversations WHERE id=?", (cid,)).fetchone()
+            source = db.execute("SELECT role FROM messages WHERE conversation_id=? AND id=?",
+                                (cid, through_id)).fetchone()
+            prior = db.execute("SELECT through_message_id FROM context_checkpoints "
+                               "WHERE conversation_id=?", (cid,)).fetchone()
+            if not row or row["model"] != model or not source or source["role"] != "assistant":
+                raise ManagerError(409, "conversation changed during compaction")
+            if prior and through_id <= prior["through_message_id"]:
+                raise ManagerError(409, "compaction checkpoint did not advance")
+            db.execute("INSERT INTO context_checkpoints "
+                       "(conversation_id,through_message_id,model,summary,usage,created_at) "
+                       "VALUES (?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET "
+                       "through_message_id=excluded.through_message_id,model=excluded.model,"
+                       "summary=excluded.summary,usage=excluded.usage,created_at=excluded.created_at",
+                       (cid, through_id, model, summary, json.dumps(usage), _now()))
+            db.execute("INSERT INTO conversation_events(conversation_id,type,created_at) "
+                       "VALUES (?,'compacted',?)", (cid, _now()))
 
     def set_thread(self, cid: str, thread_id: str) -> None:
         with self._db() as db:
@@ -1948,7 +2019,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                          + ("\n\n" + file_context if files else ""))
             task = {'schema': 'harness-control/1',
                     'request_id': prior_request_id if reuse_prior else 'coding-' + request.state.local_turn_id,
-                    'prompt': objective, 'agent_type': 'coding',
+                    'prompt': objective, 'agent_type': 'coding', 'context_policy': 'conversation',
                     'conversation_id': cid,
                     'tool_profile': 'workspace_coding', 'route': route,
                     'expected_model': expected_model, 'workspace_root': str(workspace_root)}
@@ -2002,6 +2073,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 raise ManagerError(502, 'Harness run response is invalid') from exc
             activity[0]['result'] = 'completed'
             activity[0]['verification'] = receipt.get('verification')
+            if receipt.get('compaction'):
+                await asyncio.to_thread(get_store(cid).add_conversation_event, cid, 'compacted')
             if on_delta:
                 await on_delta(answer)
             await asyncio.to_thread(
@@ -2012,7 +2085,54 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 duration_ms=round((time.monotonic() - request.state.local_turn_started) * 1000))
             return {'answer': answer, 'model': model, 'harness_run_id': run_id,
                     'verification': receipt.get('verification')}
-        history = context_history(conversation["messages"], prepared.get("context_length"))
+        if model in SHARED_PROFILES:
+            # Shared-KV has its own live context; a separate summary call would
+            # mutate that instance. Its handoff path remains independent.
+            history = context_history(conversation["messages"], prepared.get("context_length"))
+        else:
+            checkpoint = get_store(cid).context_checkpoint(cid)
+            history = active_context(conversation["messages"], checkpoint)
+            incoming_text = prompt.strip() + ('\n\n' + file_context if files else '')
+            cut = context_checkpoint_cut(history, prepared.get("context_length"),
+                                         incoming_text=incoming_text)
+            if cut is not None and (not checkpoint or history[cut - 1]['id'] > checkpoint['through_message_id']):
+                old, tail = history[:cut], history[cut:]
+                transcript = "\n".join(
+                    f"{item['role'].capitalize()}: {_message_content(item)}" for item in old)
+                summary_request = json.dumps({
+                    "model": f"gpu-rig/{model}", "stream": False, "max_tokens": 1536,
+                    "messages": [
+                        {"role": "system", "content":
+                         "Summarize this conversation for exact continuation. Keep the "
+                         "current objective, corrections and obsolete values, user "
+                         "preferences, decisions, relevant files and pending work. "
+                         "Omit routine filler. Do not invent facts. Return only a "
+                         "concise summary."},
+                        {"role": "user", "content": transcript}]}).encode()
+                summary_response = await forward_inference(
+                    request, "/v1/chat/completions", summary_request, port, False, model)
+                if summary_response.status_code != 200:
+                    return summary_response
+                try:
+                    summary_packet = json.loads(summary_response.body)
+                    summary = summary_packet["choices"][0]["message"]["content"].strip()
+                    finish = summary_packet["choices"][0].get("finish_reason")
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                    raise ManagerError(502, "compaction returned no usable summary") from exc
+                if (not summary or finish == "length" or
+                        len(summary.encode("utf-8")) >= len(transcript.encode("utf-8"))):
+                    raise ManagerError(502, "compaction summary was incomplete or did not shrink")
+                get_store(cid).save_context_checkpoint(
+                    cid, old[-1]["id"], model, summary, summary_packet.get("usage") or {})
+                history = active_context(conversation["messages"],
+                                         get_store(cid).context_checkpoint(cid))
+            context_length = prepared.get("context_length")
+            if isinstance(context_length, int):
+                projected = sum((len(_message_content(item).encode("utf-8")) + 2) // 3 + 16
+                                for item in history)
+                if (projected + (len(incoming_text.encode('utf-8')) + 2) // 3 +
+                        768 + max(256, context_length // 20) > context_length):
+                    raise ManagerError(409, "conversation exceeds this model's context window")
         messages = [{"role": m["role"], "content": _message_content(m)} for m in history]
         messages.append({"role": "user", "content": prompt.strip() + ("\n\n" + file_context if files else "")})
         previous = getattr(request.state, "previous_local_turn", None) or {}

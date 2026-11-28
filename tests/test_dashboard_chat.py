@@ -21,7 +21,8 @@ from fastapi.testclient import TestClient
 from llm_gateway.dashboard.chat import (APP_SERVER_RECOVERY_PROMPT, ChatStore, _collect_stream, _compact_tool_history,
                                         _model_tool_result, _image_attachments, _file_context,
                                         _materialize_codex_attachments, _remove_codex_attachments,
-                                        context_history, shared_history_handoff, requested_page_url,
+                                        context_history, active_context, context_checkpoint_cut,
+                                        shared_history_handoff, requested_page_url,
                                         malformed_reasoning, router)
 from llm_gateway.lan_dashboard import _allowed
 from llm_gateway.orchestration_client import RigUnavailable
@@ -1241,3 +1242,84 @@ def test_local_coding_dropdown_uses_optional_harness(tmp_path, monkeypatch):
     assert (task['route'], task['expected_model'], task['workspace_root'],
             task['tool_profile']) == ('gpu-rig/local-chat', 'local-test',
                                       str(workspace), 'workspace_coding')
+
+
+def test_local_conversation_checkpoint_persists_and_replays_same_for_chat_and_coding(tmp_path):
+    store = ChatStore(tmp_path / "chat")
+    chat = store.create("local-model", mode="chat")
+    coding = store.create("local-model", mode="coding")
+    for conversation in (chat, coding):
+        cid = conversation["id"]
+        store.append_exchange(cid, 0, "local-model", "Owner was Mara.", "Noted.")
+        store.append_exchange(cid, 2, "local-model", "Correction: owner Nila.", "Nila is current.")
+        messages = store.get(cid)["messages"]
+        assert context_checkpoint_cut(messages, 4096, incoming_text="next") is None
+        store.save_context_checkpoint(cid, messages[1]["id"], "local-model",
+                                      "Owner was Mara; later corrected to Nila.", {"prompt_tokens": 80})
+        checkpoint = store.context_checkpoint(cid)
+        assert store.get(cid)['events'][-1]['type'] == 'compacted'
+        view = active_context(messages, checkpoint)
+        assert view[0]["content"].endswith("Nila.")
+        assert [row["content"] for row in view[1:]] == [
+            "Correction: owner Nila.", "Nila is current."]
+        reopened = ChatStore(tmp_path / "chat")
+        assert reopened.context_checkpoint(cid)["through_message_id"] == messages[1]["id"]
+
+
+def test_local_context_cut_keeps_recent_complete_exchange():
+    messages = [
+        {"id": index + 1, "role": "user" if index % 2 == 0 else "assistant",
+         "content": f"turn-{index} " + "x" * 800}
+        for index in range(12)]
+    cut = context_checkpoint_cut(messages, 4096, incoming_text="next")
+    assert cut is not None and cut % 2 == 0
+    assert messages[cut - 1]["role"] == "assistant"
+    assert messages[-1] in messages[cut:]
+
+
+def test_local_chat_turn_compacts_durable_history_before_inference(tmp_path, monkeypatch):
+    from fastapi.responses import Response
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    class Profiles:
+        shared = {}
+        chat_offers = {"local-chat": {"model": "local-test", "status": "active",
+                                      "use": "chat", "good_for": ["chatbot"]}}
+    class Manager:
+        async def prepare_chat_profile(self, model, **kwargs):
+            assert model == "local-chat"
+            return {"state": "ready", "port": 11434, "context_length": 4096}
+    requests = []
+    async def forward(request, path, raw, port, stream, profile_id):
+        body = json.loads(raw)
+        requests.append(body)
+        if body["messages"][0].get("role") == "system":
+            packet = {"choices": [{"finish_reason": "stop", "message": {
+                "content": "Current owner is Nila; Mara is obsolete."}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 12}}
+        else:
+            packet = {"choices": [{"finish_reason": "stop", "message": {
+                "content": "Nila."}}]}
+        return Response(json.dumps(packet), media_type="application/json")
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    app.include_router(router(Manager(), Profiles(), forward))
+    with TestClient(app) as client:
+        created = client.post("/dashboard/api/chat/conversations",
+                              json={"model": "local-chat", "mode": "chat"}).json()
+        cid = created["id"]
+        store = ChatStore(tmp_path / "chat")
+        for index in range(8):
+            prompt = ("Owner was Mara." if index == 0 else
+                      "Correction: owner Nila." if index == 1 else
+                      f"Routine note {index}: " + "x" * 1500)
+            store.append_exchange(cid, index * 2, "local-chat", prompt, "ACK")
+        response = client.post(f"/dashboard/api/chat/conversations/{cid}/turn",
+                               json={"model": "local-chat", "message": "Who is the current owner?"})
+        assert response.status_code == 200, response.text
+        assert len(requests) == 2
+        assert requests[0]["messages"][0]["role"] == "system"
+        assert any("Nila" in row["content"] for row in requests[1]["messages"])
+        checkpoint = store.context_checkpoint(cid)
+        assert checkpoint and checkpoint["summary"].startswith("Current owner")
+        assert store.get(cid)["events"][-1]["type"] == "compacted"
