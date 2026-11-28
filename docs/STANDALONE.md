@@ -110,6 +110,24 @@ Coding routed through Harness uses the same conversation policy there and may
 answer directly when no workspace tool is needed. The tabs differ in their
 tool grants: Chat exposes search/public sources by request; Coding exposes
 the selected workspace. Standalone Harness task agents use a later compaction
-trigger and still recover when a task fills its context. Shared-KV chats retain
-their separate live-KV handoff path: a separate summary request would mutate
-that cache, so they do not yet use this checkpoint mechanism.
+trigger and still recover when a task fills its context. Shared-KV chats use
+an in-place checkpoint handoff: Gateway marks the chat for reset before asking
+that same chat for a summary, commits the summary, then requests an owner-checked
+reset from Orchestration. The rig clears only that chat's KV memory while keeping
+its GPU placement and reservation. Gateway rebuilds the next turn from the
+summary and recent saved exchanges. A pending marker survives interruption and
+forces reset before the next turn can use a cache touched by a summary request.
+The original transcript remains durable. A single current request too large for
+the context still needs a shorter request or a larger placement.
+
+Live Qwen 35B acceptance on November 28 used a 16K main-chat context. At the
+fourth completed turn it held 6,679 tokens; the fifth turn checkpointed and
+continued at 3,303 tokens. The next answer recalled owner Nila, codeword
+`amber-birch-17`, and the obsolete owner Mara. A separate attached-chat reset
+kept the same GPU 1 reservation and recalled `blue-copper-29`. Receipts are
+`/home/bryan/.local/state/llm-gateway/shared_compaction_live_20261128.json`,
+`shared_attached_reset_live_20261128.json`, and
+`shared_compaction_repeat_live_20261128.json` on the Pi. A second
+near-limit checkpoint on the same main chat also succeeded and retained the
+correct owner/codeword. The token-count precondition is covered by deterministic
+tests; a simultaneous external turn during reset has not been live-induced.

@@ -106,6 +106,12 @@ class OrchestrationClient:
     async def release_chat(self, owner, expected_instance=None, expected_chat=None, *, park=False):
         return await self.call('chat.release', {'owner': owner, 'expected_instance': expected_instance, 'expected_chat': expected_chat, 'park': park})
 
+    async def compact_chat(self, owner, expected_instance, expected_chat, expected_used_tokens=None):
+        return await self.call('chat.compact', {
+            'owner': owner, 'expected_instance': expected_instance,
+            'expected_chat': expected_chat,
+            'expected_used_tokens': expected_used_tokens})
+
     async def switch_chat(self, target, owner, reset_loaded=False):
         return await self.call('chat.switch', {'target': target, 'owner': owner, 'reset_loaded': reset_loaded})
 

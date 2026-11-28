@@ -1323,3 +1323,87 @@ def test_local_chat_turn_compacts_durable_history_before_inference(tmp_path, mon
         checkpoint = store.context_checkpoint(cid)
         assert checkpoint and checkpoint["summary"].startswith("Current owner")
         assert store.get(cid)["events"][-1]["type"] == "compacted"
+
+
+def test_shared_chat_compacts_in_its_own_slot_and_recovers_pending_reset(tmp_path, monkeypatch):
+    from fastapi.responses import Response
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    class Profiles:
+        shared = {"shared-35b": {"model": "local-shared", "prefix": "shared-35b-"}}
+        chat_offers = {"shared-35b": {"model": "local-shared", "status": "active",
+                                      "use": "chat", "good_for": ["chatbot"]}}
+    class Manager:
+        def __init__(self):
+            self.used = 6500
+            self.resets = []
+        async def prepare_chat_profile(self, model, **kwargs):
+            return {"state": "ready", "route": "shared-35b-main",
+                    "chat_id": "main", "instance_id": "instance-1",
+                    "context_length": 8192, "used_tokens": self.used}
+        async def compact_chat(self, cid, instance, chat, expected_used_tokens=None):
+            assert instance == "instance-1" and chat == "main"
+            assert expected_used_tokens == self.used
+            self.resets.append(self.used)
+            self.used = 0
+            return {"chat_id": chat, "used_tokens": 0}
+    manager = Manager()
+    requests = []
+    fail_summary = [False]
+    async def shared(route, body):
+        assert route == "shared-35b-main"
+        requests.append(body)
+        if "Summarize this chat" in body["messages"][-1]["content"]:
+            manager.used += 250
+            packet = {"choices": [{"finish_reason": "length" if fail_summary[0] else "stop",
+                                    "message": {"content": "Current owner is Nila; Mara is obsolete."}}],
+                      "usage": {"total_tokens": 250}}
+        else:
+            manager.used += 100
+            packet = {"choices": [{"finish_reason": "stop",
+                                    "message": {"content": "Nila."}}],
+                      "usage": {"total_tokens": 100}}
+        return Response(json.dumps(packet), media_type="application/json")
+    async def forbidden(*args):
+        raise AssertionError("shared model must not use ordinary inference")
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    app.include_router(router(manager, Profiles(), forbidden, shared_inference=shared))
+    base = "/dashboard/api/chat/conversations"
+    with TestClient(app) as client:
+        created = client.post(base, json={"model": "shared-35b", "mode": "chat"}).json()
+        cid = created["id"]
+        store = ChatStore(tmp_path / "chat")
+        for index in range(8):
+            prompt = ("Owner was Mara." if index == 0 else
+                      "Correction: owner Nila." if index == 1 else
+                      f"Routine note {index}: " + "x" * 300)
+            store.append_exchange(cid, index * 2, "shared-35b", prompt, "ACK")
+        response = client.post(base + f"/{cid}/turn",
+                               json={"model": "shared-35b", "message": "Who is the owner?"})
+        assert response.status_code == 200, response.text
+        assert manager.resets == [6750]
+        checkpoint = store.context_checkpoint(cid)
+        assert checkpoint and "Nila" in checkpoint["summary"]
+        assert not store.shared_handoff_pending(cid)
+        assert "Saved conversation handoff" in requests[1]["messages"][-1]["content"]
+        assert "Nila" in requests[1]["messages"][-1]["content"]
+        manager.used = 6500
+        store.mark_shared_handoff_pending(cid)
+        recovery = client.post(base + f"/{cid}/turn",
+                               json={"model": "shared-35b", "message": "Continue"})
+        assert recovery.status_code == 200, recovery.text
+        assert manager.resets == [6750, 6500]
+        assert not store.shared_handoff_pending(cid)
+        manager.used = 6500
+        fail_summary[0] = True
+        incomplete = client.post(base + f"/{cid}/turn",
+                                 json={"model": "shared-35b", "message": "Continue"})
+        assert incomplete.status_code == 502
+        assert store.shared_handoff_pending(cid)
+        fail_summary[0] = False
+        retry = client.post(base + f"/{cid}/turn",
+                            json={"model": "shared-35b", "message": "Continue"})
+        assert retry.status_code == 200, retry.text
+        assert manager.resets == [6750, 6500, 6750]
+        assert not store.shared_handoff_pending(cid)

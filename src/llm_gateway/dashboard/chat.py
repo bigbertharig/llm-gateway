@@ -473,7 +473,8 @@ def active_context(messages: list[dict], checkpoint: dict | None) -> list[dict]:
 
 
 def context_checkpoint_cut(messages: list[dict], context_length: int | None,
-                           output_tokens: int = 768, incoming_text: str = '') -> int | None:
+                           output_tokens: int = 768, incoming_text: str = '',
+                           force: bool = False) -> int | None:
     """Select an old whole-exchange prefix when main-chat context is pressured."""
     if not isinstance(context_length, int) or context_length <= 0 or len(messages) < 5:
         return None
@@ -481,7 +482,7 @@ def context_checkpoint_cut(messages: list[dict], context_length: int | None,
         return (len(_message_content(item).encode("utf-8")) + 2) // 3 + 16
     used = sum(cost(item) for item in messages)
     reserve = output_tokens + max(256, context_length // 20) + (len(incoming_text.encode('utf-8')) + 2) // 3
-    if used + reserve <= int(context_length * 0.8):
+    if not force and used + reserve <= int(context_length * 0.8):
         return None
     keep_budget = max(256, int(context_length * 0.12))
     tail_cost, cut = 0, len(messages)
@@ -491,6 +492,10 @@ def context_checkpoint_cut(messages: list[dict], context_length: int | None,
             break
         tail_cost += item_cost
         cut = index
+    if force and cut == 0:
+        # The runtime's measured KV use can be high even when stored text is
+        # short; still roll up older exchanges before its context fills.
+        cut = len(messages) - 2
     # End the summarized span on an assistant response, preserving pairs.
     while cut > 0 and messages[cut - 1]["role"] != "assistant":
         cut -= 1
@@ -562,6 +567,10 @@ class ChatStore:
                     FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS shared_handoffs (
+                    conversation_id TEXT PRIMARY KEY, through_message_id INTEGER NOT NULL,
+                    FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS conversation_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
                     type TEXT NOT NULL CHECK(type IN ('compacted')),
@@ -717,7 +726,7 @@ class ChatStore:
         return dict(row) if row else None
 
     def save_context_checkpoint(self, cid: str, through_id: int, model: str,
-                                summary: str, usage: dict) -> None:
+                                summary: str, usage: dict, *, shared_pending: bool = False) -> None:
         if not isinstance(summary, str) or not summary.strip():
             raise ValueError("empty context checkpoint")
         with self._db() as db:
@@ -737,8 +746,30 @@ class ChatStore:
                        "through_message_id=excluded.through_message_id,model=excluded.model,"
                        "summary=excluded.summary,usage=excluded.usage,created_at=excluded.created_at",
                        (cid, through_id, model, summary, json.dumps(usage), _now()))
+            if shared_pending:
+                db.execute("INSERT INTO shared_handoffs(conversation_id,through_message_id) "
+                           "VALUES (?,?) ON CONFLICT(conversation_id) DO UPDATE SET "
+                           "through_message_id=excluded.through_message_id", (cid, through_id))
             db.execute("INSERT INTO conversation_events(conversation_id,type,created_at) "
                        "VALUES (?,'compacted',?)", (cid, _now()))
+
+    def mark_shared_handoff_pending(self, cid: str) -> None:
+        with self._db() as db:
+            row = db.execute("SELECT through_message_id FROM context_checkpoints "
+                             "WHERE conversation_id=?", (cid,)).fetchone()
+            db.execute("INSERT INTO shared_handoffs(conversation_id,through_message_id) "
+                       "VALUES (?,?) ON CONFLICT(conversation_id) DO UPDATE SET "
+                       "through_message_id=excluded.through_message_id",
+                       (cid, row["through_message_id"] if row else 0))
+
+    def shared_handoff_pending(self, cid: str) -> bool:
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM shared_handoffs WHERE conversation_id=?",
+                              (cid,)).fetchone() is not None
+
+    def clear_shared_handoff(self, cid: str) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM shared_handoffs WHERE conversation_id=?", (cid,))
 
     def set_thread(self, cid: str, thread_id: str) -> None:
         with self._db() as db:
@@ -1083,6 +1114,8 @@ class ChatStore:
                 raise ManagerError(404, "conversation not found")
             if row["model"] != expected_model:
                 raise ManagerError(409, "conversation model changed in another tab; refresh before switching")
+            db.execute("DELETE FROM context_checkpoints WHERE conversation_id=?", (cid,))
+            db.execute("DELETE FROM shared_handoffs WHERE conversation_id=?", (cid,))
             db.execute(
                 "UPDATE conversations SET model=?,updated_at=?,context_length=NULL,"
                 "last_prompt_tokens=NULL,last_completion_tokens=NULL,last_total_tokens=NULL,"
@@ -1258,6 +1291,72 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 raise ManagerError(409, 'Conversation model changed during runtime admission')
             await asyncio.to_thread(get_store(cid).bind_shared, cid, result['chat_id'], result['instance_id'], profile)
             return result
+
+    async def prepare_shared_context(cid: str, conversation: dict, prepared: dict,
+                                     prompt: str, file_context: str) -> list[dict]:
+        """Checkpoint, clear, and rebuild one live shared chat in its own slot."""
+        store = get_store(cid)
+        checkpoint = store.context_checkpoint(cid)
+        history = active_context(conversation["messages"], checkpoint)
+        used = prepared.get("used_tokens")
+        cap = prepared.get("context_length")
+        if not isinstance(used, int) or not isinstance(cap, int) or cap <= 0:
+            return history
+        if store.shared_handoff_pending(cid):
+            if used:
+                await require_manager(manager).compact_chat(
+                    cid, prepared["instance_id"], prepared["chat_id"], used)
+            prepared["used_tokens"] = 0
+            return history
+        incoming = prompt.strip() + ("\n\n" + file_context if file_context else "")
+        incoming_cost = (len(incoming.encode("utf-8")) + 2) // 3
+        reserve = 512 + max(4096, cap // 20)
+        if used + incoming_cost + reserve < int(cap * 0.8):
+            return history
+        cut = context_checkpoint_cut(history, cap, incoming_text=incoming, force=True)
+        if not cut or (checkpoint and history[cut - 1]["id"] <= checkpoint["through_message_id"]):
+            if used + incoming_cost + reserve >= cap:
+                raise ManagerError(409, "shared chat needs a shorter current request or a larger context")
+            return history
+        old = history[:cut]
+        store.mark_shared_handoff_pending(cid)
+        summary_prompt = (
+            "Summarize this chat for exact continuation after its KV cache is cleared. "
+            "Preserve the current objective, corrections and obsolete values, user "
+            "preferences, decisions, relevant files and pending work. Omit routine "
+            "filler. Do not invent facts. Return only a concise summary.")
+        summary_payload = {
+            "model": f"gpu-rig/{conversation['model']}",
+            "messages": [{"role": "user", "content": summary_prompt}],
+            "stream": False, "max_tokens": 512,
+            "_shared_instance_id": prepared["instance_id"]}
+        try:
+            response = await shared_inference(prepared["route"], summary_payload)
+            if response.status_code != 200:
+                raise ManagerError(502, "shared chat compaction request failed")
+            packet = json.loads(response.body)
+            summary = packet["choices"][0]["message"]["content"].strip()
+            finish = packet["choices"][0].get("finish_reason")
+            usage = packet.get("usage") or {}
+            if (not summary or finish == "length" or
+                    len(summary.encode("utf-8")) >=
+                    sum(len(_message_content(item).encode("utf-8")) for item in old)):
+                raise ManagerError(502, "shared chat compaction summary was incomplete")
+            delta = usage.get("total_tokens")
+            if type(delta) is not int or delta < 0:
+                raise ManagerError(502, "shared chat compaction returned no token usage")
+            store.save_context_checkpoint(
+                cid, old[-1]["id"], conversation["model"], summary, usage,
+                shared_pending=True)
+            await require_manager(manager).compact_chat(
+                cid, prepared["instance_id"], prepared["chat_id"], used + delta)
+            prepared["used_tokens"] = 0
+            history = active_context(conversation["messages"], store.context_checkpoint(cid))
+            return history
+        except Exception:
+            # The pending marker was saved before inference. A failed or interrupted
+            # summary must never let the next turn continue in the mutated cache.
+            raise
 
     @r.get("/options")
     async def options():
@@ -1986,6 +2085,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         else:
             prepared = await asyncio.wait_for(manager.prepare_chat_profile(model, owner=cid), timeout=900)
             port = prepared["port"]
+        shared_history = None
+        if model in SHARED_PROFILES:
+            shared_history = await prepare_shared_context(
+                cid, conversation, prepared, prompt, file_context)
         workspace_root = coding_root(cid) if conversation['mode'] == 'coding' else None
         if workspace_root is not None and os.getenv('GATEWAY_LOCAL_CODING_ENGINE') == 'harness':
             from ..harness_client import HarnessClient
@@ -2008,10 +2111,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             parent_run_id = (prior_activity.get('run_id') if prior_turn.get('state') == 'completed'
                              else prior_activity.get('parent_run_id') if prior_turn.get('state')
                              in ('failed', 'interrupted') else None)
-            if model in SHARED_PROFILES and prepared.get('used_tokens', 0) > 0:
-                parent_run_id = None  # the prepared shared KV already carries its context
+            if model in SHARED_PROFILES:
+                parent_run_id = None  # shared KV or its checkpoint carries the context
             prior = ([] if parent_run_id or (model in SHARED_PROFILES and prepared.get('used_tokens', 0) > 0)
-                     else context_history(conversation['messages'], prepared.get('context_length')))
+                     else (shared_history if model in SHARED_PROFILES else
+                           context_history(conversation['messages'], prepared.get('context_length'))))
             prior_text = '\n'.join(f"{item['role']}: {_message_content(item)}" for item in prior)[-12000:]
             objective = (f"Selected coding workspace: {workspace_root}.\n"
                          + (f"Previous conversation context:\n{prior_text}\n\n" if prior_text else "")
@@ -2083,12 +2187,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 turn_id=request.state.local_turn_id, attachments=attachment_meta,
                 activity=activity,
                 duration_ms=round((time.monotonic() - request.state.local_turn_started) * 1000))
+            if model in SHARED_PROFILES:
+                await asyncio.to_thread(get_store(cid).clear_shared_handoff, cid)
             return {'answer': answer, 'model': model, 'harness_run_id': run_id,
                     'verification': receipt.get('verification')}
         if model in SHARED_PROFILES:
-            # Shared-KV has its own live context; a separate summary call would
-            # mutate that instance. Its handoff path remains independent.
-            history = context_history(conversation["messages"], prepared.get("context_length"))
+            history = shared_history
         else:
             checkpoint = get_store(cid).context_checkpoint(cid)
             history = active_context(conversation["messages"], checkpoint)
@@ -2166,7 +2270,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "Do not repeat an identical tool call; change its path, query, or line range.\n\nUser request:\n" +
                 messages[-1]["content"])
         if model in SHARED_PROFILES and prepared.get("used_tokens") == 0 and conversation["messages"]:
-            handoff = shared_history_handoff(conversation["messages"], prepared.get("context_length"))
+            handoff = shared_history_handoff(history, prepared.get("context_length"))
             if handoff:
                 messages[-1]["content"] = handoff + messages[-1]["content"]
         tool_parent_route = f"gpu-rig/{prepared['route']}" if model in SHARED_PROFILES else f"gpu-rig/{model}"
@@ -2519,6 +2623,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                         attachments=attachment_meta,
                                         turn_id=getattr(request.state, "local_turn_id", None),
                                         duration_ms=round((time.monotonic() - request.state.local_turn_started) * 1000))
+        if model in SHARED_PROFILES:
+            await asyncio.to_thread(get_store(cid).clear_shared_handoff, cid)
         return {"conversation": saved, "history_sent": len(history),
                 "history_available": len(conversation["messages"]), "history_limit": None}
 
