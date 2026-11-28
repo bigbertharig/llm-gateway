@@ -41,6 +41,11 @@ is not falsely reported as scheduled. Configure `GATEWAY_SERVICE_UNIT` and `GATE
 for the local service; the existing Pi default remains for compatibility. Harness only calls
 this API and knows neither the conversation database nor the service-control implementation.
 
+When local Coding uses Harness, Gateway links each completed turn to the previous
+Harness run in that conversation. Harness supplies bounded prior turns; Gateway
+records the run ID and its final-edit verification status in Coding activity. A
+failed turn can reuse its request ID safely. Unlinked runs still work independently.
+
 ## Optional runtime connection
 
 Set `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN`. Orchestration's `rig-control serve`

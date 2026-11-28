@@ -1925,30 +1925,38 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             expected_model = spec.get('model')
             if not isinstance(expected_model, str) or not expected_model:
                 raise ManagerError(503, 'Selected local model has no reported model identity')
-            prior = ([] if model in SHARED_PROFILES and prepared.get('used_tokens', 0) > 0
+            prior_turn = getattr(request.state, 'previous_local_turn', None) or {}
+            prior_activity = next(
+                (event for event in prior_turn.get('activity') or []
+                 if event.get('name') == 'harness_run' and isinstance(event.get('request_id'), str)),
+                {})
+            prior_request_id = prior_activity.get('request_id')
+            reuse_prior = (prior_turn.get('state') in ('failed', 'interrupted')
+                           and prior_turn.get('prompt') == prompt
+                           and prior_request_id and not prior_activity.get('run_id'))
+            parent_run_id = (prior_activity.get('run_id') if prior_turn.get('state') == 'completed'
+                             else prior_activity.get('parent_run_id') if prior_turn.get('state')
+                             in ('failed', 'interrupted') else None)
+            if model in SHARED_PROFILES and prepared.get('used_tokens', 0) > 0:
+                parent_run_id = None  # the prepared shared KV already carries its context
+            prior = ([] if parent_run_id or (model in SHARED_PROFILES and prepared.get('used_tokens', 0) > 0)
                      else context_history(conversation['messages'], prepared.get('context_length')))
             prior_text = '\n'.join(f"{item['role']}: {_message_content(item)}" for item in prior)[-12000:]
             objective = (f"Selected coding workspace: {workspace_root}.\n"
                          + (f"Previous conversation context:\n{prior_text}\n\n" if prior_text else "")
                          + f"Current user request:\n{prompt}"
                          + ("\n\n" + file_context if files else ""))
-            prior_turn = getattr(request.state, 'previous_local_turn', None) or {}
-            prior_request_id = next(
-                (event.get('request_id') for event in prior_turn.get('activity') or []
-                 if event.get('name') == 'harness_run' and isinstance(event.get('request_id'), str)),
-                None)
-            reuse_prior = (prior_turn.get('state') in ('failed', 'interrupted')
-                           and prior_turn.get('prompt') == prompt
-                           and prior_request_id)
             task = {'schema': 'harness-control/1',
                     'request_id': prior_request_id if reuse_prior else 'coding-' + request.state.local_turn_id,
                     'prompt': objective, 'agent_type': 'coding',
                     'conversation_id': cid,
                     'tool_profile': 'workspace_coding', 'route': route,
                     'expected_model': expected_model, 'workspace_root': str(workspace_root)}
-            client = HarnessClient(endpoint, token)
+            if parent_run_id:
+                task['parent_run_id'] = parent_run_id
             activity = [{'name': 'harness_run', 'result': 'submitting',
-                         'request_id': task['request_id']}]
+                         'request_id': task['request_id'], 'parent_run_id': parent_run_id}]
+            client = HarnessClient(endpoint, token)
             request.state.local_tool_activity = activity
             await asyncio.to_thread(get_store(cid).set_turn_progress,
                                     request.state.local_turn_id, activity)
@@ -1993,6 +2001,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             except (ValueError, KeyError, TypeError) as exc:
                 raise ManagerError(502, 'Harness run response is invalid') from exc
             activity[0]['result'] = 'completed'
+            activity[0]['verification'] = receipt.get('verification')
             if on_delta:
                 await on_delta(answer)
             await asyncio.to_thread(
@@ -2001,7 +2010,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 turn_id=request.state.local_turn_id, attachments=attachment_meta,
                 activity=activity,
                 duration_ms=round((time.monotonic() - request.state.local_turn_started) * 1000))
-            return {'answer': answer, 'model': model, 'harness_run_id': run_id}
+            return {'answer': answer, 'model': model, 'harness_run_id': run_id,
+                    'verification': receipt.get('verification')}
         history = context_history(conversation["messages"], prepared.get("context_length"))
         messages = [{"role": m["role"], "content": _message_content(m)} for m in history]
         messages.append({"role": "user", "content": prompt.strip() + ("\n\n" + file_context if files else "")})

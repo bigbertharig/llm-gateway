@@ -1228,7 +1228,12 @@ def test_local_coding_dropdown_uses_optional_harness(tmp_path, monkeypatch):
         assert first.status_code == 503
         response = client.post(base + f"/{coding['id']}/turn",
                                json={'model': 'local-chat', 'message': 'Edit the file'})
+        followup = client.post(base + f"/{coding['id']}/turn",
+                               json={'model': 'local-chat', 'message': 'Review your edit'})
     assert response.status_code == 200, response.text
+    assert followup.status_code == 200, followup.text
+    assert requests[2][2]['parent_run_id'] == 'run-1'
+    assert 'Previous conversation context:' not in requests[2][2]['prompt']
     assert response.json()['answer'] == 'Harness answer'
     assert response.json()['conversation']['messages'][-1]['content'] == 'Harness answer'
     assert requests[0][2]['request_id'] == requests[1][2]['request_id']
