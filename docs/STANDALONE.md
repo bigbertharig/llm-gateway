@@ -129,5 +129,8 @@ kept the same GPU 1 reservation and recalled `blue-copper-29`. Receipts are
 `shared_attached_reset_live_20261128.json`, and
 `shared_compaction_repeat_live_20261128.json` on the Pi. A second
 near-limit checkpoint on the same main chat also succeeded and retained the
-correct owner/codeword. The token-count precondition is covered by deterministic
-tests; a simultaneous external turn during reset has not been live-induced.
+correct owner/codeword. A live external turn raced the reset on the same chat.
+Turn-first returned 409 for the stale reset at 485 used tokens; reset-first
+allowed the subsequent turn, and the reservation stayed in place. The rig was
+restored to Gemma E4B. Receipt:
+`/home/bryan/.local/state/llm-gateway/shared_reset_race_live_20261128.json`.
