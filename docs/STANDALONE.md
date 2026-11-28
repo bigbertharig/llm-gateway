@@ -106,8 +106,9 @@ Local Chat and direct local Coding now use a durable conversation checkpoint whe
 their saved text approaches the selected model context window. The checkpoint
 summarizes older complete exchanges, retains recent messages, keeps the original
 transcript in Gateway's message store, and appears in the conversation timeline.
-Coding routed through Harness uses the same conversation policy there. Only the
-tool grants differ: Chat exposes search/public sources by request; Coding exposes
+Coding routed through Harness uses the same conversation policy there and may
+answer directly when no workspace tool is needed. The tabs differ in their
+tool grants: Chat exposes search/public sources by request; Coding exposes
 the selected workspace. Standalone Harness task agents use a later compaction
 trigger and still recover when a task fills its context. Shared-KV chats retain
 their separate live-KV handoff path: a separate summary request would mutate
