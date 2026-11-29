@@ -131,6 +131,7 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "Compaction started" in page and "Compaction finished" in page and "compaction-rule" in page
     assert "color:#f2ba67" in page and "background:#f2ba67" in page
     assert "flushTranscriptHistory" in page and "historicalAt<=eventAt" in page
+    assert "const latest=new Map()" in page and "latest.set(key,{event,index})" in page
     assert "toolRows.slice(0,hiddenCount)" in page and "visibleToolRows+=80" in page
     assert "Automatic Continue scheduled for" in page and "timeZoneName:'short'" in page
     assert ".messages .older-tool" in page

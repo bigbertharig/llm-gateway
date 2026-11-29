@@ -55,6 +55,7 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert 'finished.textContent = "Compaction finished"' in page.text and 'className = "compaction-rule"' in page.text
     assert "color: var(--warm)" in page.text and "background: var(--warm)" in page.text
     assert "flushTranscriptHistory" in page.text and "historicalAt <= eventAt" in page.text
+    assert "Date.parse(left.event.received_at" in page.text and ".map((row) => row.event)" in page.text
     assert 'showChatCommandOutput("Codex context compaction finished.")' in page.text
     assert 'event.method === "thread/compacted"' in page.text and "pendingCodexCompaction" in page.text
     assert "chatVisibleToolRows += 80" in page.text

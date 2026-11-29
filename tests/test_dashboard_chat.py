@@ -122,6 +122,27 @@ def test_chat_store_persists_and_checks_concurrent_turns(tmp_path):
     assert store.path.stat().st_mode & 0o777 == 0o600
 
 
+def test_completed_turn_keeps_request_time_before_midturn_events_and_answer(tmp_path):
+    store = ChatStore(tmp_path / "chat")
+    cid = store.create("Codex", "codex", str(tmp_path))["id"]
+    turn_id = store.begin_turn(cid, 0, "Codex", "Inspect ordering")
+    request_at = "2020-01-01T12:00:00.100+00:00"
+    event_at = "2020-01-01T12:00:00.200+00:00"
+    with store._db() as db:
+        db.execute("UPDATE turns SET created_at=? WHERE id=?", (request_at, turn_id))
+        db.execute("INSERT INTO conversation_events(conversation_id,type,created_at) VALUES (?,?,?)",
+                   (cid, "compacted", event_at))
+
+    saved = store.append_exchange(
+        cid, 0, "Codex", "Inspect ordering", "Ordered.", turn_id=turn_id)
+
+    assert saved["messages"][0]["created_at"] == request_at
+    assert saved["events"][0]["created_at"] == event_at
+    assert datetime.fromisoformat(saved["messages"][1]["created_at"]) > datetime.fromisoformat(event_at)
+    assert saved["messages"][0]["created_at"] < saved["events"][0]["created_at"] \
+        < saved["messages"][1]["created_at"]
+
+
 def test_auto_continue_job_is_persistent_claimed_once_and_superseded_by_user(tmp_path):
     store = ChatStore(tmp_path / "chat")
     conversation = store.create("Codex", provider="codex", cwd=str(tmp_path), mode="coding")
