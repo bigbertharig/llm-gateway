@@ -508,6 +508,10 @@ def shared_history_handoff(messages: list[dict], context_length: int | None,
     """Replay bounded saved dialogue, always carrying a durable checkpoint."""
     if max_bytes <= 0:
         return ""
+    # A checkpoint already carries durable context. Replaying a large tail
+    # defeats compaction and can make the first post-reset turn very slow.
+    if checkpoint_summary:
+        max_bytes = min(max_bytes, 12000)
     summary = (f"Compacted conversation summary:\n{checkpoint_summary}\n"
                if checkpoint_summary else "")
     tail = messages[1:] if checkpoint_summary and messages else messages

@@ -404,6 +404,7 @@ def test_shared_handoff_preserves_checkpoint_with_large_recent_turns():
     budget = 65536 - 7078 - 4096
     handoff = shared_history_handoff(
         messages, 262144, max_bytes=budget, checkpoint_summary=summary)
+    assert len(handoff.encode("utf-8")) <= 12000
     assert len(handoff.encode("utf-8")) + 7078 < 65536
     assert summary in handoff
     assert "older content omitted" in handoff
