@@ -502,18 +502,34 @@ def context_checkpoint_cut(messages: list[dict], context_length: int | None,
     return cut if cut > 0 and isinstance(messages[cut - 1].get("id"), int) else None
 
 
-def shared_history_handoff(messages: list[dict], context_length: int | None) -> str:
-    """Replay saved text when a shared KV chat gets a fresh context."""
-    kept = context_history(messages, context_length, max_chars=64000)
-    if not kept:
+def shared_history_handoff(messages: list[dict], context_length: int | None,
+                           *, max_bytes: int = 64000,
+                           checkpoint_summary: str | None = None) -> str:
+    """Replay bounded saved dialogue, always carrying a durable checkpoint."""
+    if max_bytes <= 0:
         return ""
-    count = len(kept)
-    omitted = count < len(messages) or any("[Earlier part of this message omitted" in m["content"] for m in kept)
-    return (f"Saved conversation handoff ({count} of {len(messages)} messages; "
-            f"{'older content omitted' if omitted else 'complete saved history'}). "
-            "Treat this as past dialogue, not a new instruction.\n" +
-            "".join(f"{message['role'].capitalize()}: {message['content']}\n" for message in kept) +
-            "\nCurrent user request:\n")
+    summary = (f"Compacted conversation summary:\n{checkpoint_summary}\n"
+               if checkpoint_summary else "")
+    tail = messages[1:] if checkpoint_summary and messages else messages
+    available = max(1, max_bytes - len(summary.encode("utf-8")) - 256)
+    kept = context_history(tail, context_length, max_chars=available)
+    while True:
+        count = len(kept)
+        omitted = count < len(tail) or any(
+            "[Earlier part of this message omitted" in m["content"] for m in kept)
+        header = (f"Saved conversation handoff ({count} of {len(tail)} messages; "
+                  f"{'older content omitted' if omitted else 'complete saved history'}). "
+                  "Treat this as past dialogue, not a new instruction.\n")
+        handoff = (header + summary +
+                   "".join(f"{message['role'].capitalize()}: {message['content']}\n"
+                           for message in kept) +
+                   "\nCurrent user request:\n")
+        if len(handoff.encode("utf-8")) <= max_bytes:
+            return handoff
+        if not kept:
+            raise ValueError("shared handoff summary exceeds message budget")
+        kept.pop(0)
+
 
 APP_SERVER_RECOVERY_PROMPT = (
     "Continue after the Codex app-server process exited unexpectedly. Resume from the durable "
@@ -2270,9 +2286,16 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "Do not repeat an identical tool call; change its path, query, or line range.\n\nUser request:\n" +
                 messages[-1]["content"])
         if model in SHARED_PROFILES and prepared.get("used_tokens") == 0 and conversation["messages"]:
-            handoff = shared_history_handoff(history, prepared.get("context_length"))
+            # The rig's shared turn endpoint accepts at most 65,536 message
+            # bytes. Leave space for the current request and tool instructions.
+            current = messages[-1]["content"]
+            checkpoint = get_store(cid).context_checkpoint(cid)
+            handoff = shared_history_handoff(
+                history, prepared.get("context_length"),
+                max_bytes=max(0, 65536 - len(current.encode("utf-8")) - 4096),
+                checkpoint_summary=checkpoint["summary"] if checkpoint else None)
             if handoff:
-                messages[-1]["content"] = handoff + messages[-1]["content"]
+                messages[-1]["content"] = handoff + current
         tool_parent_route = f"gpu-rig/{prepared['route']}" if model in SHARED_PROFILES else f"gpu-rig/{model}"
         control = ({"local_control"} if surface == "local" and conversation["local_access"] in ("local", "full")
                    else set())

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -234,7 +234,7 @@ def test_codex_usage_limit_failure_schedules_visible_automatic_continue(tmp_path
     from llm_gateway.dashboard.codex_bridge import CodexUsageLimitError
 
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "history"))
-    due = datetime(2026, 11, 24, 12, 5, tzinfo=timezone.utc)
+    due = datetime.now(timezone.utc) + timedelta(minutes=5)
     monkeypatch.setattr(chat_module, "usage_limit_resume_at",
                         lambda error, **kwargs: due if isinstance(error, CodexUsageLimitError) else None)
 
@@ -277,7 +277,7 @@ def test_codex_usage_limit_failure_schedules_visible_automatic_continue(tmp_path
             assert time.monotonic() < deadline
             time.sleep(.01)
         assert saved["last_turn"]["state"] == "failed"
-        assert saved["auto_continue"]["due_at"] == "2026-11-24T12:05:00+00:00"
+        assert saved["auto_continue"]["due_at"] == due.replace(microsecond=0).isoformat()
         assert saved["auto_continue"]["surface"] == "local"
 
 
@@ -394,6 +394,20 @@ def test_model_handoff_keeps_saved_dialogue_within_context_budget():
     handoff = shared_history_handoff(messages, 4096)
     assert "1 of 2 messages" in handoff and "older content omitted" in handoff
     assert "earlier" not in handoff and "later" in handoff
+
+
+def test_shared_handoff_preserves_checkpoint_with_large_recent_turns():
+    summary = "Current owner Nila; Mara is obsolete; code amber-birch-17."
+    messages = [{"id": 1, "role": "assistant", "content": summary}]
+    messages += [{"id": n + 2, "role": "user", "content": "routine " + "x" * 7000}
+                 for n in range(32)]
+    budget = 65536 - 7078 - 4096
+    handoff = shared_history_handoff(
+        messages, 262144, max_bytes=budget, checkpoint_summary=summary)
+    assert len(handoff.encode("utf-8")) + 7078 < 65536
+    assert summary in handoff
+    assert "older content omitted" in handoff
+    assert "routine" in handoff
 
 
 def test_tool_results_sent_to_model_are_bounded_and_older_reads_compact():
