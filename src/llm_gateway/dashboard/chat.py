@@ -2766,6 +2766,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 local_tasks.add(task)
                 task.add_done_callback(local_tasks.discard)
                 try:
+                    yield "data: " + json.dumps({"type": "accepted", "turn_id": request.state.local_turn_id}) + "\n\n"
                     while True:
                         item = await queue.get()
                         if item is None:

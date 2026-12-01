@@ -918,6 +918,7 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
         streamed = client.post(f"/dashboard/api/chat/conversations/{c['id']}/turn",
             json={"model": profile["id"], "message": "Answer briefly", "stream": True})
         assert streamed.status_code == 200, streamed.text
+        assert json.loads(streamed.text.split("\n\n", 1)[0].removeprefix("data: "))["type"] == "accepted"
         assert '"type": "delta"' in streamed.text
         assert '"type": "done"' in streamed.text
         assert client.get(f"/dashboard/api/chat/conversations/{c['id']}").json()["messages"][-1]["content"] == "Streamed answer"

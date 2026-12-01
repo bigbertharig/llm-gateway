@@ -152,7 +152,7 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "workListSerial" in page and "mode!==activeMode||serial!==workListSerial" in page
     assert "workListSerial++;lastAgentRenderKey='';stopAgentEvents()" in page and "Loading ${activeMode==='coding'?'Coding':'Chat'} conversations" in page
     assert "(current.mode||'chat')!==expectedMode" in page
-    assert "openConversation(row.id,true,mode)" in page
+    assert "button.onclick=()=>setRoute(mode,row.id)" in page
     assert "document.body.classList.toggle('mode-chat',name==='chat')" in page
     assert "body.mode-chat #chatTab.active" in page and "body.mode-coding #codingTab.active" in page
     assert "interruptActiveTurn(confirmFirst=true)" in page
@@ -199,3 +199,28 @@ def test_mobile_delta_route_preserves_cursor_and_uses_cached_transcript(monkeypa
     assert 'refreshVisibleConversation()' in page
     assert 'refreshConversation(selected)' in page
     assert "block.addEventListener('toggle'" in page
+
+
+def test_mobile_tab_and_conversation_urls_survive_refresh():
+    page = STATIC.read_text(encoding='utf-8')
+    assert "const routeHash=(name,id=null)=>`#${name}${id?'/'+id:''}`" in page
+    assert "function mobileRoute(hash)" in page
+    assert "function applyRoute()" in page and "function setRoute(name,id=null,replace=false)" in page
+    assert "window.addEventListener('popstate',applyRoute)" in page
+    assert "window.addEventListener('hashchange',applyRoute)" in page
+    assert "$('statusTab').onclick=()=>setRoute('status')" in page
+    assert "$('uploadTab').onclick=()=>setRoute('upload')" in page
+    assert "$('chatTab').onclick=()=>setRoute('chat')" in page
+    assert "$('codingTab').onclick=()=>setRoute('coding')" in page
+    assert "button.onclick=()=>setRoute(mode,row.id)" in page
+    assert "await setRoute(mode,created.id)" in page
+    assert "if(history.state?.fromList)history.back()" in page
+    assert "}applyRoute();setInterval(refreshVisibleConversation,5000);" in page
+
+
+def test_mobile_send_shows_pending_feedback_before_network_ack():
+    html = STATIC.read_text(encoding='utf-8')
+    assert "$('message').value='';pendingSubmission={target,value};renderMessages(current);composerError('Sending...',false)" in html
+    assert "pending.setAttribute('aria-label','Message sending')" in html
+    assert "composerError('Sent. Waiting for the reply...',false)" in html
+    assert "Check the chat before retrying; delivery may have succeeded." in html

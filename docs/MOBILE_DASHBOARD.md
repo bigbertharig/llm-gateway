@@ -13,6 +13,10 @@ list switching shows the last fetched list immediately while refreshing it.
 Opened conversations stay in a bounded in-memory phone cache; subsequent polls request
 only appended messages and events plus changed turn state. A full transcript is fetched
 when first opening a conversation, and the cache is discarded on page reload.
+The mobile URL records the selected Status, Upload, Chat, or Coding tab and, when
+open, its conversation ID. Refresh and direct links reopen the same view; browser
+Back returns to the conversation list after opening a conversation from that list.
+These are hash routes in one page, so they do not require separate server pages.
 Device revocation and a live restart during a pending Codex approval were not
 retested in this change.
 
@@ -45,6 +49,7 @@ retested in this change.
   into the conversation's private workspace attachment directory so the agent
   can read past the bounded extracted preview. The GPU host does not join the
   tailnet and no SMB, subnet route, or browser-supplied server path is used.
+- Mobile sends show a pending message immediately. The Gateway emits a saved-turn acceptance event before model startup, so the phone can clear the pending state and distinguish delivery from generation.
 - Mobile local-model turns use the gateway's streamed turn path. If the phone
   disconnects, the gateway continues the saved turn; the phone can reopen the
   same conversation to see progress and the final reply. Codex turns already
