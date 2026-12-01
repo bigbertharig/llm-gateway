@@ -226,3 +226,14 @@ def test_mobile_send_shows_pending_feedback_before_network_ack():
     assert "renderMessages(conversation);composerError('Sent. Waiting for the reply...',false)" in html
     assert "prior.last_turn?.id===acceptedSubmission.turnId" in html
     assert "Check the chat before retrying; delivery may have succeeded." in html
+
+
+def test_chat_and_coding_have_isolated_panels_and_opening_state():
+    page = STATIC.read_text(encoding='utf-8')
+    assert "const codingWorkView=chatWorkView.cloneNode(true)" in page
+    assert "chatWorkView.classList.toggle('hide',name!=='chat')" in page
+    assert "codingWorkView.classList.toggle('hide',name!=='coding')" in page
+    assert "$('messages').replaceChildren();$('approvals').replaceChildren()" in page
+    assert "$('sendForm').classList.add('hide')" in page
+    assert "target[handler]=source[handler]" in page
+    assert "for(const view of [chatWorkView,codingWorkView]){const select=" in page

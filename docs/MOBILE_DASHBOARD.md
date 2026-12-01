@@ -30,8 +30,9 @@ retested in this change.
 - Both views refer to the same saved gateway conversations. A turn started locally
   can be opened and continued from the phone. The mobile front door forwards a
   private server-to-server token, and the gateway marks the turn as `mobile`.
-- Mobile presents separate Chat and Coding tabs over the same saved conversation
-  store as desktop. Chat lists only `mode=chat`; Coding lists only `mode=coding`.
+- Mobile presents separate Chat and Coding tabs and view panels over the same saved conversation
+  store as desktop. Each panel owns its transcript and controls, so opening a
+  Coding conversation cannot display the previous Chat transcript during loading. Chat lists only `mode=chat`; Coding lists only `mode=coding`.
   The former Work tab was only a combined conversation list, not a separate work
   engine. Opening or continuing a conversation preserves its saved mode, workspace,
   provider, access, and reviewer settings while retaining the mobile-only HTTP and
