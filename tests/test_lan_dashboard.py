@@ -18,6 +18,9 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
     with TestClient(create_app(transport)) as client:
         headers = {"host": "raspberrypi.local"}
         assert client.get("/gpurig", headers=headers).status_code == 200
+        for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
+            assert client.get("/gpurig/" + view, headers=headers).status_code == 200
+        assert client.get("/gpurig/unknown", headers=headers).status_code == 404
         assert client.get("/v1/manager/status", headers=headers).status_code == 404
         assert client.get("/v1/manager/local-agent-capabilities", headers=headers).status_code == 200
         assert client.get("/dashboard/api/cloud/settings", headers=headers).status_code == 200
@@ -39,7 +42,10 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
         assert client.post("/dashboard/api/rig/rm_rf", headers=post_headers, json={}).status_code == 404
         assert client.post("/dashboard/api/rig/kill", headers=post_headers,
                            content=b"x" * (MAX_BODY + 1)).status_code == 413
-        assert calls == [("GET", "/dashboard/"), ("GET", "/v1/manager/local-agent-capabilities"),
+        assert calls == [("GET", "/dashboard/"),
+                         *(("GET", "/dashboard/" + view) for view in
+                           ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding")),
+                         ("GET", "/v1/manager/local-agent-capabilities"),
                          ("GET", "/dashboard/api/cloud/settings"),
                          ("GET", "/dashboard/api/cloud/openrouter/models"),
                          ("POST", "/dashboard/api/rig/kill"),

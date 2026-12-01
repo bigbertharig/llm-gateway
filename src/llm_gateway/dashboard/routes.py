@@ -8,7 +8,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..orchestration_client import OrchestrationClient as Manager
@@ -59,7 +59,10 @@ def router(manager: Manager) -> APIRouter:
         return RedirectResponse("/dashboard/")
 
     @r.get("/", response_class=HTMLResponse)
-    async def page():
+    @r.get("/{view}", response_class=HTMLResponse)
+    async def page(view: str | None = None):
+        if view is not None and view not in {"rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"}:
+            raise HTTPException(status_code=404)
         return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8").replace(
                                 "<body>", '<body data-runtime-enabled="' + ("true" if manager is not None else "false") + '">'),
                             headers={"Cache-Control": "no-store"})

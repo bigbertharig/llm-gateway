@@ -3539,7 +3539,19 @@ window.addEventListener("resize", () => {
 });
 
 // ---------------------------------------------------------------- tabs, forms, refresh
-let tab = (() => { try { return localStorage.getItem("dash-tab") || "rig"; } catch (e) { return "rig"; } })();
+const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
+const dashboardBase = location.pathname.startsWith("/gpurig") ? "/gpurig" : "/dashboard";
+function tabFromPath() {
+  const path = location.pathname.replace(/\/$/, "");
+  const name = path.startsWith(dashboardBase + "/") ? path.slice(dashboardBase.length + 1) : "";
+  return dashboardTabs.has(name) ? name : null;
+}
+let tab = (() => {
+  const pathTab = tabFromPath();
+  if (pathTab) return pathTab;
+  try { const saved = localStorage.getItem("dash-tab"); return dashboardTabs.has(saved) ? saved : "rig"; }
+  catch (e) { return "rig"; }
+})();
 let shownTab = null;
 let forceChatScrollBottom = false;
 function scrollActiveChatToBottom() {
@@ -3547,7 +3559,14 @@ function scrollActiveChatToBottom() {
   const box = $("#chat-messages");
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
 }
-function show(name) {
+function show(name, navigation = "push") {
+  if (!dashboardTabs.has(name)) return;
+  if (document.body?.dataset?.runtimeEnabled === "false" && ["rig", "models", "benchmarks"].includes(name)) name = "cloud";
+  if (navigation !== "none") {
+    const target = dashboardBase + "/" + name;
+    if (location.pathname !== target)
+      history[navigation === "replace" ? "replaceState" : "pushState"](null, "", target);
+  }
   if ((name === "coding" || name === "chat") && shownTab !== name) {
     forceChatScrollBottom = true;
     if ((shownTab === "chat" || shownTab === "coding") && chatId) {
@@ -3585,6 +3604,7 @@ function show(name) {
   refresh(true);
 }
 document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
+window.addEventListener("popstate", () => show(tabFromPath() || tab, "none"));
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) scrollActiveChatToBottom();
 });
@@ -3654,7 +3674,7 @@ if (document.body?.dataset?.runtimeEnabled === "false") {
   }
   if (["rig", "models", "benchmarks"].includes(tab)) tab = "cloud";
 }
-show(tab);
+show(tab, "replace");
 setInterval(() => refresh(false), 2500);
 </script>
 </body>

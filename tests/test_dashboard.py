@@ -23,6 +23,12 @@ def test_page_and_rig_status(menv):  # noqa: F811
     c = menv["client"]
     page = c.get("/dashboard/")
     assert page.status_code == 200 and "Rig dashboard" in page.text and "/dashboard/api/" in page.text
+    for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
+        route = c.get("/dashboard/" + view)
+        assert route.status_code == 200 and route.text == page.text
+    assert c.get("/dashboard/unknown").status_code == 404
+    assert 'window.addEventListener("popstate"' in page.text
+    assert 'history[navigation === "replace" ? "replaceState" : "pushState"]' in page.text
     assert 'id="dashboard-refresh"' in page.text
     assert 'data-tab="cloud"' in page.text and 'id="tab-cloud"' in page.text
     assert 'id="cloud-openrouter-form"' in page.text and 'id="cloud-claude-form"' in page.text

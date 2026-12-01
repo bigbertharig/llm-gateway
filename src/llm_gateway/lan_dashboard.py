@@ -59,6 +59,8 @@ def _allowed(method: str, path: str) -> bool:
     if workspace:
         return method in ('GET', 'HEAD') or (method == 'POST' and path.endswith('/file'))
     if method in ("GET", "HEAD"):
+        if re.fullmatch(r"/gpurig/(?:rig|models|benchmarks|upload|cloud|chat|coding)", path):
+            return True
         return path in GET_PATHS or (path.startswith("/dashboard/api/chat/conversations/")
                                      and (len(path.rsplit("/", 1)[-1]) == 32 or
                                           (path.endswith("/agent") and len(path.split("/")[-2]) == 32)))
@@ -140,7 +142,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         else:
             body = b""
         try:
-            upstream_route = "/dashboard/" if route in ("/gpurig", "/gpurig/") else route
+            upstream_route = ("/dashboard/" if route in ("/gpurig", "/gpurig/") else
+                              "/dashboard/" + route.removeprefix("/gpurig/") if route.startswith("/gpurig/") else route)
             if route.endswith("/turn") and request.headers.get("accept", "").startswith("text/event-stream"):
                 client = request.app.state.client
                 upstream_request = client.build_request(request.method, upstream_route,

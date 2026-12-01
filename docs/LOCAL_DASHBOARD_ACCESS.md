@@ -1,6 +1,6 @@
 # Direct local dashboard access
 
-The browser entry point is `https://<pi-mdns-name>.local/gpurig` on the home Wi-Fi. The desktop already resolves that mDNS name. This phase does not expose the rig or make the dashboard reachable from outside the home network.
+The browser entry point is `https://<pi-mdns-name>.local/gpurig` on the home Wi-Fi. Each desktop view also has a bookmarkable URL: `/gpurig/rig`, `/gpurig/models`, `/gpurig/benchmarks`, `/gpurig/upload`, `/gpurig/cloud`, `/gpurig/chat`, and `/gpurig/coding`. Switching tabs updates browser history, so refresh and Back/Forward preserve the view; all routes use the same dashboard app. The desktop already resolves that mDNS name. This phase does not expose the rig or make the dashboard reachable from outside the home network.
 
 Nginx binds HTTPS only to the Pi Wi-Fi address and requires a client TLS certificate signed by the Pi's private dashboard CA. It advertises that CA in its TLS certificate request so browsers show only matching client certificates. It proxies only the dashboard page and its explicit dashboard API routes. The gateway itself remains on `127.0.0.1:8080`; the manager, inference, and orchestration APIs are not LAN routes. POST actions require a matching browser Origin, `Sec-Fetch-Site: same-origin` when present, and JSON. A device without an enrolled certificate receives no dashboard content.
 
