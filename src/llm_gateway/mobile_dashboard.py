@@ -57,7 +57,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     if match:
         cid, suffix = match.groups()
         base = f"/dashboard/api/chat/conversations/{cid}"
-        if method in ("GET", "HEAD") and suffix in (None, "agent", "agent/events"):
+        if method in ("GET", "HEAD") and suffix in (None, "delta", "agent", "agent/events"):
             return "observe", base + ("/" + suffix if suffix else "")
         if method in ("GET", "HEAD") and suffix in (
                 "workspace/tree", "workspace/file", "workspace/image", "workspace/search"):

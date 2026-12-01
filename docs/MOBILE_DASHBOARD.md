@@ -9,7 +9,10 @@ operations notes.
 
 Operator status (2026-11-25): the phone dashboard works over cellular, and the
 operator has continued conversations across devices in regular use. Chat/Coding
-list switching now shows the last fetched list immediately while refreshing it.
+list switching shows the last fetched list immediately while refreshing it.
+Opened conversations stay in a bounded in-memory phone cache; subsequent polls request
+only appended messages and events plus changed turn state. A full transcript is fetched
+when first opening a conversation, and the cache is discarded on page reload.
 Device revocation and a live restart during a pending Codex approval were not
 retested in this change.
 

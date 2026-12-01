@@ -1443,3 +1443,50 @@ def test_shared_chat_compacts_in_its_own_slot_and_recovers_pending_reset(tmp_pat
         assert retry.status_code == 200, retry.text
         assert manager.resets == [6750, 6500, 6750]
         assert not store.shared_handoff_pending(cid)
+
+
+def test_mobile_delta_appends_across_clients_without_reloading_history(tmp_path, monkeypatch):
+    monkeypatch.setenv('CHAT_DATA_ROOT', str(tmp_path / 'chat'))
+    store = ChatStore(tmp_path / 'chat')
+    cid = store.create('Codex', 'codex')['id']
+    store.append_exchange(cid, 0, 'Codex', 'first', 'first answer')
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({'error': str(exc)}, status_code=exc.status))
+    app.include_router(router(None, None, None))
+    base = f'/dashboard/api/chat/conversations/{cid}'
+    with TestClient(app) as phone, TestClient(app) as desktop:
+        initial = phone.get(base).json()
+        assert len(initial['messages']) == 2
+        cursor = {'after_message_id': initial['messages'][-1]['id'],
+                  'after_event_id': 0, 'history_token': initial['_history_token'],
+                  'turn_token': initial['_turn_token']}
+        idle = phone.get(base + '/delta', params=cursor)
+        assert idle.status_code == 200
+        assert idle.json()['messages'] == []
+        assert idle.json()['historical_turns'] == []
+        assert idle.json()['last_turn'] is None
+        store.append_exchange(cid, 2, 'Codex', 'second', 'second answer')
+        desktop_view = desktop.get(base).json()
+        update = phone.get(base + '/delta', params=cursor).json()
+        assert [row['content'] for row in update['messages']] == ['second', 'second answer']
+        assert initial['messages'] + update['messages'] == desktop_view['messages']
+        assert update['_turn_token'] == desktop_view['_turn_token']
+        cursor['after_message_id'] = update['messages'][-1]['id']
+        cursor['turn_token'] = update['_turn_token']
+        assert phone.get(base + '/delta', params=cursor).json()['messages'] == []
+        assert phone.get(base + '/delta', params={'after_message_id': -1}).status_code == 400
+
+
+def test_unchanged_turn_progress_does_not_invalidate_mobile_delta(tmp_path):
+    store = ChatStore(tmp_path / 'chat')
+    cid = store.create('Codex', 'codex')['id']
+    pending = store.begin_turn(cid, 0, 'Codex', 'inspect')
+    activity = [{'type': 'tool', 'name': 'read_workspace_file'}]
+    store.set_turn_progress(pending, activity)
+    first = store.get(cid)['last_turn']['updated_at']
+    store.set_turn_progress(pending, activity)
+    assert store.get(cid)['last_turn']['updated_at'] == first
+    time.sleep(0.005)
+    store.set_turn_progress(pending, activity + [{'type': 'tool', 'name': 'search_files'}])
+    assert store.get(cid)['last_turn']['updated_at'] != first

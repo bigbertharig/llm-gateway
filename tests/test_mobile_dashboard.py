@@ -132,7 +132,7 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "color:#f2ba67" in page and "background:#f2ba67" in page
     assert "flushTranscriptHistory" in page and "historicalAt<=eventAt" in page
     assert "const latest=new Map()" in page and "latest.set(key,{event,index})" in page
-    assert "toolRows.slice(0,hiddenCount)" in page and "visibleToolRows+=80" in page
+    assert "toolsToSkip>0" in page and "visibleToolRows+=80" in page
     assert "Automatic Continue scheduled for" in page and "timeZoneName:'short'" in page
     assert ".messages .older-tool" in page
     assert 'id="attachImage"' in page and 'id="attachFile"' in page
@@ -150,7 +150,7 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "timeline([...(turn.activity||[]),...liveEvents],turn.steers||[])" in page
     assert "records.sort((a,b)=>(Date.parse(a.at)||0)-(Date.parse(b.at)||0)" in page
     assert "workListSerial" in page and "mode!==activeMode||serial!==workListSerial" in page
-    assert "workListSerial++;stopAgentEvents()" in page and "Loading ${activeMode==='coding'?'Coding':'Chat'} conversations" in page
+    assert "workListSerial++;lastAgentRenderKey='';stopAgentEvents()" in page and "Loading ${activeMode==='coding'?'Coding':'Chat'} conversations" in page
     assert "(current.mode||'chat')!==expectedMode" in page
     assert "openConversation(row.id,true,mode)" in page
     assert "document.body.classList.toggle('mode-chat',name==='chat')" in page
@@ -175,3 +175,27 @@ def test_mobile_transfer_routes_are_exact_and_separately_permissioned():
     assert operation("GET", "/mobile/api/transfers/not-an-id") is None
     assert operation("GET", "/mobile/api/workspaces") == (
         "workspace-read", "/dashboard/api/chat/codex/account")
+
+
+def test_mobile_delta_route_preserves_cursor_and_uses_cached_transcript(monkeypatch):
+    seen = []
+    def upstream(request):
+        seen.append((request.url.path, request.url.query))
+        return httpx.Response(200, json={'messages': [], 'events': []})
+    monkeypatch.setenv('MOBILE_TAILSCALE_USER', 'operator@example.invalid')
+    monkeypatch.setenv('MOBILE_TAILSCALE_HOST', 'pi.example.ts.net')
+    monkeypatch.setenv('MOBILE_PROXY_TOKEN', 'a' * 48)
+    cid = 'b' * 32
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        response = client.get(f'/mobile/api/conversations/{cid}/delta',
+                              params={'after_message_id': 42},
+                              headers={'host': 'pi.example.ts.net',
+                                       'tailscale-user-login': 'operator@example.invalid'})
+    assert response.status_code == 200
+    assert seen == [(f'/dashboard/api/chat/conversations/{cid}/delta', b'after_message_id=42')]
+    page = STATIC.read_text(encoding='utf-8')
+    assert 'conversationCache=new Map()' in page
+    assert 'prior.messages.push(...delta.messages)' in page
+    assert 'refreshVisibleConversation()' in page
+    assert 'refreshConversation(selected)' in page
+    assert "block.addEventListener('toggle'" in page

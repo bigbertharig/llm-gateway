@@ -1087,9 +1087,11 @@ class ChatStore:
                        (state, _now(), error[:500] if error else None, json.dumps(activity or []), duration_ms, turn_id))
 
     def set_turn_progress(self, turn_id: str, activity: list[dict]) -> None:
+        payload = json.dumps(activity)
         with self._db() as db:
-            db.execute("UPDATE turns SET updated_at=?,activity=? WHERE id=? AND state='running'",
-                       (_now(), json.dumps(activity), turn_id))
+            db.execute("UPDATE turns SET updated_at=?,activity=? "
+                       "WHERE id=? AND state='running' AND activity<>?",
+                       (_now(), payload, turn_id, payload))
 
     def add_turn_steer(self, cid: str, prompt: str) -> dict:
         with self._db() as db:
@@ -1594,9 +1596,40 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 raise ManagerError(400, str(exc)) from exc
         return await asyncio.to_thread(target.create, model, 'local', cwd, mode)
 
+    def transcript_token(value: object) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True).encode('utf-8')).hexdigest()[:20]
+
     @r.get("/conversations/{cid}")
     async def get(cid: str):
-        return await asyncio.to_thread(get_store(cid).get, cid)
+        current = await asyncio.to_thread(get_store(cid).get, cid)
+        current['_history_token'] = transcript_token(
+            [row['id'] for row in current['historical_turns']])
+        current['_turn_token'] = transcript_token(current['last_turn'])
+        return current
+
+    @r.get("/conversations/{cid}/delta")
+    async def get_delta(cid: str, after_message_id: int = 0,
+                        after_event_id: int = 0, history_token: str = '',
+                        turn_token: str = ''):
+        """Return appended rows and changed turn state for a cached mobile chat."""
+        if min(after_message_id, after_event_id) < 0:
+            raise ManagerError(400, 'invalid conversation cursor')
+        current = await asyncio.to_thread(get_store(cid).get, cid)
+        history = current['historical_turns']
+        next_history_token = transcript_token([row['id'] for row in history])
+        next_turn_token = transcript_token(current['last_turn'])
+        return {
+            'id': cid, 'title': current['title'], 'updated_at': current['updated_at'],
+            'messages': [row for row in current['messages'] if row['id'] > after_message_id],
+            'events': [row for row in current['events'] if row['id'] > after_event_id],
+            'historical_turns': history if next_history_token != history_token else [],
+            'history_changed': next_history_token != history_token,
+            '_history_token': next_history_token,
+            'last_turn': current['last_turn'] if next_turn_token != turn_token else None,
+            'turn_changed': next_turn_token != turn_token,
+            '_turn_token': next_turn_token,
+            'auto_continue': current['auto_continue'],
+        }
 
     def coding_root(cid: str) -> Path:
         conversation = get_store(cid).get(cid)

@@ -55,7 +55,7 @@
   </section>
 </main>
 <script>
-const $=id=>document.getElementById(id);let selected=null,conversation=null,permissions=new Set(),agentActive=false,pendingImages=[],pendingFiles=[],uploadedFiles=[],agentEvents=null,agentEventsId=null,conversationSerial=0,workListSerial=0,cachedWorkRows=null,visibleToolRows=80,activeMode='chat',creationMode=null;
+const $=id=>document.getElementById(id);let selected=null,conversation=null,permissions=new Set(),agentActive=false,pendingImages=[],pendingFiles=[],uploadedFiles=[],agentEvents=null,agentEventsId=null,conversationSerial=0,workListSerial=0,cachedWorkRows=null,conversationCache=new Map(),deltaInFlight=false,lastAgentRenderKey='',visibleToolRows=80,activeMode='chat',creationMode=null;
 let showTools=true;try{showTools=localStorage.getItem('mobile-show-tools')!=='false'}catch(_error){}
 const json=async(path,options={},retry=true)=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options});const raw=await response.text();let data={};try{if(raw)data=JSON.parse(raw)}catch(_error){if(retry&&(options.method||'GET').toUpperCase()==='GET'){await new Promise(resolve=>setTimeout(resolve,250));return json(path,options,false)}throw Error('The dashboard response was interrupted. Refresh and try again.')}if(!response.ok){const error=Error(data.error?.message||data.error||`HTTP ${response.status}`);error.status=response.status;throw error}return data};
 const post=(path,data)=>json(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -63,7 +63,7 @@ const text=(node,value)=>{node.textContent=value==null?'':String(value)};
 function show(name){const conversations=name==='chat'||name==='coding';document.body.classList.toggle('mode-chat',name==='chat');document.body.classList.toggle('mode-coding',name==='coding');$('statusView').classList.toggle('hide',name!=='status');$('uploadView').classList.toggle('hide',name!=='upload');$('workView').classList.toggle('hide',!conversations);$('statusTab').classList.toggle('active',name==='status');$('uploadTab').classList.toggle('active',name==='upload');$('chatTab').classList.toggle('active',name==='chat');$('codingTab').classList.toggle('active',name==='coding');if(conversations){const changed=activeMode!==name;activeMode=name;text($('conversationListTitle'),`${name==='coding'?'Coding':'Chat'} conversations`);text($('newConversation'),name==='coding'?'New Coding':'New Chat');text($('messageLabel'),name==='coding'?'Continue coding work':'Continue this chat');closeCreateConversation();if(changed||selected)showList();else loadWork()}if(name==='upload')loadUploads()}
 $('statusTab').onclick=()=>show('status');$('uploadTab').onclick=()=>show('upload');$('chatTab').onclick=()=>show('chat');$('codingTab').onclick=()=>show('coding');$('refreshStatus').onclick=loadStatus;$('refreshWork').onclick=loadWork;
 function stopAgentEvents(){if(agentEvents)agentEvents.close();agentEvents=null;agentEventsId=null}
-function showList(){selected=null;conversation=null;agentActive=false;conversationSerial++;workListSerial++;stopAgentEvents();clearAttachments();$('workTitle').classList.remove('hide');$('listPanel').classList.remove('hide');$('chatPanel').classList.add('hide');if(!cachedWorkRows)text($('conversationList'),`Loading ${activeMode==='coding'?'Coding':'Chat'} conversations…`);window.scrollTo(0,0);loadWork()}
+function showList(){selected=null;conversation=null;agentActive=false;conversationSerial++;workListSerial++;lastAgentRenderKey='';stopAgentEvents();clearAttachments();$('workTitle').classList.remove('hide');$('listPanel').classList.remove('hide');$('chatPanel').classList.add('hide');if(!cachedWorkRows)text($('conversationList'),`Loading ${activeMode==='coding'?'Coding':'Chat'} conversations…`);window.scrollTo(0,0);loadWork()}
 function showChat(){ $('workTitle').classList.add('hide');$('listPanel').classList.add('hide');$('chatPanel').classList.remove('hide');window.scrollTo(0,0) }
 $('backToList').onclick=showList;
 function syncToolVisibility(){const messages=$('messages');messages.classList.toggle('hide-tools',!showTools);$('toggleTools').setAttribute('aria-pressed',String(!showTools));text($('toggleTools'),showTools?'Hide tools':'Show tools')}
@@ -151,10 +151,15 @@ function renderMessages(current,liveEvents=[],forceBottom=false){
   syncToolVisibility();
   const atBottom=forceBottom||messages.scrollHeight-messages.scrollTop-messages.clientHeight<80;
   const priorScroll=messages.scrollTop;
+  const toolCount=events=>{const latest=new Map();for(const [index,event] of (events||[]).entries()){const key=event.item?.id||`${event.method||event.type}:${event.received_at||''}:${index}`;latest.set(key,event)}let count=0;for(const event of latest.values())if(activityText(event)&&event.method!=='thread/compacted'&&event.item?.type!=='agentMessage')count++;return count};
+  let totalTools=0;for(const item of current.messages||[])if(item.role==='assistant')totalTools+=toolCount([...(item.reused_activity||[]),...(item.activity||[])]);
+  for(const item of current.historical_turns||[])totalTools+=toolCount(item.activity||[]);
+  if(current.last_turn&&current.last_turn.state!=='completed')totalTools+=toolCount([...(current.last_turn.activity||[]),...liveEvents]);
+  let toolsToSkip=Math.max(0,totalTools-visibleToolRows),skippedToolRows=0;
   messages.replaceChildren();
   const add=(value,kind)=>{const block=document.createElement('div');block.className=kind; text(block,value);messages.append(block);return block};
   const addCompaction=()=>{const block=add('','compaction-marker');const started=document.createElement('span');text(started,'Compaction started');const rule=document.createElement('span');rule.className='compaction-rule';const finished=document.createElement('span');finished.className='compaction-finished';text(finished,'Compaction finished');block.append(started,rule,finished);block.setAttribute('role','separator');block.setAttribute('aria-label','Conversation context compacted');return block};
-  const addTool=(value,event)=>{const block=document.createElement('details');block.className='tool-message';const heading=document.createElement('summary');text(heading,String(value).split('\n')[0].slice(0,500));const detail=document.createElement('pre');text(detail,JSON.stringify(event,null,2));block.append(heading,detail);messages.append(block)};
+  const addTool=(value,event)=>{if(toolsToSkip>0){toolsToSkip--;skippedToolRows++;return}const block=document.createElement('details');block.className='tool-message';const heading=document.createElement('summary');text(heading,String(value).split('\n')[0].slice(0,500));const detail=document.createElement('pre');block.addEventListener('toggle',()=>{if(block.open&&!detail.textContent)text(detail,JSON.stringify(event,null,2))});block.append(heading,detail);messages.append(block)};
   const attachments=items=>{for(const item of items||[])messages.append(attachmentNode(item))};
   const addMessage=item=>{const block=add(item.content||'',`message ${item.role==='user'?'user':'assistant'}`);if(item.role==='assistant'&&(current.mode||'chat')==='chat'&&item.content&&permissions.has('transfer-write')){const save=document.createElement('button');save.type='button';save.textContent='Save to Transfer';save.onclick=async()=>{save.disabled=true;try{const safe=(current.title||'research-note').replace(/[^A-Za-z0-9._-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,80)||'research-note';const file=new File([item.content],`${safe}.md`,{type:'text/markdown'});const admitted=await post('/mobile/api/transfers',{name:file.name,type:file.type,data_url:await readDataUrl(file)});if(permissions.has('transfer-read'))await loadUploads();save.textContent=`Saved: ${admitted.name}`}catch(error){save.textContent=error.message;save.disabled=false}};block.append(document.createElement('br'),save)}attachments(item.attachments)};
   const timeline=(events,steers=[])=>{const latest=new Map(),records=[];for(const [index,event] of (events||[]).entries()){
@@ -177,8 +182,7 @@ function renderMessages(current,liveEvents=[],forceBottom=false){
     const due=new Date(current.auto_continue.due_at);
     add(`Automatic Continue scheduled for ${due.toLocaleString([],{timeZoneName:'short'})}. Sending a new message first cancels it.`,'notice');
   }
-  const toolRows=[...messages.querySelectorAll('.tool-message')],hiddenCount=Math.max(0,toolRows.length-visibleToolRows);
-  toolRows.slice(0,hiddenCount).forEach(row=>row.classList.add('older-tool'));
+  const hiddenCount=skippedToolRows;
   if(hiddenCount){const more=document.createElement('button');more.type='button';more.className='tool-history-more';text(more,`Show earlier activity (${hiddenCount})`);more.onclick=()=>{visibleToolRows+=80;renderMessages(current,liveEvents,false)};messages.insertBefore(more,messages.firstChild)}
   requestAnimationFrame(()=>{if(selected===id&&!$('chatPanel').classList.contains('hide'))messages.scrollTop=atBottom?messages.scrollHeight:priorScroll});
 }
@@ -187,18 +191,38 @@ function composerError(value=''){text($('composerStatus'),value);$('composerStat
 function watchAgentEvents(id,enabled){
   if(!enabled){stopAgentEvents();return}if(agentEvents&&agentEventsId===id)return;stopAgentEvents();agentEventsId=id;
   const source=new EventSource(`/mobile/api/conversations/${id}/agent/events`);agentEvents=source;
-  source.onmessage=()=>{if(selected!==id)return;openConversation(id);setTimeout(()=>{if(selected===id)openConversation(id)},1200)};
+  source.onmessage=()=>{if(selected===id)refreshConversation(id)};
   source.onerror=()=>{/* EventSource reconnects; the five-second recovery poll remains active. */};
 }
+function cacheConversation(current){conversationCache.delete(current.id);conversationCache.set(current.id,current);while(conversationCache.size>4)conversationCache.delete(conversationCache.keys().next().value)}
+async function refreshConversation(id,withAgent=true){
+  if(deltaInFlight||selected!==id||!conversation)return;
+  deltaInFlight=true;const serial=conversationSerial,prior=conversation;
+  try{
+    const last=rows=>rows.length?rows[rows.length-1].id:0;
+    const query=new URLSearchParams({after_message_id:last(prior.messages||[]),after_event_id:last(prior.events||[]),history_token:prior._history_token||'',turn_token:prior._turn_token||''});
+    const delta=await json(`/mobile/api/conversations/${id}/delta?${query}`);
+    if(selected!==id||serial!==conversationSerial||conversation!==prior)return;
+    const changed=delta.messages.length||delta.events.length||delta.history_changed||delta.turn_changed||JSON.stringify(delta.auto_continue)!==JSON.stringify(prior.auto_continue)||delta.title!==prior.title;
+    prior.messages.push(...delta.messages);prior.events.push(...delta.events);
+    if(delta.history_changed)prior.historical_turns=delta.historical_turns;
+    if(delta.turn_changed)prior.last_turn=delta.last_turn;
+    prior._history_token=delta._history_token;prior._turn_token=delta._turn_token;prior.auto_continue=delta.auto_continue;prior.title=delta.title;prior.updated_at=delta.updated_at;
+    if(changed){lastAgentRenderKey='';text($('conversationTitle'),prior.title||'Conversation');text($('turnState'),prior.last_turn?.state||'idle');renderMessages(prior);syncComposer(false)}
+    if(withAgent&&prior.provider==='codex')await loadAgent(id,false,serial);
+  }catch(error){if(selected===id)composerError(error.message)}finally{deltaInFlight=false}
+}
 async function openConversation(id,navigate=false,expectedMode=activeMode){
-  if(expectedMode!==activeMode)return;if(selected!==id){clearAttachments();visibleToolRows=80}selected=id;agentActive=false;const serial=++conversationSerial;
+  if(expectedMode!==activeMode)return;if(selected!==id){clearAttachments();visibleToolRows=80}selected=id;agentActive=false;lastAgentRenderKey='';const serial=++conversationSerial;
   if(navigate){showChat();text($('conversationTitle'),'Opening conversation…')}
-  try{const current=await json(`/mobile/api/conversations/${id}`);if(selected!==id||serial!==conversationSerial||expectedMode!==activeMode||(current.mode||'chat')!==expectedMode)return;conversation=current;watchAgentEvents(id,conversation.provider==='codex');text($('conversationTitle'),conversation.title||'Conversation');text($('conversationMeta'),conversationLabel(conversation));text($('turnState'),conversation.last_turn?.state||'idle');renderMessages(current,[],navigate);syncComposer(false);if(conversation.provider==='codex')await loadAgent(id,navigate,serial);else $('approvals').replaceChildren()}catch(error){if(serial===conversationSerial&&expectedMode===activeMode)text($('conversationTitle'),error.message)}
+  const cached=navigate?conversationCache.get(id):null;
+  if(cached){conversation=cached;watchAgentEvents(id,cached.provider==='codex');text($('conversationTitle'),cached.title||'Conversation');text($('conversationMeta'),conversationLabel(cached));text($('turnState'),cached.last_turn?.state||'idle');renderMessages(cached,[],true);syncComposer(false);await refreshConversation(id);return}
+  try{const current=await json(`/mobile/api/conversations/${id}`);if(selected!==id||serial!==conversationSerial||expectedMode!==activeMode||(current.mode||'chat')!==expectedMode)return;conversation=current;cacheConversation(current);watchAgentEvents(id,conversation.provider==='codex');text($('conversationTitle'),conversation.title||'Conversation');text($('conversationMeta'),conversationLabel(conversation));text($('turnState'),conversation.last_turn?.state||'idle');renderMessages(current,[],navigate);syncComposer(false);if(conversation.provider==='codex')await loadAgent(id,navigate,serial);else $('approvals').replaceChildren()}catch(error){if(serial===conversationSerial&&expectedMode===activeMode)text($('conversationTitle'),error.message)}
 }
 async function loadAgent(id,navigate=false,serial=conversationSerial){try{
   const state=await json(`/mobile/api/conversations/${id}/agent`);if(selected!==id||serial!==conversationSerial)return;
-  if(state.turn&&conversation?.last_turn&&(state.turn.id!==conversation.last_turn.id||state.turn.state!==conversation.last_turn.state)){conversation=await json(`/mobile/api/conversations/${id}`);if(selected!==id||serial!==conversationSerial)return;text($('turnState'),conversation.last_turn?.state||'idle')}
-  const running=state.active===true&&state.turn?.state==='running';syncComposer(running);renderMessages(conversation,running?(state.events||[]):[],navigate);
+  if(state.turn&&conversation?.last_turn&&(state.turn.id!==conversation.last_turn.id||state.turn.state!==conversation.last_turn.state)){await refreshConversation(id,false);if(selected!==id||serial!==conversationSerial)return;text($('turnState'),conversation.last_turn?.state||'idle')}
+  const running=state.active===true&&state.turn?.state==='running';syncComposer(running);const live=running?(state.events||[]):[],renderKey=JSON.stringify([conversation?._turn_token,live]);if(running&&renderKey!==lastAgentRenderKey){renderMessages(conversation,live,navigate);lastAgentRenderKey=renderKey}
   const box=$('approvals');box.replaceChildren();for(const item of state.approvals||[]){const card=document.createElement('div');card.className='notice';const description=document.createElement('pre');text(description,JSON.stringify(item.preview||item.params||{},null,2));card.append(description);if(permissions.has('approve'))for(const decision of ['accept','decline']){const button=document.createElement('button');text(button,decision==='accept'?'Approve':'Decline');button.onclick=async()=>{if(decision==='accept'&&!confirm('Approve this exact action?'))return;try{await post(`/mobile/api/conversations/${id}/agent/approval`,{request_id:item.id,decision});await openConversation(id)}catch(error){alert(error.message)}};card.append(button)}box.append(card)}
 }catch(error){text($('approvals'),error.message)}}
 async function sendTurn(target,value){
@@ -206,20 +230,20 @@ async function sendTurn(target,value){
   if(conversation.provider==='local'){
     const response=await fetch(`/mobile/api/conversations/${target}/turn`,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:conversation.model,message:value,images,transfers,stream:true})});
     if(!response.ok){const raw=await response.text();let data={};try{if(raw)data=JSON.parse(raw)}catch(_error){throw Error('The dashboard response was interrupted. Refresh and try again.')}const error=Error(data.error?.message||data.error||`HTTP ${response.status}`);error.status=response.status;throw error}
-    $('message').value='';clearAttachments();await openConversation(target);const reader=response.body.getReader();while(true){const result=await reader.read();if(result.done)break}await openConversation(target);return;
+    $('message').value='';clearAttachments();await refreshConversation(target);const reader=response.body.getReader();while(true){const result=await reader.read();if(result.done)break}await refreshConversation(target);return;
   }
-  const delivered=await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},false);$('message').value='';clearAttachments();await openConversation(target);return delivered;
+  const delivered=await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},false);$('message').value='';clearAttachments();await refreshConversation(target);return delivered;
 }
 async function deliverCodexAtNextBoundary(target,body,preferSteer){let steer=preferSteer;for(let attempt=0;attempt<3;attempt++){if(steer&&((body.images||[]).length||(body.transfers||[]).length))throw Error('The active turn cannot accept attachments. They remain attached; send them when it finishes.');try{return{delivery:steer?'steer':'turn',result:await post(`/mobile/api/conversations/${target}${steer?'/agent/steer':'/turn'}`,steer?{message:body.message}:body)}}catch(error){if(error.status!==409)throw error;steer=!steer}}throw Error('The Codex turn changed state repeatedly. Your message was not duplicated; try once more.')}
 $('sendForm').onsubmit=async event=>{event.preventDefault();if(!selected||!conversation)return;const value=$('message').value.trim();if(!value&&!pendingImages.length&&!pendingFiles.length)return;const button=$('sendForm').querySelector('button[type=submit]');button.disabled=true;const target=selected;try{
   composerError();
-  if(conversation.provider==='codex'){const images=pendingImages.map(({name,type,data_url})=>({name,type,data_url})),transfers=pendingFiles.map(item=>item.id);await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},agentActive);$('message').value='';clearAttachments();await openConversation(target);return}
+  if(conversation.provider==='codex'){const images=pendingImages.map(({name,type,data_url})=>({name,type,data_url})),transfers=pendingFiles.map(item=>item.id);await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},agentActive);$('message').value='';clearAttachments();await refreshConversation(target);return}
   await sendTurn(target,value);
 }catch(error){composerError(error.message)}finally{button.disabled=false}};
 async function interruptActiveTurn(confirmFirst=true){if(!selected||!agentActive||!permissions.has('interrupt')||(confirmFirst&&!confirm('Stop the current turn?')))return;const target=selected;try{composerError();await post(`/mobile/api/conversations/${target}/agent/interrupt`,{});if(selected===target)await openConversation(target)}catch(error){composerError(error.message)}}
 $('interrupt').onclick=()=>interruptActiveTurn(true);
 document.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.isComposing||event.repeat||event.defaultPrevented||!agentActive||(activeMode!=='chat'&&activeMode!=='coding'))return;event.preventDefault();interruptActiveTurn(false)});
-function refreshVisibleConversation(){if(document.visibilityState==='visible'&&!$('chatPanel').classList.contains('hide')&&!$('workView').classList.contains('hide')&&selected)openConversation(selected)}
+function refreshVisibleConversation(){if(document.visibilityState==='visible'&&!$('chatPanel').classList.contains('hide')&&!$('workView').classList.contains('hide')&&selected)refreshConversation(selected)}
 async function start(){try{const caps=await json('/mobile/api/capabilities');permissions=new Set(caps.permissions||[]);$('newConversation').classList.toggle('hide',!permissions.has('create'));if(permissions.has('transfer-read'))await loadUploads()}catch(error){text($('statusMessage'),error.message)}loadStatus();setInterval(refreshVisibleConversation,5000);setInterval(()=>{if(!$('listPanel').classList.contains('hide')&&!$('workView').classList.contains('hide'))loadWork()},15000);setInterval(()=>{if(!$('statusView').classList.contains('hide'))loadStatus()},20000);document.addEventListener('visibilitychange',refreshVisibleConversation);window.addEventListener('focus',refreshVisibleConversation);window.addEventListener('pageshow',refreshVisibleConversation);window.addEventListener('online',refreshVisibleConversation)}start();
 </script>
 </html>
