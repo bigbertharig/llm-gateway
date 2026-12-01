@@ -73,6 +73,8 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert "clearChatView({preserveComposer})" in page.text
     assert "chatListOpening" in page.text
     assert "showChatModeLoading" in page.text and '$("#chat-tabs").replaceChildren()' in page.text
+    assert 'transcript.replaceChildren(live)' in page.text
+    assert '$("#chat-title").textContent = "Opening conversation..."' in page.text
     assert 'expectedMode !== (tab === "coding" ? "coding" : "chat")' in page.text
     assert '(c.mode || "chat") !== expectedMode' in page.text
     assert "refreshQueued" in page.text and "Promise.resolve().then(() => refresh(rerunNow))" in page.text

@@ -2464,6 +2464,17 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     chatImageDrafts.set(chatId, chatImages);
     chatFileDrafts.set(chatId, chatFiles);
   }
+  if (!sameChat) {
+    const live = $("#chat-live"); transcript.replaceChildren(live);
+    $("#chat-agent-events").replaceChildren(); $("#chat-agent-events").hidden = true;
+    $("#chat-progress").hidden = true; $("#chat-approvals").hidden = true;
+    $("#chat-command-output").hidden = true;
+    $("#chat-title").textContent = "Opening conversation...";
+    $("#chat-status").textContent = "Loading the selected conversation.";
+    $("#chat-input").value = ""; $("#chat-send").disabled = true;
+    displayedChatId = "";
+    syncChatLive();
+  }
   const pendingModel = preserveSelection && sameChat ? $("#chat-model").value : "";
   const c = await api("chat/conversations/" + encodeURIComponent(id));
   if (opening !== chatOpening || expectedMode !== (tab === "coding" ? "coding" : "chat") ||
