@@ -152,7 +152,7 @@ $('mobileUseTransfer').onclick=()=>{const file=uploadedFiles.find(item=>item.id=
 $('attachImage').onclick=()=>$('imageInput').click();$('attachFile').onclick=()=>$('fileInput').click();
 $('imageInput').onchange=async event=>{await addAttachments([...event.target.files],'image');event.target.value=''};
 $('fileInput').onchange=async event=>{await addAttachments([...event.target.files],'file');event.target.value=''};
-let pendingSubmission=null;
+let pendingSubmission=null,acceptedSubmission=null;
 function renderMessages(current,liveEvents=[],forceBottom=false){
   const id=current.id,messages=$('messages');
   syncToolVisibility();
@@ -196,6 +196,7 @@ function renderMessages(current,liveEvents=[],forceBottom=false){
 }
 function syncComposer(running){agentActive=!!running;const localBusy=conversation?.provider!=='codex'&&conversation?.last_turn?.state==='running';$('sendForm').classList.toggle('hide',!permissions.has('continue')||localBusy);text($('sendForm').querySelector('button[type=submit]'),agentActive?'Steer current turn':'Send');$('interrupt').classList.toggle('hide',!agentActive||!permissions.has('interrupt'));$('attachImage').disabled=agentActive;$('attachFile').disabled=agentActive}
 function composerError(value='',isError=true){text($('composerStatus'),value);$('composerStatus').classList.toggle('hide',!value);$('composerStatus').classList.toggle('error',isError)}
+function acknowledgeSubmission(target,turnId=null){pendingSubmission=null;acceptedSubmission={target,turnId};if(selected===target&&conversation){renderMessages(conversation);composerError('Sent. Waiting for the reply...',false)}}
 function watchAgentEvents(id,enabled){
   if(!enabled){stopAgentEvents();return}if(agentEvents&&agentEventsId===id)return;stopAgentEvents();agentEventsId=id;
   const source=new EventSource(`/mobile/api/conversations/${id}/agent/events`);agentEvents=source;
@@ -217,6 +218,7 @@ async function refreshConversation(id,withAgent=true){
     if(delta.turn_changed)prior.last_turn=delta.last_turn;
     prior._history_token=delta._history_token;prior._turn_token=delta._turn_token;prior.auto_continue=delta.auto_continue;prior.title=delta.title;prior.updated_at=delta.updated_at;
     if(changed){lastAgentRenderKey='';text($('conversationTitle'),prior.title||'Conversation');text($('turnState'),prior.last_turn?.state||'idle');renderMessages(prior);syncComposer(false)}
+    if(acceptedSubmission?.target===id&&prior.last_turn?.id===acceptedSubmission.turnId&&['completed','failed','interrupted'].includes(prior.last_turn.state)){acceptedSubmission=null;composerError()}
     if(withAgent&&prior.provider==='codex')await loadAgent(id,false,serial);
   }catch(error){if(selected===id)composerError(error.message)}finally{deltaInFlight=false}
 }
@@ -238,15 +240,15 @@ async function sendTurn(target,value){
   if(conversation.provider==='local'){
     const response=await fetch(`/mobile/api/conversations/${target}/turn`,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:conversation.model,message:value,images,transfers,stream:true})});
     if(!response.ok){const raw=await response.text();let data={};try{if(raw)data=JSON.parse(raw)}catch(_error){throw Error('The dashboard response was interrupted. Refresh and try again.')}const error=Error(data.error?.message||data.error||`HTTP ${response.status}`);error.status=response.status;throw error}
-    pendingSubmission=null;clearAttachments();composerError('Sent. Waiting for the reply...',false);await refreshConversation(target);const reader=response.body.getReader();while(true){const result=await reader.read();if(result.done)break}await refreshConversation(target);composerError();return;
+    acknowledgeSubmission(target);clearAttachments();await refreshConversation(target);const reader=response.body.getReader();while(true){const result=await reader.read();if(result.done)break}await refreshConversation(target);acceptedSubmission=null;if(selected===target)composerError();return;
   }
-  const delivered=await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},false);pendingSubmission=null;clearAttachments();composerError('Sent. Waiting for the reply...',false);await refreshConversation(target);composerError();return delivered;
+  const delivered=await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},false);acknowledgeSubmission(target,delivered.result.turn_id);clearAttachments();await refreshConversation(target);return delivered;
 }
 async function deliverCodexAtNextBoundary(target,body,preferSteer){let steer=preferSteer;for(let attempt=0;attempt<3;attempt++){if(steer&&((body.images||[]).length||(body.transfers||[]).length))throw Error('The active turn cannot accept attachments. They remain attached; send them when it finishes.');try{return{delivery:steer?'steer':'turn',result:await post(`/mobile/api/conversations/${target}${steer?'/agent/steer':'/turn'}`,steer?{message:body.message}:body)}}catch(error){if(error.status!==409)throw error;steer=!steer}}throw Error('The Codex turn changed state repeatedly. Your message was not duplicated; try once more.')}
 $('sendForm').onsubmit=async event=>{event.preventDefault();if(!selected||!conversation)return;const value=$('message').value.trim();if(!value&&!pendingImages.length&&!pendingFiles.length)return;const button=$('sendForm').querySelector('button[type=submit]');button.disabled=true;const target=selected;const current=conversation;$('message').value='';pendingSubmission={target,value};renderMessages(current);composerError('Sending...',false);try{
-  if(conversation.provider==='codex'){const images=pendingImages.map(({name,type,data_url})=>({name,type,data_url})),transfers=pendingFiles.map(item=>item.id);await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},agentActive);pendingSubmission=null;clearAttachments();composerError('Sent. Waiting for the reply...',false);await refreshConversation(target);composerError();return}
+  if(conversation.provider==='codex'){const images=pendingImages.map(({name,type,data_url})=>({name,type,data_url})),transfers=pendingFiles.map(item=>item.id);const delivered=await deliverCodexAtNextBoundary(target,{model:conversation.model,message:value,images,transfers},agentActive);acknowledgeSubmission(target,delivered.result.turn_id||delivered.result.conversation?.last_turn?.id);clearAttachments();await refreshConversation(target);return}
   await sendTurn(target,value);
-}catch(error){const unconfirmed=!!pendingSubmission;pendingSubmission=null;if(selected===target){if(unconfirmed&&!$('message').value)$('message').value=value;renderMessages(conversation);composerError(`${error.message} ${unconfirmed?'Check the chat before retrying; delivery may have succeeded.':'The message was accepted; refresh the chat to check its status.'}`)}}finally{button.disabled=false}};
+}catch(error){const unconfirmed=!!pendingSubmission;pendingSubmission=null;acceptedSubmission=null;if(selected===target){if(unconfirmed&&!$('message').value)$('message').value=value;renderMessages(conversation);composerError(`${error.message} ${unconfirmed?'Check the chat before retrying; delivery may have succeeded.':'The message was accepted; refresh the chat to check its status.'}`)}}finally{button.disabled=false}};
 async function interruptActiveTurn(confirmFirst=true){if(!selected||!agentActive||!permissions.has('interrupt')||(confirmFirst&&!confirm('Stop the current turn?')))return;const target=selected;try{composerError();await post(`/mobile/api/conversations/${target}/agent/interrupt`,{});if(selected===target)await openConversation(target)}catch(error){composerError(error.message)}}
 $('interrupt').onclick=()=>interruptActiveTurn(true);
 document.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.isComposing||event.repeat||event.defaultPrevented||!agentActive||(activeMode!=='chat'&&activeMode!=='coding'))return;event.preventDefault();interruptActiveTurn(false)});

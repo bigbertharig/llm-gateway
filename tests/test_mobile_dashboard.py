@@ -222,5 +222,7 @@ def test_mobile_send_shows_pending_feedback_before_network_ack():
     html = STATIC.read_text(encoding='utf-8')
     assert "$('message').value='';pendingSubmission={target,value};renderMessages(current);composerError('Sending...',false)" in html
     assert "pending.setAttribute('aria-label','Message sending')" in html
-    assert "composerError('Sent. Waiting for the reply...',false)" in html
+    assert "function acknowledgeSubmission(target,turnId=null)" in html
+    assert "renderMessages(conversation);composerError('Sent. Waiting for the reply...',false)" in html
+    assert "prior.last_turn?.id===acceptedSubmission.turnId" in html
     assert "Check the chat before retrying; delivery may have succeeded." in html
