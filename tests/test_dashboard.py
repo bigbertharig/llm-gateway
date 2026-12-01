@@ -22,73 +22,83 @@ def menv():
 def test_page_and_rig_status(menv):  # noqa: F811
     c = menv["client"]
     page = c.get("/dashboard/")
-    assert page.status_code == 200 and "Rig dashboard" in page.text and "/dashboard/api/" in page.text
+    assert page.status_code == 200 and "Rig dashboard" in page.text
+    assert "__ASSET_VERSION__" not in page.text
+    assets = {name: c.get("/dashboard/assets/" + name) for name in ("dashboard.css", "dashboard-core.js",
+        "dashboard-rig.js", "dashboard-models.js", "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js")}
+    assert all(response.status_code == 200 for response in assets.values())
+    assert all(response.headers["cache-control"] == "private, max-age=31536000, immutable"
+               for response in assets.values())
+    assert all("/dashboard/assets/" + name in page.text for name in assets)
+    assert c.get("/dashboard/assets/not-allowed.js").status_code == 404
+    source = page.text + "\n" + "\n".join(response.text for response in assets.values())
+    assert "/dashboard/api/" in source
     for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
         route = c.get("/dashboard/" + view)
         assert route.status_code == 200 and route.text == page.text
     assert c.get("/dashboard/unknown").status_code == 404
-    assert 'window.addEventListener("popstate"' in page.text
-    assert 'history[navigation === "replace" ? "replaceState" : "pushState"]' in page.text
-    assert 'id="dashboard-refresh"' in page.text
-    assert 'data-tab="cloud"' in page.text and 'id="tab-cloud"' in page.text
-    assert 'id="cloud-openrouter-form"' in page.text and 'id="cloud-claude-form"' in page.text
-    assert 'id="cloud-openrouter-select-visible"' in page.text
-    assert 'id="cloud-openrouter-clear-visible"' in page.text
-    assert 'id="cloud-openrouter-selection-count"' in page.text
-    assert 'class="cloud-card cloud-card-full"' in page.text
-    assert 'className = "cloud-model-table"' in page.text
-    assert '"Input $ / 1M"' in page.text and '"Output $ / 1M"' in page.text
-    assert '"release_year", "Released"' in page.text
-    assert 'id="cloud-codex-api-form"' in page.text
-    assert 'id="cloud-claude-code-login"' in page.text
-    assert 'id="cloud-claude-code-complete"' in page.text
-    assert 'Codex (Subscription)' in page.text and 'Codex (API)' in page.text
-    assert 'Claude (Subscription)' in page.text and 'Claude (API)' in page.text
-    assert 'type="password"' in page.text and 'Leave blank to keep the stored key' in page.text
-    assert '$("#dashboard-refresh").onclick = () => refresh(true)' in page.text
-    assert '" · last updated " + localClock(last[refreshTab])' in page.text
-    assert "if (refreshInFlight)" in page.text and "refreshQueuedNow = refreshQueuedNow || now" in page.text
-    assert page.text.count('id="chat-context-meter"') == 1
-    assert "Updating through the current tool/model step." in page.text
-    assert 'api("chat/options")' in page.text
-    assert "new EventSource" in page.text
-    assert 'assistant · progress' in page.text
-    assert '.chat-message.assistant { max-width: 100%; margin-left: 0; color: #fff; }' in page.text
-    assert 'id="chat-toggle-tools"' in page.text and "desktop-show-tools" in page.text
-    assert "chatToolDisclosure" in page.text and 'document.createElement("details")' in page.text
-    assert "chat-tool-disclosure" in page.text and "Show earlier activity (" in page.text
-    assert "chat-compaction-marker" in page.text and 'started.textContent = "Compaction started"' in page.text
-    assert 'finished.textContent = "Compaction finished"' in page.text and 'className = "compaction-rule"' in page.text
-    assert "color: var(--warm)" in page.text and "background: var(--warm)" in page.text
-    assert "flushTranscriptHistory" in page.text and "historicalAt <= eventAt" in page.text
-    assert "Date.parse(left.event.received_at" in page.text and ".map((row) => row.event)" in page.text
-    assert 'showChatCommandOutput("Codex context compaction finished.")' in page.text
-    assert 'event.method === "thread/compacted"' in page.text and "pendingCodexCompaction" in page.text
-    assert "chatVisibleToolRows += 80" in page.text
-    assert "deliverCodexAtNextBoundary" in page.text and "error.status = res.status" in page.text
-    assert 'error.status !== 409' in page.text and 'steer = !steer' in page.text
-    assert 'aria-valuetext", "Context usage pending"' in page.text
-    assert 'windowDurationMins === 300' in page.text
-    assert 'remaining <= 10 ? "bad" : remaining <= 25 ? "warn"' in page.text
-    assert 'id="chat-limit-alert"' in page.text
-    assert "renderChatMarkdown" in page.text and "Attach images" in page.text and "Enter sends" in page.text
-    assert "historical_turns" in page.text and "renderHistoricalTurn" in page.text
-    assert 'name === "coding" ? "Start new coding conversation" : "Start new chat"' in page.text
+    assert 'window.addEventListener("popstate"' in source
+    assert 'history[navigation === "replace" ? "replaceState" : "pushState"]' in source
+    assert 'id="dashboard-refresh"' in source
+    assert 'data-tab="cloud"' in source and 'id="tab-cloud"' in source
+    assert 'id="cloud-openrouter-form"' in source and 'id="cloud-claude-form"' in source
+    assert 'id="cloud-openrouter-select-visible"' in source
+    assert 'id="cloud-openrouter-clear-visible"' in source
+    assert 'id="cloud-openrouter-selection-count"' in source
+    assert 'class="cloud-card cloud-card-full"' in source
+    assert 'className = "cloud-model-table"' in source
+    assert '"Input $ / 1M"' in source and '"Output $ / 1M"' in source
+    assert '"release_year", "Released"' in source
+    assert 'id="cloud-codex-api-form"' in source
+    assert 'id="cloud-claude-code-login"' in source
+    assert 'id="cloud-claude-code-complete"' in source
+    assert 'Codex (Subscription)' in source and 'Codex (API)' in source
+    assert 'Claude (Subscription)' in source and 'Claude (API)' in source
+    assert 'type="password"' in source and 'Leave blank to keep the stored key' in source
+    assert '$("#dashboard-refresh").onclick = () => refresh(true)' in source
+    assert '" · last updated " + localClock(last[refreshTab])' in source
+    assert "if (refreshInFlight)" in source and "refreshQueuedNow = refreshQueuedNow || now" in source
+    assert source.count('id="chat-context-meter"') == 1
+    assert "Updating through the current tool/model step." in source
+    assert 'api("chat/options")' in source
+    assert "new EventSource" in source
+    assert 'assistant · progress' in source
+    assert '.chat-message.assistant { max-width: 100%; margin-left: 0; color: #fff; }' in source
+    assert 'id="chat-toggle-tools"' in source and "desktop-show-tools" in source
+    assert "chatToolDisclosure" in source and 'document.createElement("details")' in source
+    assert "chat-tool-disclosure" in source and "Show earlier activity (" in source
+    assert "chat-compaction-marker" in source and 'started.textContent = "Compaction started"' in source
+    assert 'finished.textContent = "Compaction finished"' in source and 'className = "compaction-rule"' in source
+    assert "color: var(--warm)" in source and "background: var(--warm)" in source
+    assert "flushTranscriptHistory" in source and "historicalAt <= eventAt" in source
+    assert "Date.parse(left.event.received_at" in source and ".map((row) => row.event)" in source
+    assert 'showChatCommandOutput("Codex context compaction finished.")' in source
+    assert 'event.method === "thread/compacted"' in source and "pendingCodexCompaction" in source
+    assert "chatVisibleToolRows += 80" in source
+    assert "deliverCodexAtNextBoundary" in source and "error.status = res.status" in source
+    assert 'error.status !== 409' in source and 'steer = !steer' in source
+    assert 'aria-valuetext", "Context usage pending"' in source
+    assert 'windowDurationMins === 300' in source
+    assert 'remaining <= 10 ? "bad" : remaining <= 25 ? "warn"' in source
+    assert 'id="chat-limit-alert"' in source
+    assert "renderChatMarkdown" in source and "Attach images" in source and "Enter sends" in source
+    assert "historical_turns" in source and "renderHistoricalTurn" in source
+    assert 'name === "coding" ? "Start new coding conversation" : "Start new chat"' in source
     # Transcript/capacity polling must not replace an in-progress composer draft.
-    assert "const refreshingDisplayedChat = sameChat && displayedChatId === id" in page.text
-    assert "clearChatView({preserveComposer})" in page.text
-    assert "chatListOpening" in page.text
-    assert "showChatModeLoading" in page.text and '$("#chat-tabs").replaceChildren()' in page.text
-    assert 'transcript.replaceChildren(live)' in page.text
-    assert '$("#chat-title").textContent = "Opening conversation..."' in page.text
-    assert 'expectedMode !== (tab === "coding" ? "coding" : "chat")' in page.text
-    assert '(c.mode || "chat") !== expectedMode' in page.text
-    assert "refreshQueued" in page.text and "Promise.resolve().then(() => refresh(rerunNow))" in page.text
-    assert "due(refreshTab)" in page.text and "last[refreshTab] = Date.now()" in page.text
-    assert '#tab-chat { --panel: #211631' in page.text
-    assert 'nav button[data-tab="chat"][aria-selected="true"]' in page.text
-    assert "stopActiveCodexTurn" in page.text
-    assert 'event.key !== "Escape"' in page.text and 'tab === "chat" || tab === "coding"' in page.text
+    assert "const refreshingDisplayedChat = sameChat && displayedChatId === id" in source
+    assert "clearChatView({preserveComposer})" in source
+    assert "chatListOpening" in source
+    assert "showChatModeLoading" in source and '$("#chat-tabs").replaceChildren()' in source
+    assert 'transcript.replaceChildren(live)' in source
+    assert '$("#chat-title").textContent = "Opening conversation..."' in source
+    assert 'expectedMode !== (tab === "coding" ? "coding" : "chat")' in source
+    assert '(c.mode || "chat") !== expectedMode' in source
+    assert "refreshQueued" in source and "Promise.resolve().then(() => refresh(rerunNow))" in source
+    assert "due(refreshTab)" in source and "last[refreshTab] = Date.now()" in source
+    assert '#tab-chat { --panel: #211631' in source
+    assert 'nav button[data-tab="chat"][aria-selected="true"]' in source
+    assert "stopActiveCodexTurn" in source
+    assert 'event.key !== "Escape"' in source and 'tab === "chat" || tab === "coding"' in source
     assert c.get("/dashboard", follow_redirects=False).status_code in (301, 302, 307)
     rig = c.get("/dashboard/api/rig").json()
     assert rig["gpus"][0]["name"] == "fixture"
@@ -124,7 +134,7 @@ def test_saved_activity_uses_surviving_event_time_on_desktop_and_mobile():
     from pathlib import Path
     import subprocess
     static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
-    desktop = (static / "index.html").read_text()
+    desktop = (static / "dashboard-chat.js").read_text()
     mobile = (static / "mobile.html").read_text()
     activity = desktop[desktop.index("function renderChatActivity("):desktop.index("function codexActivityLine(")]
     timeline = mobile[mobile.index("const timeline=(events,"):mobile.index("  const historical=", mobile.index("const timeline=(events,"))]

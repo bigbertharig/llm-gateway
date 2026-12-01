@@ -1,0 +1,119 @@
+// ---------------------------------------------------------------- rig
+function renderRig(s, health = {}) {
+  const g = s.guard || {}, c = s.controller || {}, act_ = c.active || {};
+  const gpus = s.gpus || [];
+  const shared = s.shared_model_service?.status === "ready" ? s.shared_model_service : null;
+  const sharedClaims = shared ? (s.claims || []).filter((claim) => claim.model === shared.model) : [];
+  const sharedGpuIds = new Set(sharedClaims.flatMap((claim) => claim.gpu_ids || []));
+  const sharedChatGpu = new Map((shared?.chats || []).map((chat) => [chat.gpu, chat]));
+  const free = gpus.filter((x) => x.verdict === "free").length;
+  const used = gpus.reduce((n, x) => n + (x.observed?.used_mb || 0), 0);
+  const total = gpus.reduce((n, x) => n + (x.vram_mb || 0), 0);
+  const scan = s.gpu_scan || {};
+  const offline = s.from_copy || s.rig?.reachable === false;
+  const unhealthy = offline || g.level === "stop" || g.level === "bad" || scan.ok === false;
+  const warning = !unhealthy && (g.level !== "ok" || g.loads_admitted === false);
+  $("#rig-summary").innerHTML =
+    `<div class="rig-hero ${unhealthy ? "bad" : warning ? "warn" : ""}"><span class="rig-kicker">Rig status</span>` +
+    `<strong>${offline ? "Rig unreachable" : unhealthy ? "Needs attention" : warning ? "Limited" : "Rig healthy"}</strong>` +
+    `<small>${esc(g.why || "Guard clear")} · ${esc(s.mode || "unknown mode")} · controller ${esc(act_.id || "none")}</small></div>` +
+    `<div class="rig-metric"><label>GPUs available</label><strong>${free} / ${gpus.length}</strong><small>${gpus.length - free} occupied or reserved</small></div>` +
+    `<div class="rig-metric"><label>VRAM in use</label><strong>${fmt(used / 1024, 1)} GiB</strong><small>of ${fmt(total / 1024, 1)} GiB detected</small></div>` +
+    `<div class="rig-metric"><label>RAM available</label><strong>${fmt((g.mem_available_mb || 0) / 1024, 1)} GiB</strong><small>system memory</small></div>` +
+    `<div class="rig-metric"><label>GPU power</label><strong>${fmt(g.gpu_power_total_w, 0)} W</strong><small>CPU ${fmt(g.cpu_package_c, 0)} °C</small></div>`;
+  const checks = [
+    ["Manager guard", g.level === "ok" && g.loads_admitted !== false, g.level || "unknown"],
+    ["GPU scan", scan.ok === true, scan.ok === false ? "failed" : scan.ok === true ? "ready" : "unknown"],
+  ];
+  $("#rig-health").innerHTML = checks.map(([name, ok, detail]) =>
+    `<span class="rig-health-pill ${ok ? "good" : detail === "unknown" || detail === "unavailable" ? "warn" : "bad"}">${esc(name)} · ${esc(detail)}</span>`).join("") +
+    `<button class="act" id="rig-refresh-health" type="button">Refresh health</button>`;
+  $("#rig-refresh-health").onclick = () => refresh(true);
+  const alerts = [];
+  if (offline) alerts.push(`Rig unreachable${s.rig?.down_since ? " since " + s.rig.down_since : ""}; showing last status`);
+  if (s.state_error) alerts.push(s.state_error);
+  if (s.last_error) alerts.push(s.last_error);
+  if (g.level !== "ok" && g.why) alerts.push(`Manager guard: ${g.why}`);
+  for (const error of scan.errors || []) alerts.push(`GPU scan: ${error}`);
+  $("#rig-alerts").innerHTML = alerts.slice(0, 5).map((a) => `<div>${esc(a)}</div>`).join("");
+  $("#rig-gpu-count").textContent = `${gpus.length} detected · ${free} free`;
+  const board = $("#board");
+  board.innerHTML = gpus.map((x) => {
+    const o = x.observed || {}, l = x.lease;
+    const sharedOnCard = sharedGpuIds.has(x.gpu);
+    const chatOnCard = sharedChatGpu.get(x.gpu);
+    const verdict = sharedOnCard ? "shared_model" : x.verdict;
+    const vram = x.vram_mb ? Math.max(0, Math.min(100, Math.round(100 * (o.used_mb || 0) / x.vram_mb))) : 0;
+    const t = o.temp_c, tp = t == null ? 0 : Math.min(100, Math.max(0, (t - 30) * 100 / 60));
+    const holder = sharedOnCard ? `${esc(shared.model)} · ${chatOnCard ? chatOnCard.chat_id === "main" ? "main chat" : "additional chat" : "shared weights"}` :
+      l ? `${esc(l.model || l.owner || "leased")} · ${esc(l.controller || "")}` :
+      x.claim ? `${esc(x.claim_info?.model || x.claim)} · ${esc(x.claim_info?.purpose || "reserved")}` :
+      (o.containers || []).length ? esc(o.containers.join(", ")) : "Available for placement";
+    return `<div class="slot">
+      <div class="head"><span class="idx">${esc(x.gpu)}</span><span class="card">${esc(x.name || "GPU")}</span></div>
+      <div class="verdict v-${esc(verdict)}">${sharedOnCard ? "Shared model loaded" : esc(String(verdict).replace("_", " "))}</div>
+      <div class="holder">${holder}</div>
+      <div class="meter" role="meter" aria-label="GPU ${x.gpu} VRAM" aria-valuenow="${vram}" aria-valuemin="0" aria-valuemax="100"><i style="width:${vram}%;background:var(--cool)"></i></div>
+      <div class="stats"><span>VRAM <b>${fmt((o.used_mb || 0) / 1024, 1)}</b>/${fmt((x.vram_mb || 0) / 1024, 1)} GiB</span><span><b>${vram}%</b></span></div>
+      <div class="meter" role="meter" aria-label="GPU ${x.gpu} temperature" aria-valuenow="${fmt(t, 0)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${tp}%;background:${heat(t)}"></i></div>
+      <div class="stats"><span><b>${fmt(t, 0)} °C</b> · ${fmt(o.power_w, 0)} W</span><span>util <b>${fmt(o.util_pct, 0)}%</b></span></div>
+      <details class="rig-actions"><summary>Card actions</summary><button class="act danger" data-kill="${x.gpu}">Stop workloads</button></details>
+    </div>`;
+  }).join("") || '<div class="line">No GPUs reported by the manager.</div>';
+  board.querySelectorAll("[data-kill]").forEach((b) => b.onclick = () => act(`Kill card ${b.dataset.kill}`, "rig/kill",
+    {gpu_ids: [Number(b.dataset.kill)], reason: "dashboard"},
+    `Stop every runtime on card ${b.dataset.kill}, release its lease and drop claims on it?`));
+  const profs = Object.entries(s.profiles || {});
+  const sharedProfile = shared ? `<div class="rig-profile"><div><strong>${esc(shared.model)}</strong>` +
+    `<small>Shared service ready · GPUs ${esc([...sharedGpuIds].sort((a, b) => a - b).join(", "))} · ${esc((shared.chats || []).length)} chat contexts</small>` +
+    (shared.chats || []).map((chat) => `<small>${chat.chat_id === "main" ? "Main chat" : "Additional chat"} · GPU ${esc(chat.gpu)} · ` +
+      `${esc(chat.context_cap || "?")} tokens reserved · ${esc(chat.used_tokens || 0)} occupied` +
+      (chat.reservation?.reserved_mib ? ` · ${esc(chat.reservation.reserved_mib)} MiB reservation` : "") + `</small>`).join("") +
+    `</div></div>` : "";
+  $("#profiles").innerHTML = sharedProfile + (profs.length ? profs.map(([pid, p]) =>
+    `<div class="rig-profile"><div><strong>${esc(p.model || pid)}</strong><small>${esc(pid)} · ${esc(p.state || "unknown")} · ${esc((p.gpus || []).join(", "))} GPU · ${esc(p.ctx_size || "?")} context</small></div>` +
+    `<button class="act" data-unload="${esc(pid)}">Unload</button></div>`).join("") :
+    shared ? '<div class="line">No additional manager profiles loaded.</div>' : '<div class="line">No loaded models reported.</div>');
+  $("#profiles").querySelectorAll("[data-unload]").forEach((b) => b.onclick = () => act(`Unload ${b.dataset.unload}`, "rig/unload", {profile: b.dataset.unload}));
+  const activeItems = ((s.plan || {}).items || []).filter((i) => ["queued", "running"].includes(i.state));
+  const activeRuns = ((s.plan || {}).runs || []).filter((r) => r.state === "running");
+  const claims = s.claims || [];
+  $("#rig-active").innerHTML = `<div class="line"><b>${activeItems.length}</b> manager jobs · <b>${activeRuns.length}</b> runs</div>` +
+    (!activeItems.length && !activeRuns.length ? '<div class="line">No tracked job is running.</div>' : "") +
+    activeItems.slice(0, 5).map((i) => `<div class="rig-profile"><div><strong>${esc(i.args?.note || i.args?.run || i.args?.profile || i.id)}</strong><small>${esc(i.state)} · ${esc(i.kind)} · ${esc(i.id)}</small></div></div>`).join("") +
+    activeRuns.slice(0, 5).map((r) => `<div class="rig-profile"><div><strong>${esc(r.run)}</strong><small>Running · ${esc(r.owner || "manager run")}</small></div></div>`).join("") +
+    `<div class="line"><b>${claims.length}</b> GPU reservations. A reservation does not confirm a model is loaded.</div>` +
+    claims.slice(0, 8).map((claim) => {
+      const cards = (claim.gpu_ids || []).map((id) => gpus.find((gpu) => gpu.gpu === id)).filter(Boolean);
+      const memory = cards.map((gpu) => `GPU ${gpu.gpu}: ${fmt((gpu.observed?.used_mb || 0) / 1024, 1)} / ${fmt((gpu.vram_mb || 0) / 1024, 1)} GiB VRAM in use`).join(" · ");
+      return `<div class="rig-profile"><div><strong>${esc(claim.model || claim.name)}</strong>` +
+        `<small>${esc(claim.purpose || "reservation")} target · ${esc(claim.name)} · GPUs ${esc((claim.gpu_ids || []).join(", "))} · by ${esc(claim.by || claim.owner || "unknown")}</small>` +
+        (memory ? `<small>${esc(memory)}; process not identified by manager</small>` : "") +
+        `</div><button class="act" data-unclaim="${esc(claim.name)}">Release</button></div>`;
+    }).join("");
+  $("#rig-active").querySelectorAll("[data-unclaim]").forEach((b) => b.onclick = () => act(`Unclaim ${b.dataset.unclaim}`, "rig/unclaim",
+    {name: b.dataset.unclaim}, `Remove claim ${b.dataset.unclaim}? Its cards go back to the shared pool.`));
+
+  const items = ((s.plan || {}).items || []).slice(-10).reverse();
+  $("#plan").innerHTML = items.length ? `<table><tr><th>Item</th><th>State</th><th>Kind</th><th>Profile</th><th>Cards</th><th></th></tr>` +
+    items.map((i) => `<tr><td class="mono">${esc(i.id)}</td><td>${esc(i.state)}</td><td>${esc(i.kind)}</td><td class="mono">${esc((i.args || {}).profile || "")}</td>
+      <td class="num">${esc(((i.args || {}).gpus || []).join(","))}</td>
+      <td>${["queued", "running"].includes(i.state) ? `<button class="act" data-cancel="${esc(i.id)}">Cancel</button>` : ""}</td></tr>`).join("") + "</table>" : '<div class="line">The plan is empty.</div>';
+  $("#plan").querySelectorAll("[data-cancel]").forEach((b) => b.onclick = () => act(`Cancel ${b.dataset.cancel}`, "rig/cancel", {item: b.dataset.cancel}));
+
+  const runs = ((s.plan || {}).runs || []).slice().reverse();
+  $("#runs").innerHTML = runs.length ? `<table><tr><th>Run</th><th>State</th><th>Attempts</th><th>Started</th><th>Result</th><th></th></tr>` +
+    runs.map((r) => `<tr><td class="mono">${esc(r.run)}</td><td>${esc(r.state)}</td><td class="num">${esc(r.attempts || 1)}</td>
+      <td class="mono">${esc(r.started_at || "")}</td><td>${esc(r.result || "")}</td>
+      <td>${["interrupted", "failed", "stopped"].includes(r.state) ? `<button class="act" data-recover="${esc(r.run)}">Resume</button>` : ""}
+          ${r.state === "running" ? `<button class="act" data-stoprun="${esc(r.run)}">Stop</button>` : ""}
+          ${["interrupted", "failed", "stopped", "finished"].includes(r.state) ? `<button class="act" data-dismiss="${esc(r.run)}">Dismiss</button>` : ""}</td></tr>`).join("") +
+    "</table>" : '<div class="line">No manager runs.</div>';
+  $("#runs").querySelectorAll("[data-recover]").forEach((b) => b.onclick = () => act(`Resume ${b.dataset.recover}`, "rig/run/recover", {run: b.dataset.recover}));
+  $("#runs").querySelectorAll("[data-dismiss]").forEach((b) => b.onclick = () => act(`Dismiss ${b.dataset.dismiss}`, "rig/run/dismiss", {run: b.dataset.dismiss}, `Dismiss ${b.dataset.dismiss}? It will not be resumed, and what it still holds is cleaned up.`));
+  $("#runs").querySelectorAll("[data-stoprun]").forEach((b) => b.onclick = () => act(`Stop ${b.dataset.stoprun}`, "rig/run/stop", {run: b.dataset.stoprun}, `Stop ${b.dataset.stoprun} and clean up what it holds?`));
+
+  const ev = ((s.rig || {}).events || []).slice().reverse();
+  $("#events").innerHTML = ev.length ? ev.map((e) => `<div class="line">${esc(e.at)} &middot; ${esc(e.event)}</div>`).join("") : '<div class="line">No events since the gateway started.</div>';
+  $("#stamp").textContent = "observed " + (s.observed_at || "?");
+}

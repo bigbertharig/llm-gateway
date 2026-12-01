@@ -31,6 +31,9 @@ from llm_gateway.orchestration_client import ManagerError
 
 def test_dashboard_hides_internal_workspace_routing_from_chat_sidebars():
     page = (Path(__file__).parents[1] / "src/llm_gateway/dashboard/static/index.html").read_text()
+    static = Path(__file__).parents[1] / "src/llm_gateway/dashboard/static"
+    page += "\n" + "\n".join(path.read_text() for path in static.glob("dashboard-*.js"))
+    page += "\n" + (static / "dashboard.css").read_text()
     assert 'data-tab="upload"' in page and 'id="tab-upload"' in page
     assert "File located here:" in page and "Copy path" in page
     assert 'timeZoneName: "short"' in page

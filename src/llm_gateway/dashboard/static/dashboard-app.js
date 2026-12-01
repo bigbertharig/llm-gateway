@@ -1,0 +1,138 @@
+// ---------------------------------------------------------------- tabs, forms, refresh
+const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
+const dashboardBase = location.pathname.startsWith("/gpurig") ? "/gpurig" : "/dashboard";
+function tabFromPath() {
+  const path = location.pathname.replace(/\/$/, "");
+  const name = path.startsWith(dashboardBase + "/") ? path.slice(dashboardBase.length + 1) : "";
+  return dashboardTabs.has(name) ? name : null;
+}
+let tab = (() => {
+  const pathTab = tabFromPath();
+  if (pathTab) return pathTab;
+  try { const saved = localStorage.getItem("dash-tab"); return dashboardTabs.has(saved) ? saved : "rig"; }
+  catch (e) { return "rig"; }
+})();
+let shownTab = null;
+let forceChatScrollBottom = false;
+function scrollActiveChatToBottom() {
+  if (!(["chat", "coding"].includes(tab)) || !chatId) return;
+  const box = $("#chat-messages");
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+}
+function show(name, navigation = "push") {
+  if (!dashboardTabs.has(name)) return;
+  if (document.body?.dataset?.runtimeEnabled === "false" && ["rig", "models", "benchmarks"].includes(name)) name = "cloud";
+  if (navigation !== "none") {
+    const target = dashboardBase + "/" + name;
+    if (location.pathname !== target)
+      history[navigation === "replace" ? "replaceState" : "pushState"](null, "", target);
+  }
+  if ((name === "coding" || name === "chat") && shownTab !== name) {
+    forceChatScrollBottom = true;
+    if ((shownTab === "chat" || shownTab === "coding") && chatId) {
+      chatDrafts.set(chatId, $("#chat-input").value);
+      chatImageDrafts.set(chatId, chatImages);
+      chatFileDrafts.set(chatId, chatFiles);
+    }
+    chatOpening++;
+    chatListOpening++;
+    currentChatSnapshot = null;
+    chatBoundModel = "";
+    activeChatWorkspace = null;
+    try {
+      const saved = localStorage.getItem("dash-chat-id-" + name);
+      chatNoSelection = saved === "";
+      chatId = saved || "";
+    } catch (e) { chatId = ""; chatNoSelection = false; }
+    displayedChatId = "";
+    showChatModeLoading(name);
+  }
+  shownTab = name;
+  tab = name;
+  if (name === "chat" || name === "coding")
+    $("#chat-new").textContent = name === "coding" ? "Start new coding conversation" : "Start new chat";
+  if (name === "coding") {
+    $("#coding-models-panel").append($(".chat-sidebar"));
+    $("#coding-chat-host").append($("#chat-shell"));
+  } else if (name === "chat") {
+    $("#chat-shell").prepend($(".chat-sidebar"));
+    $("#tab-chat").append($("#chat-shell"));
+  }
+  try { localStorage.setItem("dash-tab", name); } catch (e) { /* private window */ }
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + name);
+  refresh(true);
+}
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
+window.addEventListener("popstate", () => show(tabFromPath() || tab, "none"));
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { scrollActiveChatToBottom(); refresh(true); }
+});
+window.addEventListener("focus", scrollActiveChatToBottom);
+$("#load-form").onsubmit = (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = {model: f.get("model"), gpu_ids: f.get("gpu_ids"), cards: f.get("cards"), use: f.get("use"), wait_s: Number(f.get("wait_s") || 0),
+                args: f.get("args"), force: f.get("force") === "on"};
+  act(`Load ${body.model}`, "rig/load", body, body.force ? `Kill whatever runs on cards ${body.gpu_ids} and load ${body.model}?` : "");
+};
+const every = {rig: 5000, models: 60000, benchmarks: 15000, upload: 10000, cloud: 30000, chat: 10000, coding: 10000};
+let last = {};
+const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
+  hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
+}).format(new Date(stamp));
+let refreshInFlight = null;
+let refreshQueued = false, refreshQueuedNow = false;
+async function refresh(now) {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    refreshQueuedNow = refreshQueuedNow || now;
+    return refreshInFlight;
+  }
+  const refreshTab = tab;
+  const button = $("#dashboard-refresh");
+  button.disabled = true;
+  refreshInFlight = (async () => {
+    const due = (k) => now || !last[k] || Date.now() - last[k] > every[k];
+    try {
+      if (refreshTab === "rig" && due("rig")) {
+        renderRig(await api("rig"));
+        last.rig = Date.now();
+        if (!modelsData) renderModels(await api("models"));
+      }
+      if (refreshTab === "models" && due("models")) { renderModels(await api("models")); last.models = Date.now(); }
+      if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
+      if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
+      if (refreshTab === "cloud" && due("cloud")) { await loadCloud(); last.cloud = Date.now(); }
+      if ((refreshTab === "chat" || refreshTab === "coding") && due(refreshTab) && !chatBusy) {
+        await Promise.all([loadChat(), loadUploads()]);
+        if (refreshTab === "coding" && tab === refreshTab) await loadCodingWorkspace();
+        if (tab === refreshTab) last[refreshTab] = Date.now();
+      }
+      if (tab === refreshTab && last[refreshTab]) $("#stamp").textContent = "updated " + localClock(last[refreshTab]);
+    } catch (e) {
+      if (tab === refreshTab) {
+        const prior = last[refreshTab] ? " · last updated " + localClock(last[refreshTab]) : "";
+        $("#stamp").textContent = "refresh failed: " + e.message + prior;
+      }
+    }
+  })();
+  try { await refreshInFlight; }
+  finally {
+    const rerun = refreshQueued || tab !== refreshTab;
+    const rerunNow = refreshQueuedNow || tab !== refreshTab;
+    refreshQueued = false; refreshQueuedNow = false;
+    refreshInFlight = null; button.disabled = false;
+    if (rerun) Promise.resolve().then(() => refresh(rerunNow));
+  }
+}
+$("#dashboard-refresh").onclick = () => refresh(true);
+if (document.body?.dataset?.runtimeEnabled === "false") {
+  for (const name of ["rig", "models", "benchmarks"]) {
+    const button = document.querySelector(`[data-tab="${name}"]`);
+    if (button) button.hidden = true;
+  }
+  if (["rig", "models", "benchmarks"].includes(tab)) tab = "cloud";
+}
+show(tab, "replace");
+setInterval(() => { if (!document.hidden) refresh(false); }, 2500);

@@ -11,7 +11,9 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
 
     def upstream(request):
         calls.append((request.method, request.url.path))
-        return httpx.Response(200, text="Rig dashboard")
+        return httpx.Response(200, text="Rig dashboard",
+                              headers={"cache-control": "private, max-age=31536000, immutable"}
+                              if request.url.path.startswith("/dashboard/assets/") else {})
 
     transport = httpx.MockTransport(upstream)
     monkeypatch.setenv("LAN_DASHBOARD_ALLOWED_HOSTS", "raspberrypi.local")
@@ -21,6 +23,12 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
         for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
             assert client.get("/gpurig/" + view, headers=headers).status_code == 200
         assert client.get("/gpurig/unknown", headers=headers).status_code == 404
+        for asset in ("dashboard.css", "dashboard-core.js", "dashboard-rig.js", "dashboard-models.js",
+                      "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js"):
+            response = client.get("/dashboard/assets/" + asset, headers=headers)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "private, max-age=31536000, immutable"
+        assert client.get("/dashboard/assets/unknown.js", headers=headers).status_code == 404
         assert client.get("/v1/manager/status", headers=headers).status_code == 404
         assert client.get("/v1/manager/local-agent-capabilities", headers=headers).status_code == 200
         assert client.get("/dashboard/api/cloud/settings", headers=headers).status_code == 200
@@ -45,6 +53,9 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
         assert calls == [("GET", "/dashboard/"),
                          *(("GET", "/dashboard/" + view) for view in
                            ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding")),
+                         *(("GET", "/dashboard/assets/" + name) for name in
+                           ("dashboard.css", "dashboard-core.js", "dashboard-rig.js", "dashboard-models.js",
+                            "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js")),
                          ("GET", "/v1/manager/local-agent-capabilities"),
                          ("GET", "/dashboard/api/cloud/settings"),
                          ("GET", "/dashboard/api/cloud/openrouter/models"),

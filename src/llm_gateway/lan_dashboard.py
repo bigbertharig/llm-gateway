@@ -16,7 +16,11 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 UPSTREAM = "http://127.0.0.1:8080"
 GET_PATHS = frozenset({
-    "/gpurig", "/gpurig/", "/dashboard", "/dashboard/", "/dashboard/api/rig", "/dashboard/api/models",
+    "/gpurig", "/gpurig/", "/dashboard", "/dashboard/",
+    "/dashboard/assets/dashboard.css", "/dashboard/assets/dashboard-core.js",
+    "/dashboard/assets/dashboard-rig.js", "/dashboard/assets/dashboard-models.js",
+    "/dashboard/assets/dashboard-benchmarks.js", "/dashboard/assets/dashboard-chat.js",
+    "/dashboard/assets/dashboard-app.js", "/dashboard/api/rig", "/dashboard/api/models",
     "/dashboard/api/benchmarks", "/dashboard/api/orchestration",
     "/dashboard/api/orchestration/diagnostics", "/dashboard/api/orchestration/activity",
     "/dashboard/api/chat/options", "/dashboard/api/chat/conversations",
@@ -40,8 +44,8 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'unsafe-inline'; "
-        "style-src 'unsafe-inline' https://fonts.googleapis.com; "
+        "default-src 'none'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src https://fonts.gstatic.com; connect-src 'self'; "
         "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
     ),
@@ -175,6 +179,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
             headers["Location"] = result.headers["location"]
         if "content-type" in result.headers:
             headers["Content-Type"] = result.headers["content-type"]
+        if route.startswith("/dashboard/assets/") and "cache-control" in result.headers:
+            headers["Cache-Control"] = result.headers["cache-control"]
         return Response(result.content if request.method != "HEAD" else b"", status_code=result.status_code,
                         headers=headers)
 

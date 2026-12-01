@@ -1,0 +1,362 @@
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+function appendChatInline(parent, text) {
+  const pattern = /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\n]+)\)|(https?:\/\/[^\s<]+)|\*\*[^*\n]+\*\*)/g;
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > offset) parent.append(document.createTextNode(text.slice(offset, match.index)));
+    if (match[0].startsWith("**")) {
+      const strong = document.createElement("strong"); strong.textContent = match[0].slice(2, -2); parent.append(strong);
+    } else if (match[0].startsWith("`")) {
+      const code = document.createElement("code"); code.textContent = match[0].slice(1, -1); parent.append(code);
+    } else {
+      const label = match[2] || match[0];
+      const href = (match[3] || match[0]).trim().replace(/^<|>$/g, "");
+      if (/^https?:\/\//i.test(href)) {
+        const link = document.createElement("a"); link.href = href; link.textContent = label;
+        link.target = "_blank"; link.rel = "noopener noreferrer"; parent.append(link);
+      } else {
+        const path = document.createElement("button"); path.type = "button"; path.className = "chat-path-link";
+        path.textContent = label; path.title = "Copy local path: " + href;
+        path.onclick = async () => { try { await navigator.clipboard.writeText(href); toast("Copied path: " + href, "good"); }
+          catch (e) { toast("Path: " + href); } };
+        parent.append(path);
+      }
+    }
+    offset = match.index + match[0].length;
+  }
+  if (offset < text.length) parent.append(document.createTextNode(text.slice(offset)));
+}
+function renderChatMarkdown(target, source) {
+  target.replaceChildren();
+  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+  let paragraph = [], list = null, code = null;
+  const tableCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  const isTableDivider = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+  const flushParagraph = () => { if (!paragraph.length) return;
+    const p = document.createElement("p"); appendChatInline(p, paragraph.join("\n")); target.append(p); paragraph = []; };
+  const flushList = () => { if (list) { target.append(list); list = null; } };
+  let listStack = [];
+  const finishList = () => { flushList(); listStack = []; };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.startsWith("```")) {
+      flushParagraph(); finishList();
+      if (code) { const pre = document.createElement("pre"), node = document.createElement("code");
+        node.textContent = code.join("\n"); pre.append(node); target.append(pre); code = null; }
+      else code = [];
+      continue;
+    }
+    if (code) { code.push(line); continue; }
+    if (!line.trim()) { flushParagraph(); finishList(); continue; }
+    if (line.includes("|") && index + 1 < lines.length && isTableDivider(lines[index + 1])) {
+      flushParagraph(); finishList();
+      const headings = tableCells(line), wrap = document.createElement("div"), table = document.createElement("table");
+      wrap.className = "chat-table-wrap";
+      const header = document.createElement("thead"), headerRow = document.createElement("tr");
+      for (const heading of headings) { const cell = document.createElement("th"); appendChatInline(cell, heading); headerRow.append(cell); }
+      header.append(headerRow); table.append(header);
+      const body = document.createElement("tbody"); index++;
+      while (index + 1 < lines.length && lines[index + 1].includes("|") && lines[index + 1].trim()) {
+        const row = document.createElement("tr");
+        for (const value of tableCells(lines[++index])) { const cell = document.createElement("td"); appendChatInline(cell, value); row.append(cell); }
+        body.append(row);
+      }
+      table.append(body); wrap.append(table); target.append(wrap); continue;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) { flushParagraph(); finishList(); const h = document.createElement("h" + heading[1].length);
+      appendChatInline(h, heading[2]); target.append(h); continue; }
+    const bullet = line.match(/^(\s*)[-*]\s+(.+)$/), ordered = line.match(/^(\s*)\d+\.\s+(.+)$/);
+    if (bullet || ordered) { flushParagraph(); const match = bullet || ordered;
+      const indent = match[1].replace(/\t/g, "  ").length, tag = ordered ? "ol" : "ul";
+      while (listStack.length && (indent < listStack.at(-1).indent ||
+          indent === listStack.at(-1).indent && tag !== listStack.at(-1).tag)) listStack.pop();
+      if (!listStack.length) { finishList(); list = document.createElement(tag); listStack.push({indent, tag, node: list}); }
+      else if (indent > listStack.at(-1).indent) {
+        const parent = listStack.at(-1).node.lastElementChild;
+        if (parent) { const nested = document.createElement(tag); parent.append(nested);
+          listStack.push({indent, tag, node: nested}); }
+      }
+      const item = document.createElement("li"); appendChatInline(item, match[2]); listStack.at(-1).node.append(item); continue; }
+    const quote = line.match(/^>\s?(.*)$/);
+    if (quote) { flushParagraph(); finishList(); const block = document.createElement("blockquote");
+      appendChatInline(block, quote[1]); target.append(block); continue; }
+    finishList();
+    paragraph.push(line);
+  }
+  if (code) { const pre = document.createElement("pre"), node = document.createElement("code");
+    node.textContent = code.join("\n"); pre.append(node); target.append(pre); }
+  flushParagraph(); finishList();
+}
+const fmt = (v, d = 0) => (v === null || v === undefined || v === "") ? "-" : Number(v).toFixed(d);
+const age = (s) => s == null ? "-" : s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
+let toastTimer;
+function toast(text, cls = "") {
+  const t = $("#toast"); t.textContent = text; t.className = "show " + cls;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 9000);
+}
+async function api(path, body) {
+  const opt = body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const res = await fetch("/dashboard/api/" + path, opt);
+  let data = {};
+  try { data = await res.json(); } catch (e) { data = {}; }
+  if (!res.ok) { const error = new Error((data.error && data.error.message) || `${res.status} ${res.statusText}`);
+    error.status = res.status; throw error; }
+  return data;
+}
+async function managerApi(path, body) {
+  const opt = body === undefined ? {cache: "no-store"} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const res = await fetch("/v1/manager/" + path, opt);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || `${res.status} ${res.statusText}`);
+  return data;
+}
+async function act(label, path, body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  toast(label + "...");
+  try {
+    const out = await api(path, body);
+    toast(label + ": done\n" + (out.message || JSON.stringify(out).slice(0, 400)), "good");
+    refresh(true);
+  } catch (e) { toast(label + " failed: " + e.message, "bad"); }
+}
+async function cloudRequest(path, method = "GET", body) {
+  const options = {method, cache: "no-store", headers: {"Content-Type": "application/json"}};
+  if (body !== undefined) options.body = JSON.stringify(body);
+  const response = await fetch("/dashboard/api/cloud/" + path, options);
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* handled below */ }
+  if (!response.ok) throw new Error(data.error?.message || `${response.status} ${response.statusText}`);
+  return data;
+}
+let cloudSettings = null, openRouterCatalog = [], openRouterSelection = new Set();
+let openRouterSort = {key: "name", direction: "asc"};
+function filteredOpenRouterModels() {
+  const byId = new Map(openRouterCatalog.map((row) => [row.id, row]));
+  for (const id of openRouterSelection) if (!byId.has(id)) byId.set(id, {id, name: id, description: "Selected model"});
+  const query = $("#cloud-openrouter-search").value.trim().toLowerCase();
+  const rows = [...byId.values()].filter((row) =>
+    !query || row.id.toLowerCase().includes(query) || String(row.name || "").toLowerCase().includes(query));
+  const value = (row) => openRouterSort.key === "name" ? String(row.name || row.id).toLowerCase() :
+    row[openRouterSort.key];
+  return rows.sort((left, right) => {
+    const a = value(left), b = value(right);
+    if (a == null && b == null) return left.id.localeCompare(right.id);
+    if (a == null) return 1;
+    if (b == null) return -1;
+    const order = typeof a === "string" ? a.localeCompare(b) : a - b;
+    return (openRouterSort.direction === "asc" ? order : -order) || left.id.localeCompare(right.id);
+  });
+}
+function updateOpenRouterSelectionCount() {
+  const count = openRouterSelection.size;
+  $("#cloud-openrouter-selection-count").textContent = `${count} model${count === 1 ? "" : "s"} selected`;
+}
+function renderCodexAccount(state) {
+  codexConnected = !!state.connected;
+  $("#chat-account-state").textContent = state.error || (state.connected
+    ? "Connected" + (state.email ? ": " + state.email : "") + (state.plan ? " (" + state.plan + ")" : "")
+    : "ChatGPT subscription is not connected.");
+  $("#chat-connect").hidden = false;
+  $("#chat-connect").textContent = state.connected ? "Reconnect ChatGPT account" : "Connect ChatGPT account";
+  $("#chat-disconnect").hidden = !state.connected;
+}
+function renderOpenRouterModels() {
+  const target = $("#cloud-openrouter-models");
+  const rows = filteredOpenRouterModels();
+  updateOpenRouterSelectionCount();
+  if (!rows.length) { target.textContent = openRouterCatalog.length ? "No models match the filter." :
+    "Save an API key, then refresh the catalog."; return; }
+  const table = document.createElement("table"); table.className = "cloud-model-table";
+  const head = document.createElement("thead"), headerRow = document.createElement("tr");
+  const checkHeader = document.createElement("th"); checkHeader.scope = "col";
+  checkHeader.setAttribute("aria-label", "Model selection"); headerRow.append(checkHeader);
+  const columns = [["name", "Model"], ["context_length", "Context"],
+    ["prompt_price_per_million", "Input $ / 1M"],
+    ["completion_price_per_million", "Output $ / 1M"], ["release_year", "Released"]];
+  for (const [key, label] of columns) {
+    const th = document.createElement("th"); th.scope = "col";
+    th.setAttribute("aria-sort", openRouterSort.key === key
+      ? (openRouterSort.direction === "asc" ? "ascending" : "descending") : "none");
+    const button = document.createElement("button"); button.type = "button";
+    button.textContent = label + (openRouterSort.key === key
+      ? (openRouterSort.direction === "asc" ? " ▲" : " ▼") : "");
+    button.onclick = () => {
+      openRouterSort = {key, direction: openRouterSort.key === key && openRouterSort.direction === "asc" ? "desc" : "asc"};
+      renderOpenRouterModels();
+    };
+    th.append(button); headerRow.append(th);
+  }
+  head.append(headerRow); table.append(head);
+  const body = document.createElement("tbody");
+  const price = (value) => value == null ? "—" : value === 0 ? "Free" :
+    "$" + (value < 0.001 ? value.toPrecision(2) : value < 1 ? value.toFixed(3) : value.toFixed(2));
+  for (const row of rows) {
+    const tr = document.createElement("tr"), checkCell = document.createElement("td");
+    const input = document.createElement("input"); input.type = "checkbox"; input.value = row.id;
+    input.setAttribute("aria-label", "Enable " + (row.name || row.id));
+    input.checked = openRouterSelection.has(row.id);
+    input.onchange = () => {
+      if (input.checked) openRouterSelection.add(row.id); else openRouterSelection.delete(row.id);
+      updateOpenRouterSelectionCount();
+    };
+    checkCell.append(input); tr.append(checkCell);
+    const text = document.createElement("td"), name = document.createElement("b");
+    name.textContent = row.name || row.id; const id = document.createElement("small"); id.textContent = row.id;
+    text.append(name, id);
+    const context = document.createElement("td"); context.textContent = Number.isFinite(row.context_length)
+      ? Number(row.context_length).toLocaleString() : "—";
+    const promptPrice = document.createElement("td"); promptPrice.textContent = price(row.prompt_price_per_million);
+    const completionPrice = document.createElement("td"); completionPrice.textContent = price(row.completion_price_per_million);
+    const released = document.createElement("td"); released.textContent = row.release_year || "—";
+    tr.append(text, context, promptPrice, completionPrice, released); body.append(tr);
+  }
+  table.append(body); target.replaceChildren(table);
+}
+async function loadCloud() {
+  try {
+    cloudSettings = await cloudRequest("settings");
+    const openrouter = cloudSettings.openrouter, claude = cloudSettings.claude;
+    openRouterSelection = new Set(openrouter.models || []);
+    $("#cloud-openrouter-status").textContent = openrouter.api_key_configured
+      ? `API key configured · ${openrouter.models.length} model${openrouter.models.length === 1 ? "" : "s"} enabled`
+      : "API key not configured";
+    $("#cloud-claude-status").textContent = claude.api_key_configured
+      ? "API key configured" : "API key not configured";
+    $("#cloud-claude-model").value = claude.model || "";
+    const claudeCode = cloudSettings.claude_code || {};
+    $("#cloud-claude-code-status").textContent = claudeCode.connected
+      ? `Connected: ${claudeCode.email || "Claude account"}${claudeCode.subscription ? " (" + claudeCode.subscription + ")" : ""}`
+      : (claudeCode.error || "Claude Code subscription is not connected.");
+    $("#cloud-claude-code-logout").hidden = !claudeCode.connected;
+    $("#cloud-claude-code-login").textContent = claudeCode.connected
+      ? "Connect a different Claude account" : "Connect Claude account";
+    renderCodexAccount(cloudSettings.codex_subscription || {});
+    const codexApi = cloudSettings.codex_api || {};
+    $("#cloud-codex-api-status").textContent = codexApi.connected
+      ? "OpenAI API key configured for Codex" : (codexApi.error || "Codex API key is not configured.");
+    $("#cloud-codex-api-logout").hidden = !codexApi.connected;
+    renderOpenRouterModels();
+  } catch (error) {
+    $("#cloud-openrouter-status").textContent = "Could not load Cloud settings: " + error.message;
+    $("#cloud-claude-status").textContent = "Could not load Cloud settings: " + error.message;
+    $("#cloud-claude-code-status").textContent = "Could not load Cloud settings: " + error.message;
+    throw error;
+  }
+}
+for (const button of document.querySelectorAll("[data-secret-toggle]")) {
+  button.onclick = () => {
+    const input = document.getElementById(button.dataset.secretToggle);
+    const visible = input.type === "text"; input.type = visible ? "password" : "text";
+    button.textContent = visible ? "◉" : "◎";
+    const provider = input.id.includes("openrouter") ? "OpenRouter" :
+      input.id.includes("codex") ? "OpenAI" : "Claude";
+    button.setAttribute("aria-label", (visible ? "Show " : "Hide ") + provider + " API key");
+    button.title = visible ? "Show API key" : "Hide API key";
+  };
+}
+$("#cloud-openrouter-key").oninput = () => {
+  if ($("#cloud-openrouter-key").value) $("#cloud-openrouter-status").textContent = "Key entered — save to configure.";
+  else if (cloudSettings) $("#cloud-openrouter-status").textContent = cloudSettings.openrouter.api_key_configured
+    ? `API key configured · ${cloudSettings.openrouter.models.length} model${cloudSettings.openrouter.models.length === 1 ? "" : "s"} enabled`
+    : "API key not configured";
+};
+$("#cloud-claude-key").oninput = () => {
+  if ($("#cloud-claude-key").value) $("#cloud-claude-status").textContent = "Key entered — save to configure.";
+  else if (cloudSettings) $("#cloud-claude-status").textContent = cloudSettings.claude.api_key_configured
+    ? "API key configured" : "API key not configured";
+};
+$("#cloud-openrouter-search").oninput = renderOpenRouterModels;
+$("#cloud-openrouter-select-visible").onclick = () => {
+  for (const row of filteredOpenRouterModels()) openRouterSelection.add(row.id);
+  renderOpenRouterModels();
+};
+$("#cloud-openrouter-clear-visible").onclick = () => {
+  for (const row of filteredOpenRouterModels()) openRouterSelection.delete(row.id);
+  renderOpenRouterModels();
+};
+$("#cloud-openrouter-discover").onclick = async () => {
+  try {
+    $("#cloud-openrouter-discover").disabled = true;
+    openRouterCatalog = (await cloudRequest("openrouter/models")).models || [];
+    renderOpenRouterModels(); toast(`Loaded ${openRouterCatalog.length} OpenRouter models.`, "good");
+  } catch (error) { toast("OpenRouter discovery failed: " + error.message, "bad"); }
+  finally { $("#cloud-openrouter-discover").disabled = false; }
+};
+$("#cloud-openrouter-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const models = [...openRouterSelection];
+  try {
+    await cloudRequest("openrouter", "POST", {api_key: $("#cloud-openrouter-key").value, models});
+    $("#cloud-openrouter-key").value = ""; await loadCloud(); last.chat = last.coding = 0;
+    toast("OpenRouter settings saved.", "good");
+  } catch (error) { toast("OpenRouter settings failed: " + error.message, "bad"); }
+};
+$("#cloud-openrouter-clear").onclick = async () => {
+  if (!confirm("Remove the Gateway's stored OpenRouter API key?")) return;
+  try {
+    await cloudRequest("openrouter", "POST", {clear_api_key: true,
+      models: cloudSettings?.openrouter?.models || []});
+    await loadCloud(); last.chat = last.coding = 0; toast("Stored OpenRouter key removed.", "good");
+  } catch (error) { toast("OpenRouter key removal failed: " + error.message, "bad"); }
+};
+$("#cloud-claude-form").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await cloudRequest("claude", "POST", {api_key: $("#cloud-claude-key").value,
+      model: $("#cloud-claude-model").value});
+    $("#cloud-claude-key").value = ""; await loadCloud(); last.chat = last.coding = 0;
+    toast("Claude settings saved.", "good");
+  } catch (error) { toast("Claude settings failed: " + error.message, "bad"); }
+};
+$("#cloud-claude-clear").onclick = async () => {
+  if (!confirm("Remove the Gateway's stored Claude API key?")) return;
+  try {
+    await cloudRequest("claude", "POST", {clear_api_key: true,
+      model: $("#cloud-claude-model").value});
+    await loadCloud(); last.chat = last.coding = 0; toast("Stored Claude key removed.", "good");
+  } catch (error) { toast("Claude key removal failed: " + error.message, "bad"); }
+};
+$("#cloud-codex-api-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const input = $("#cloud-codex-api-key");
+  if (!input.value) { toast("Enter an OpenAI API key.", "bad"); return; }
+  try {
+    await cloudRequest("codex/api-key", "POST", {api_key: input.value});
+    input.value = ""; await loadCloud(); last.chat = last.coding = 0;
+    toast("Codex API key configured.", "good");
+  } catch (error) { toast("Codex API login failed: " + error.message, "bad"); }
+};
+$("#cloud-codex-api-logout").onclick = async () => {
+  if (!confirm("Remove the Codex OpenAI API key from the Gateway?")) return;
+  try { await cloudRequest("codex/api-logout", "POST", {}); await loadCloud();
+    toast("Codex API key removed.", "good"); }
+  catch (error) { toast("Codex API sign-out failed: " + error.message, "bad"); }
+};
+$("#cloud-claude-code-refresh").onclick = () => loadCloud().catch(() => {});
+$("#cloud-claude-code-login").onclick = async () => {
+  try {
+    const result = await cloudRequest("claude-code/login", "POST", {});
+    const box = $("#cloud-claude-code-auth"), link = $("#cloud-claude-code-auth-link");
+    link.href = result.verification_url; box.hidden = false; link.focus();
+    toast("Open Claude authorization, then paste the returned code.", "good");
+  } catch (error) { toast("Claude Code sign-in failed: " + error.message, "bad"); }
+};
+$("#cloud-claude-code-complete").onclick = async () => {
+  const input = $("#cloud-claude-code-auth-code");
+  if (!input.value.trim()) { toast("Paste the Claude authorization code.", "bad"); return; }
+  try {
+    await cloudRequest("claude-code/login/complete", "POST", {code: input.value});
+    input.value = ""; $("#cloud-claude-code-auth").hidden = true; await loadCloud();
+    last.chat = last.coding = 0; toast("Claude subscription connected.", "good");
+  } catch (error) { toast("Claude Code sign-in failed: " + error.message, "bad"); }
+};
+$("#cloud-claude-code-logout").onclick = async () => {
+  if (!confirm("Sign Claude Code out on the Gateway?")) return;
+  try { await cloudRequest("claude-code/logout", "POST", {}); await loadCloud();
+    toast("Claude Code signed out.", "good"); }
+  catch (error) { toast("Claude Code sign-out failed: " + error.message, "bad"); }
+};
+function heat(t) { return t == null ? "var(--line)" : t < 60 ? "var(--cool)" : t < 78 ? "var(--warm)" : "var(--hot)"; }

@@ -22,7 +22,7 @@ The Chat and Coding availability details show every resident chat model, includi
 
 - `src/llm_gateway/dashboard/routes.py`: dashboard API and manager actions.
 - `src/llm_gateway/dashboard/sources.py`: local imported model and benchmark summaries.
-- `src/llm_gateway/dashboard/static/`: desktop and mobile presentation.
+- `src/llm_gateway/dashboard/static/`: desktop and mobile presentation. The desktop page loads ordered, versioned CSS and JavaScript assets: shared helpers and cloud settings, Rig, Models, Benchmarks, shared Chat/Coding, and tab/refresh coordination. Static assets cache across reloads; the HTML remains uncached so it can point to the current version. Hidden desktop tabs pause automatic refresh and refresh when visible again. Mobile remains a separate view.
 - `src/llm_gateway/mobile_dashboard.py`: restricted mobile forwarding and permissions.
 - `tests/test_dashboard.py`, `tests/test_mobile_dashboard.py`: focused route and presentation contracts.
 

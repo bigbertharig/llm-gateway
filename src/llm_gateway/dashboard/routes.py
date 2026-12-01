@@ -3,19 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shlex
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from ..orchestration_client import OrchestrationClient as Manager
 from ..orchestration_client import ManagerError
 from . import sources
 
 STATIC = Path(__file__).parent / "static"
+DASHBOARD_ASSETS = frozenset({
+    "dashboard.css", "dashboard-core.js", "dashboard-rig.js", "dashboard-models.js",
+    "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js",
+})
+
+
+def _asset_version() -> str:
+    digest = hashlib.sha256()
+    for name in sorted(DASHBOARD_ASSETS):
+        digest.update(name.encode())
+        digest.update((STATIC / name).read_bytes())
+    return digest.hexdigest()[:16]
+
 
 
 async def _body(request: Request) -> dict[str, Any]:
@@ -64,8 +78,17 @@ def router(manager: Manager) -> APIRouter:
         if view is not None and view not in {"rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"}:
             raise HTTPException(status_code=404)
         return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8").replace(
+                                "__ASSET_VERSION__", _asset_version()).replace(
                                 "<body>", '<body data-runtime-enabled="' + ("true" if manager is not None else "false") + '">'),
                             headers={"Cache-Control": "no-store"})
+
+    @r.get("/assets/{name}", include_in_schema=False)
+    async def dashboard_asset(name: str):
+        if name not in DASHBOARD_ASSETS:
+            raise HTTPException(status_code=404)
+        media_type = "text/css" if name.endswith(".css") else "text/javascript"
+        return Response((STATIC / name).read_bytes(), media_type=media_type,
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     # ---------------------------------------------------------------- rig (the manager)
 
