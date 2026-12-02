@@ -10,7 +10,8 @@
       "tests/test_orchestration_client.py",
       "tests/test_entrypoint.py",
       "tests/test_compatibility_manifest.py",
-      "tests/test_rigctl_transport.py"
+      "tests/test_rigctl_transport.py",
+      "tests/test_fleet.py"
     ]
   },
   "dashboard_ui": {

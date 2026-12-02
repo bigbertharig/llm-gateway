@@ -132,6 +132,11 @@ def create_app(
 
     app = FastAPI(title="llm-gateway", version="0.4.0", lifespan=lifespan)
     app.state.manager = manager
+    fleet_db = os.getenv("GATEWAY_FLEET_DB", "")
+    if fleet_db:
+        from .fleet import FleetScheduler
+        from .fleet_api import router as fleet_router
+        app.include_router(fleet_router(FleetScheduler(fleet_db)))
     @app.api_route('/v1/manager/{path:path}', methods=['GET', 'POST'])
     async def manager_request(path: str, request: Request):
         if manager is None:

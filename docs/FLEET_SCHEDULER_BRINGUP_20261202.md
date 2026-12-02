@@ -1,0 +1,66 @@
+# Gateway fleet scheduler bringup
+
+Status: 2026-12-02. The opt-in Gateway task queue is implemented and tested on
+CPU workers 11 and 12. Normal model inference still uses the existing single
+Orchestration client. This is the reusable cross-machine scheduling layer; the
+model-offer and per-node inference adapters are the next integration step.
+
+Set `GATEWAY_FLEET_DB` to a writable SQLite path to enable `/v1/fleet`.
+Leave it unset to preserve the current Gateway deployment. Gateway's existing
+bearer API-key middleware protects the API on non-loopback binds. For the live
+test, Gateway bound only to Pi loopback and workers reached it through SSH
+reverse tunnels. No worker service or model runtime was installed on those
+hosts.
+
+## Ownership and contract
+
+Gateway owns node liveness, capability matching, job placement, claim leases,
+retries, and first-result acceptance. A node advertises workload kinds and
+slots. The node owns its local execution; the Gateway queue never names GPU
+cards or selects CUDA, Vulkan, or Metal. Model-serving Orchestration nodes will
+advertise model offers through an adapter and retain all on-machine placement.
+
+- `POST /v1/fleet/nodes/{id}/heartbeat`: `{"kinds":["digest"],"slots":1}`
+- `POST /v1/fleet/jobs`: `{"id":"stable-id","kind":"digest","payload":{...}}`
+- `POST /v1/fleet/nodes/{id}/claim`: returns a job with a fresh claim ID, or null.
+- `POST /v1/fleet/nodes/{id}/renew`: `{"id":"stable-id","claim":"..."}`
+- `POST /v1/fleet/nodes/{id}/complete`: adds `"result":{...}` to that body.
+- `GET /v1/fleet/jobs/{id}`: current assignment, state, and accepted result.
+
+Submit is idempotent for an identical job ID and payload. A changed payload
+with the same ID is refused. SQLite transactions serialize placement and
+claims. A stale node or expired claim can be reassigned at most three times.
+Only the current unexpired claim can complete a job; late results are rejected.
+The test worker computes a SHA-256 digest as a bounded, deterministic CPU
+workload. It is a protocol probe, not a production research task executor.
+
+## Evidence
+
+`tests/test_fleet.py` covers two-node placement, durable state after a
+scheduler restart, idempotent submit, stale node reassignment, and rejection of
+late/foreign results. Gateway's fleet, Orchestration-client, and Gateway tests:
+35 passed.
+
+Live Pi Gateway loopback test through SSH reverse tunnels:
+
+| Worker | Job | Result |
+| --- | --- | --- |
+| 10.0.0.11 (`worker-11`) | `cpu-test-1` | completed |
+| 10.0.0.12 (`worker-12`) | `cpu-test-2`, `cpu-test-3` | completed |
+
+The first worker-12 probe received no job because a completed worker won the
+next tie. This revealed a placement fairness defect; the scheduler now prefers
+the node with fewer completed jobs when current utilization ties, and a
+regression test covers it. The temporary server was not a deployment.
+
+## Next integration
+
+1. Define versioned model offers from each Orchestration node: model/profile,
+   context, slots, health, load estimate, and expiry.
+2. Add a Gateway adapter that selects an Orchestration node using those offers,
+   records the selected node with each request/session, and forwards to that
+   node's ready endpoint. Maintain the existing single-node path during rollout.
+3. Run two managed Orchestration instances, then exercise node loss,
+   reconnect, stale offers, concurrent sessions, and owner-scoped release.
+   The CPU probe verifies the scheduler's network and claim behavior; it does
+   not validate model loading or cross-node chat routing.

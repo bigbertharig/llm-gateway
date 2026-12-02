@@ -1,0 +1,178 @@
+"""Gateway-owned cross-machine task scheduler.
+
+Workers advertise workload kinds, claim assigned tasks, and return results with claim IDs.
+This module never selects devices within a node.
+"""
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+
+SCHEMA = "gateway-fleet/1"
+
+
+class FleetError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class FleetScheduler:
+    def __init__(self, path: str | Path, *, clock=time.time, node_ttl=30, lease_ttl=120):
+        self.path = str(path)
+        self.clock = clock
+        self.node_ttl = node_ttl
+        self.lease_ttl = lease_ttl
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS nodes (
+                    id TEXT PRIMARY KEY, kinds TEXT NOT NULL, slots INTEGER NOT NULL,
+                    seen REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
+                    state TEXT NOT NULL, node TEXT, claim TEXT, expires REAL,
+                    attempts INTEGER NOT NULL DEFAULT 0, result TEXT, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS jobs_node_state ON jobs(node, state);
+            """)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        try:
+            yield db
+            if db.in_transaction:
+                db.commit()
+        except BaseException:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _place(self, db, kind: str, excluded=()):
+        now = self.clock()
+        candidates = []
+        for node in db.execute("SELECT * FROM nodes WHERE seen >= ?", (now - self.node_ttl,)):
+            if node["id"] in excluded or kind not in json.loads(node["kinds"]):
+                continue
+            used = db.execute("SELECT COUNT(*) FROM jobs WHERE node=? AND state IN ('assigned','running')",
+                              (node["id"],)).fetchone()[0]
+            if used < node["slots"]:
+                completed = db.execute("SELECT COUNT(*) FROM jobs WHERE node=? AND state='completed'",
+                                       (node["id"],)).fetchone()[0]
+                candidates.append((used / node["slots"], completed, node["id"]))
+        return min(candidates)[2] if candidates else None
+
+    def register(self, node_id: str, kinds: list[str], slots: int):
+        if not isinstance(node_id, str) or not node_id or not node_id.replace("-", "").replace("_", "").isalnum():
+            raise FleetError(400, "invalid node id")
+        if not kinds or any(not isinstance(k, str) or not k or len(k) > 80 for k in kinds):
+            raise FleetError(400, "invalid workload kinds")
+        if type(slots) is not int or not 1 <= slots <= 64:
+            raise FleetError(400, "slots must be 1..64")
+        with self._db() as db:
+            db.execute("INSERT INTO nodes VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                       "kinds=excluded.kinds, slots=excluded.slots, seen=excluded.seen",
+                       (node_id, json.dumps(sorted(set(kinds))), slots, self.clock()))
+        return {"schema": SCHEMA, "node": node_id}
+
+    def submit(self, job_id: str, kind: str, payload: dict):
+        if not isinstance(job_id, str) or not job_id or len(job_id) > 128 or not isinstance(kind, str) or not kind or len(kind) > 80 or not isinstance(payload, dict):
+            raise FleetError(400, "invalid job")
+        encoded = json.dumps(payload, sort_keys=True)
+        if len(encoded) > 65536:
+            raise FleetError(413, "job payload too large")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if existing:
+                if existing["kind"] != kind or existing["payload"] != encoded:
+                    raise FleetError(409, "job id already belongs to different work")
+                return self._job(existing)
+            node = self._place(db, kind)
+            db.execute("INSERT INTO jobs(id,kind,payload,state,node,created) VALUES (?,?,?,?,?,?)",
+                       (job_id, kind, encoded, "assigned" if node else "queued", node, self.clock()))
+            return self._job(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    def _reconcile(self, db):
+        now = self.clock()
+        for row in db.execute("SELECT * FROM jobs WHERE state IN ('assigned','running')").fetchall():
+            node = db.execute("SELECT seen FROM nodes WHERE id=?", (row["node"],)).fetchone()
+            lost = node is None or node["seen"] < now - self.node_ttl
+            expired = row["state"] == "running" and row["expires"] is not None and row["expires"] < now
+            if not (lost or expired):
+                continue
+            if row["attempts"] >= 3:
+                db.execute("UPDATE jobs SET state='failed',node=NULL,claim=NULL,expires=NULL WHERE id=?", (row["id"],))
+                continue
+            replacement = self._place(db, row["kind"], excluded=(row["node"],))
+            db.execute("UPDATE jobs SET state=?,node=?,claim=NULL,expires=NULL WHERE id=?",
+                       ("assigned" if replacement else "queued", replacement, row["id"]))
+        for row in db.execute("SELECT * FROM jobs WHERE state='queued'").fetchall():
+            node = self._place(db, row["kind"])
+            if node:
+                db.execute("UPDATE jobs SET state='assigned',node=? WHERE id=?", (node, row["id"]))
+
+    def claim(self, node_id: str):
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            node = db.execute("SELECT seen FROM nodes WHERE id=?", (node_id,)).fetchone()
+            if node is None or node["seen"] < self.clock() - self.node_ttl:
+                raise FleetError(409, "node heartbeat required")
+            self._reconcile(db)
+            row = db.execute("SELECT * FROM jobs WHERE node=? AND state='assigned' ORDER BY created,id LIMIT 1",
+                             (node_id,)).fetchone()
+            if not row:
+                return None
+            claim = uuid.uuid4().hex
+            db.execute("UPDATE jobs SET state='running',claim=?,expires=?,attempts=attempts+1 WHERE id=?",
+                       (claim, self.clock() + self.lease_ttl, row["id"]))
+            return self._job(db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone())
+
+    def renew(self, node_id: str, job_id: str, claim: str):
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            n = db.execute("UPDATE nodes SET seen=? WHERE id=?", (self.clock(), node_id)).rowcount
+            updated = db.execute("UPDATE jobs SET expires=? WHERE id=? AND node=? AND claim=? AND state='running' "
+                                 "AND expires>=?", (self.clock()+self.lease_ttl, job_id, node_id, claim, self.clock())).rowcount
+            if not n or not updated:
+                raise FleetError(409, "claim no longer current")
+        return {"ok": True}
+
+    def complete(self, node_id: str, job_id: str, claim: str, result: dict):
+        if not isinstance(result, dict):
+            raise FleetError(400, "result must be an object")
+        encoded = json.dumps(result)
+        if len(encoded) > 65536:
+            raise FleetError(413, "result too large")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute("UPDATE jobs SET state='completed',result=?,expires=NULL WHERE id=? AND node=? "
+                                 "AND claim=? AND state='running' AND expires>=?",
+                                 (encoded, job_id, node_id, claim, self.clock())).rowcount
+            if not updated:
+                raise FleetError(409, "late or foreign result rejected")
+        return self.get(job_id)
+
+    def get(self, job_id: str):
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._reconcile(db)
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise FleetError(404, "job not found")
+            return self._job(row)
+
+    @staticmethod
+    def _job(row):
+        return {"schema": SCHEMA, "id": row["id"], "kind": row["kind"],
+                "payload": json.loads(row["payload"]), "state": row["state"],
+                "node": row["node"], "claim": row["claim"], "attempts": row["attempts"],
+                "result": json.loads(row["result"]) if row["result"] else None}

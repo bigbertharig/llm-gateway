@@ -1,8 +1,10 @@
 # Multi-node local runtime ownership
 
-Status: architecture decision, 2026-12-02. The current Gateway has one
-ORCHESTRATION_URL and one OrchestrationClient. Multi-node routing is future
-work; this document does not claim that Apple or a second managed rig is live.
+Status: architecture decision, 2026-12-02. The current model path has one
+ORCHESTRATION_URL and one OrchestrationClient. Gateway now has an opt-in
+SQLite fleet task scheduler, tested with two CPU hosts; see
+[Fleet scheduler bringup](FLEET_SCHEDULER_BRINGUP_20261202.md). Multi-node
+model routing remains future work. Apple and a second managed rig are not live.
 
 ## Boundary
 

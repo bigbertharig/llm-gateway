@@ -67,3 +67,6 @@ The November 25 source extraction moves the remaining local controller out of Ga
 Deployment requires starting the Orchestration control service before enabling this connection.
 Stop the old Gateway controller and reconcile its outstanding leases before handing control to
 the new service. Existing GPU-host edits and running services are not overwritten by this change.
+
+Cross-machine task scheduling is available as an opt-in Gateway feature via
+[the fleet scheduler bringup](docs/FLEET_SCHEDULER_BRINGUP_20261202.md).
