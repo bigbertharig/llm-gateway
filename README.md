@@ -56,6 +56,7 @@ not retry uncertain writes or take over controller ownership when a connection f
 - [Cloud connectors](docs/CLOUD_CONNECTORS.md)
 - [Optional model evidence display](docs/MODEL_LIBRARY_HANDOFF.md)
 - [External runtime dependencies](EXTERNAL_REPOS.md)
+- [CPU worker cluster vision](docs/CPU_WORKER_CLUSTER_VISION.md)
 
 ## Validation and rollout
 
