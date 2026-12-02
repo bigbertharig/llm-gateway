@@ -13,6 +13,12 @@ The owner service runs its own reconciliation loop and controller heartbeat. Gat
 shutdown does not stop that service. There are no private cross-repository imports or
 shared mutable databases. Gateway cannot execute a rig command as a fallback.
 
+The current deployment has one Orchestration control endpoint. For a
+multi-node deployment, Gateway will choose among node offers and route to
+the selected endpoint; each Orchestration instance will retain authority
+over its own machine's devices and runtime. See
+[Multi-node local runtime ownership](docs/MULTI_NODE_RUNTIME_OWNERSHIP.md).
+
 Conversation activity and operator confirmations stay in Gateway. Shared-model placement,
 model resets and unload identity checks are repeated by Orchestration. Unknown versions,
 response identity mismatches and missing capabilities fail explicitly. Timed-out writes
