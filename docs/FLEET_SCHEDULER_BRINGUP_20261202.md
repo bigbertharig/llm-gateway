@@ -51,7 +51,11 @@ Live Pi Gateway loopback test through SSH reverse tunnels:
 The first worker-12 probe received no job because a completed worker won the
 next tie. This revealed a placement fairness defect; the scheduler now prefers
 the node with fewer completed jobs when current utilization ties, and a
-regression test covers it. The temporary server was not a deployment.
+regression test covers it. The temporary server was not a deployment. Its unrelated dashboard
+auto-continuation loop logged a permission error while trying to create the
+root-owned default chat directory. All fleet requests completed; future
+temporary servers should set `CHAT_DATA_ROOT` inside their private test
+directory. The disposable server and SQLite test directory were removed.
 
 ## Next integration
 
