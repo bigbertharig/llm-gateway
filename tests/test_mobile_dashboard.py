@@ -162,6 +162,19 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "cards occupied" in page and "metric('Available',free)" in page
 
 
+def test_mobile_dashboard_adds_a_desktop_layout_without_changing_mobile_defaults():
+    page = STATIC.read_text(encoding="utf-8")
+    desktop = page[page.index("@media (min-width:900px)"):page.index("</style>")]
+    baseline = page[page.index("<style>"):page.index("@media (min-width:900px)")]
+    assert 'max-width:960px' in baseline
+    assert 'grid-template-columns:minmax(0,1fr)' in baseline
+    assert 'max-width:1560px' in desktop
+    assert '#statusView{grid-template-columns:' in desktop
+    assert '[id^="conversationList"]{grid-template-columns:' in desktop
+    assert 'max-height:calc(100vh - 390px)' in desktop
+    assert 'wide-brand' in page and 'compact-brand' in page
+
+
 def test_mobile_transfer_routes_are_exact_and_separately_permissioned():
     from llm_gateway.mobile_dashboard import operation
     transfer_id = "a" * 32
