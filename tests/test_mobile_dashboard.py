@@ -186,7 +186,9 @@ def test_mobile_dashboard_keeps_mobile_defaults_and_uses_desktop_design_tokens()
     assert "view.querySelector('textarea[id^=message]')" in page
     assert 'id="emptyConversationPanel"' in page and '.work.wide-list>' in desktop
     assert "work.classList.toggle('wide-list',wide&&!selected)" in page
-    assert 'id="conversationHealth"' in page and 'Context remaining' in page
+    assert 'id="contextHealth"' in page and 'id="contextBar"' in page
+    assert 'id="conversationHealth"' in page and 'aria-label="Codex allowances"' in page
+    assert "text($('contextRemaining'),`${compact(remaining)} remaining`)" in page
     assert "command==='/status'" in page and 'conversationStatusText(state)' in page
     assert "state?.rate_limits" in page and 'Five-hour allowance' in page
 
