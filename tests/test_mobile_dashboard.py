@@ -162,16 +162,17 @@ def test_mobile_chat_has_distinct_tool_style_attachments_and_live_turn_check():
     assert "cards occupied" in page and "metric('Available',free)" in page
 
 
-def test_mobile_dashboard_adds_a_desktop_layout_without_changing_mobile_defaults():
+def test_mobile_dashboard_keeps_mobile_defaults_and_uses_desktop_design_tokens():
     page = STATIC.read_text(encoding="utf-8")
     desktop = page[page.index("@media (min-width:900px)"):page.index("</style>")]
     baseline = page[page.index("<style>"):page.index("@media (min-width:900px)")]
     assert 'max-width:960px' in baseline
     assert 'grid-template-columns:minmax(0,1fr)' in baseline
-    assert 'max-width:1560px' in desktop
+    assert '--bg:#061827' in desktop and '--cool:#4fc3ff' in desktop
+    assert 'max-width:1600px' in desktop
     assert '#statusView{grid-template-columns:' in desktop
-    assert '[id^="conversationList"]{grid-template-columns:' in desktop
-    assert 'max-height:calc(100vh - 390px)' in desktop
+    assert '[id^="conversationList"]{grid-template-columns:repeat(3' in desktop
+    assert 'max-height:calc(100vh - 380px)' in desktop
     assert 'wide-brand' in page and 'compact-brand' in page
 
 
