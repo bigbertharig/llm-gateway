@@ -171,11 +171,11 @@ def test_mobile_dashboard_keeps_mobile_defaults_and_uses_desktop_design_tokens()
     assert '--bg:#061827' in desktop and '--cool:#4fc3ff' in desktop
     assert 'max-width:1600px' in desktop
     assert '#statusView{grid-template-columns:' in desktop
-    assert '[id^="conversationList"]{grid-template-columns:repeat(3' in desktop
+    assert '[id^="conversationList"]{grid-template-columns:minmax(0,1fr)' in desktop
     assert 'max-height:calc(100vh - 380px)' in desktop
     assert 'grid-template-columns:280px minmax(0,1fr)' in desktop
-    assert '.work.conversation-open>[id^="listPanel"]' in desktop
-    assert '.conversation-open [id^="conversationList"]' in desktop
+    assert '.work:is(.wide-list,.conversation-open)>[id^="listPanel"]' in desktop
+    assert '.work.wide-list>[id^="emptyConversationPanel"]' in desktop
     assert 'wide-brand' in page and 'compact-brand' in page
     assert "const wideConversationLayout=window.matchMedia('(min-width:900px)')" in page
     assert "$('listPanel').classList.toggle('hide',!wide)" in page
@@ -184,6 +184,11 @@ def test_mobile_dashboard_keeps_mobile_defaults_and_uses_desktop_design_tokens()
     assert "if(images&&!isCodexProvider(conversation?.provider))" in page
     assert "addEventListener('paste',pasteComposerAttachments)" in page
     assert "view.querySelector('textarea[id^=message]')" in page
+    assert 'id="emptyConversationPanel"' in page and '.work.wide-list>' in desktop
+    assert "work.classList.toggle('wide-list',wide&&!selected)" in page
+    assert 'id="conversationHealth"' in page and 'Context remaining' in page
+    assert "command==='/status'" in page and 'conversationStatusText(state)' in page
+    assert "state?.rate_limits" in page and 'Five-hour allowance' in page
 
 
 def test_mobile_transfer_routes_are_exact_and_separately_permissioned():
