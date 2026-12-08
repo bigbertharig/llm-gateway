@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import select
 import shlex
 import subprocess
 import sys
@@ -41,41 +42,72 @@ def shared_path(value: str | Path, root: Path) -> Path:
     return path
 
 
-def execute(host: str, deployment: Path, claim: dict, timeout: int) -> dict:
-    payload = claim["payload"]
-    command = [
-        "env",
-        f"PYTHONPATH={deployment / 'src'}",
-        "python3",
-        "-m",
-        "repo_analyzer",
-        "swarm-execute",
-        "--manifest",
-        payload["manifest"],
-        "--shard",
-        payload["shard"],
-        "--claim",
-        claim["claim"],
-        "--out-dir",
-        payload["results_dir"],
-    ]
-    remote = shlex.join(command)
-    completed = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, remote],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    if completed.returncode:
-        message = (completed.stderr or completed.stdout or "worker command failed").strip()
-        raise RuntimeError(message[-1800:])
-    lines = [line for line in completed.stdout.splitlines() if line.strip()]
-    if not lines:
-        raise RuntimeError("worker returned no receipt")
-    receipt = json.loads(lines[-1])
-    if not isinstance(receipt, dict) or receipt.get("shard_id") != payload["shard"]:
-        raise RuntimeError("worker returned an invalid shard receipt")
-    return receipt
+class WorkerSession:
+    """One fixed-function process on a worker; Gateway still owns every lease."""
+
+    def __init__(self, host: str, deployment: Path, shared_root: Path):
+        command = [
+            "env",
+            f"PYTHONPATH={deployment / 'src'}",
+            "python3",
+            "-m",
+            "repo_analyzer.swarm_worker",
+            "--shared-root",
+            str(shared_root),
+        ]
+        self.process = subprocess.Popen(
+            [
+                "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                host, shlex.join(command),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+
+    def execute(self, claim: dict, timeout: int) -> dict:
+        if self.process.poll() is not None:
+            raise RuntimeError("worker session exited before receiving work")
+        payload = claim["payload"]
+        unit = {
+            "schema": "gateway-repo-index-work/1",
+            "kind": KIND,
+            "claim": claim["claim"],
+            "manifest": payload["manifest"],
+            "shard": payload["shard"],
+            "results_dir": payload["results_dir"],
+        }
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write(json.dumps(unit, sort_keys=True) + "\n")
+        self.process.stdin.flush()
+        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
+        if not ready:
+            raise TimeoutError(f"worker exceeded {timeout} seconds")
+        line = self.process.stdout.readline()
+        if not line:
+            error = self.process.stderr.read()[-1800:] if self.process.stderr else ""
+            raise RuntimeError(error or "worker session closed without a result")
+        response = json.loads(line)
+        if not isinstance(response, dict) or not response.get("ok"):
+            raise RuntimeError(str(response.get("error", "worker rejected work unit"))[:1800])
+        receipt = response.get("receipt")
+        if not isinstance(receipt, dict) or receipt.get("shard_id") != payload["shard"]:
+            raise RuntimeError("worker returned an invalid shard receipt")
+        return receipt
+
+    def close(self) -> None:
+        if self.process.stdin:
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
 
 
 def parser() -> argparse.ArgumentParser:
@@ -125,6 +157,10 @@ def main(argv: list[str] | None = None) -> int:
                 "results_dir": str(results_dir),
             },
         )
+    sessions = {
+        node: WorkerSession(host, deployment, root)
+        for node, host in active_nodes.items()
+    }
 
     while True:
         jobs = [scheduler.get(job_id) for job_id in job_ids]
@@ -144,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("fleet made no progress: no worker could claim queued work")
         with ThreadPoolExecutor(max_workers=len(claims)) as pool:
             futures = {
-                pool.submit(execute, host, deployment, claim, args.timeout): (node, claim)
+                pool.submit(sessions[node].execute, claim, args.timeout): (node, claim)
                 for node, host, claim in claims
             }
             for future, (node, claim) in futures.items():
@@ -161,11 +197,15 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     scheduler.unregister(node)
                     active_nodes.pop(node, None)
+                    sessions.pop(node).close()
         if not active_nodes and any(
             scheduler.get(job_id)["state"] not in {"completed", "failed", "cancelled"}
             for job_id in job_ids
         ):
             raise RuntimeError("all fleet workers became unavailable")
+
+    for session in sessions.values():
+        session.close()
 
     final = [scheduler.get(job_id) for job_id in job_ids]
     failed = [job for job in final if job["state"] != "completed"]
