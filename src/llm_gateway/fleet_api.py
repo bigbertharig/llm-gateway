@@ -8,9 +8,9 @@ from .fleet import FleetError, FleetScheduler
 def router(scheduler: FleetScheduler) -> APIRouter:
     api = APIRouter(prefix="/v1/fleet")
 
-    def invoke(fn, *args):
+    def invoke(fn, *args, **kwargs):
         try:
-            return fn(*args)
+            return fn(*args, **kwargs)
         except FleetError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
 
@@ -37,5 +37,20 @@ def router(scheduler: FleetScheduler) -> APIRouter:
     @api.post("/nodes/{node_id}/complete")
     def complete(node_id: str, body: dict):
         return invoke(scheduler.complete, node_id, body.get("id"), body.get("claim"), body.get("result"))
+
+    @api.post("/nodes/{node_id}/fail")
+    def fail(node_id: str, body: dict):
+        return invoke(
+            scheduler.fail,
+            node_id,
+            body.get("id"),
+            body.get("claim"),
+            body.get("error"),
+            retryable=body.get("retryable", True),
+        )
+
+    @api.post("/jobs/{job_id}/cancel")
+    def cancel(job_id: str):
+        return invoke(scheduler.cancel, job_id)
 
     return api

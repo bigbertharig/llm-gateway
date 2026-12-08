@@ -161,6 +161,52 @@ class FleetScheduler:
                 raise FleetError(409, "late or foreign result rejected")
         return self.get(job_id)
 
+    def fail(
+        self,
+        node_id: str,
+        job_id: str,
+        claim: str,
+        error: str,
+        *,
+        retryable: bool = True,
+    ):
+        if not isinstance(error, str) or not error or len(error) > 2000:
+            raise FleetError(400, "invalid failure message")
+        if type(retryable) is not bool:
+            raise FleetError(400, "retryable must be boolean")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM jobs WHERE id=? AND node=? AND claim=? AND state='running' "
+                "AND expires>=?",
+                (job_id, node_id, claim, self.clock()),
+            ).fetchone()
+            if row is None:
+                raise FleetError(409, "late or foreign failure rejected")
+            terminal = not retryable or row["attempts"] >= 3
+            result = json.dumps({"error": error, "retryable": retryable}) if terminal else None
+            db.execute(
+                "UPDATE jobs SET state=?,node=NULL,claim=NULL,expires=NULL,result=? WHERE id=?",
+                ("failed" if terminal else "queued", result, job_id),
+            )
+            self._reconcile(db)
+            current = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            return self._job(current)
+
+    def cancel(self, job_id: str):
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise FleetError(404, "job not found")
+            if row["state"] in {"completed", "failed", "cancelled"}:
+                return self._job(row)
+            db.execute(
+                "UPDATE jobs SET state='cancelled',node=NULL,claim=NULL,expires=NULL WHERE id=?",
+                (job_id,),
+            )
+            return self._job(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
     def get(self, job_id: str):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")

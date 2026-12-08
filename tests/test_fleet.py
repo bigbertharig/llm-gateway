@@ -61,3 +61,49 @@ def test_idle_worker_without_completed_work_gets_next_job(tmp_path):
     fleet.register("worker-12", ["digest"], 1)
     second = fleet.submit("second", "digest", {"text": "b"})
     assert second["node"] == "worker-12"
+
+
+def test_retryable_failure_requeues_and_cancel_rejects_late_completion(tmp_path):
+    fleet = FleetScheduler(tmp_path / "failure.sqlite", lease_ttl=30)
+    fleet.register("worker-11", ["repo_index_shard"], 1)
+    fleet.register("worker-12", ["repo_index_shard"], 1)
+    job = fleet.submit("shard-1", "repo_index_shard", {"shard": "one"})
+    claim = fleet.claim(job["node"])
+    retried = fleet.fail(job["node"], job["id"], claim["claim"], "temporary", retryable=True)
+    assert retried["state"] in {"assigned", "queued"}
+    assert retried["attempts"] == 1
+    retry_node = retried["node"]
+    if retry_node is None:
+        retry_node = "worker-12"
+        fleet.register(retry_node, ["repo_index_shard"], 1)
+    retry_claim = fleet.claim(retry_node)
+    cancelled = fleet.cancel(job["id"])
+    assert cancelled["state"] == "cancelled"
+    with pytest.raises(FleetError, match="late or foreign"):
+        fleet.complete(retry_node, job["id"], retry_claim["claim"], {"ok": True})
+
+
+def test_nonretryable_failure_is_terminal_and_api_exposes_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("GATEWAY_FLEET_DB", str(tmp_path / "api-failure.sqlite"))
+    with TestClient(create_app(Settings.from_env())) as client:
+        client.post(
+            "/v1/fleet/nodes/worker-11/heartbeat",
+            json={"kinds": ["repo_index_shard"], "slots": 1},
+        ).raise_for_status()
+        client.post(
+            "/v1/fleet/jobs",
+            json={"id": "bad-shard", "kind": "repo_index_shard", "payload": {}},
+        ).raise_for_status()
+        claim = client.post("/v1/fleet/nodes/worker-11/claim").json()
+        failed = client.post(
+            "/v1/fleet/nodes/worker-11/fail",
+            json={
+                "id": claim["id"],
+                "claim": claim["claim"],
+                "error": "invalid manifest",
+                "retryable": False,
+            },
+        )
+        assert failed.status_code == 200
+        assert failed.json()["state"] == "failed"
+        assert failed.json()["result"]["error"] == "invalid manifest"
