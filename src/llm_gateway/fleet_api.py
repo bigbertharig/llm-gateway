@@ -18,6 +18,10 @@ def router(scheduler: FleetScheduler) -> APIRouter:
     def heartbeat(node_id: str, body: dict):
         return invoke(scheduler.register, node_id, body.get("kinds"), body.get("slots"))
 
+    @api.delete("/nodes/{node_id}")
+    def unregister(node_id: str):
+        return invoke(scheduler.unregister, node_id)
+
     @api.post("/jobs")
     def submit(body: dict):
         return invoke(scheduler.submit, body.get("id"), body.get("kind"), body.get("payload"))

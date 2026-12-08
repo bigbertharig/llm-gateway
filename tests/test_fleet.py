@@ -107,3 +107,25 @@ def test_nonretryable_failure_is_terminal_and_api_exposes_failure(tmp_path, monk
         assert failed.status_code == 200
         assert failed.json()["state"] == "failed"
         assert failed.json()["result"]["error"] == "invalid manifest"
+
+
+def test_unregister_reassigns_work_and_api_removes_worker(tmp_path, monkeypatch):
+    db = tmp_path / "unregister.sqlite"
+    fleet = FleetScheduler(db)
+    fleet.register("worker-11", ["digest"], 1)
+    fleet.register("worker-12", ["digest"], 1)
+    first = fleet.submit("first", "digest", {})
+    fleet.submit("second", "digest", {})
+    removed = fleet.unregister(first["node"])
+    assert removed["removed"]
+    assert fleet.get("first")["node"] in {"worker-12", None}
+
+    monkeypatch.setenv("GATEWAY_FLEET_DB", str(tmp_path / "unregister-api.sqlite"))
+    with TestClient(create_app(Settings.from_env())) as client:
+        client.post(
+            "/v1/fleet/nodes/worker-11/heartbeat",
+            json={"kinds": ["digest"], "slots": 1},
+        ).raise_for_status()
+        response = client.delete("/v1/fleet/nodes/worker-11")
+        assert response.status_code == 200
+        assert response.json()["removed"]

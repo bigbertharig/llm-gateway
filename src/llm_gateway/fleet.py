@@ -83,6 +83,14 @@ class FleetScheduler:
                        (node_id, json.dumps(sorted(set(kinds))), slots, self.clock()))
         return {"schema": SCHEMA, "node": node_id}
 
+    def unregister(self, node_id: str):
+        """Remove a worker from admission and immediately requeue its work."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            removed = db.execute("DELETE FROM nodes WHERE id=?", (node_id,)).rowcount
+            self._reconcile(db)
+        return {"schema": SCHEMA, "node": node_id, "removed": bool(removed)}
+
     def submit(self, job_id: str, kind: str, payload: dict):
         if not isinstance(job_id, str) or not job_id or len(job_id) > 128 or not isinstance(kind, str) or not kind or len(kind) > 80 or not isinstance(payload, dict):
             raise FleetError(400, "invalid job")

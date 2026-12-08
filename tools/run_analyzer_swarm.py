@@ -108,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     if len(nodes) != len(args.node):
         raise ValueError("duplicate worker node")
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
-    for node in nodes:
+    active_nodes = dict(nodes)
+    for node in active_nodes:
         scheduler.register(node, [KIND], 1)
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     job_ids = []
@@ -131,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         if terminal <= {"completed", "failed", "cancelled"}:
             break
         claims = []
-        for node, host in nodes.items():
+        for node, host in active_nodes.items():
             scheduler.register(node, [KIND], 1)
             claim = scheduler.claim(node)
             if claim:
@@ -158,6 +159,13 @@ def main(argv: list[str] | None = None) -> int:
                         str(exc),
                         retryable=claim["attempts"] < args.max_attempts,
                     )
+                    scheduler.unregister(node)
+                    active_nodes.pop(node, None)
+        if not active_nodes and any(
+            scheduler.get(job_id)["state"] not in {"completed", "failed", "cancelled"}
+            for job_id in job_ids
+        ):
+            raise RuntimeError("all fleet workers became unavailable")
 
     final = [scheduler.get(job_id) for job_id in job_ids]
     failed = [job for job in final if job["state"] != "completed"]
