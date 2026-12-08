@@ -121,6 +121,12 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--node", action="append", required=True, type=parse_node)
     result.add_argument("--timeout", type=int, default=300)
     result.add_argument("--max-attempts", type=int, default=3)
+    result.add_argument(
+        "--slots-per-node",
+        type=int,
+        default=1,
+        help="persistent worker processes to run on each physical node (1..64)",
+    )
     result.add_argument("--kind", choices=sorted(KINDS), default="repo_index_shard")
     return result
 
@@ -140,10 +146,12 @@ def main(argv: list[str] | None = None) -> int:
     nodes = dict(args.node)
     if len(nodes) != len(args.node):
         raise ValueError("duplicate worker node")
+    if not 1 <= args.slots_per_node <= 64:
+        raise ValueError("slots per node must be 1..64")
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     active_nodes = dict(nodes)
     for node in active_nodes:
-        scheduler.register(node, [args.kind], 1)
+        scheduler.register(node, [args.kind], args.slots_per_node)
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     job_ids = []
     for shard in shards:
@@ -159,7 +167,10 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
     sessions = {
-        node: WorkerSession(host, deployment, root)
+        node: {
+            slot: WorkerSession(host, deployment, root)
+            for slot in range(args.slots_per_node)
+        }
         for node, host in active_nodes.items()
     }
 
@@ -169,11 +180,12 @@ def main(argv: list[str] | None = None) -> int:
         if terminal <= {"completed", "failed", "cancelled"}:
             break
         claims = []
-        for node, host in active_nodes.items():
-            scheduler.register(node, [args.kind], 1)
-            claim = scheduler.claim(node)
-            if claim:
-                claims.append((node, host, claim))
+        for node in active_nodes:
+            scheduler.register(node, [args.kind], len(sessions[node]))
+            for slot in sessions[node]:
+                claim = scheduler.claim(node)
+                if claim:
+                    claims.append((node, slot, claim))
         if not claims:
             failed = [job for job in jobs if job["state"] == "failed"]
             if failed:
@@ -181,10 +193,10 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("fleet made no progress: no worker could claim queued work")
         with ThreadPoolExecutor(max_workers=len(claims)) as pool:
             futures = {
-                pool.submit(sessions[node].execute, claim, args.timeout): (node, claim)
-                for node, host, claim in claims
+                pool.submit(sessions[node][slot].execute, claim, args.timeout): (node, slot, claim)
+                for node, slot, claim in claims
             }
-            for future, (node, claim) in futures.items():
+            for future, (node, slot, claim) in futures.items():
                 try:
                     receipt = future.result()
                     scheduler.complete(node, claim["id"], claim["claim"], receipt)
@@ -196,17 +208,23 @@ def main(argv: list[str] | None = None) -> int:
                         str(exc),
                         retryable=claim["attempts"] < args.max_attempts,
                     )
-                    scheduler.unregister(node)
-                    active_nodes.pop(node, None)
-                    sessions.pop(node).close()
+                    sessions[node].pop(slot).close()
+                    remaining = len(sessions[node])
+                    if remaining:
+                        scheduler.register(node, [args.kind], remaining)
+                    else:
+                        scheduler.unregister(node)
+                        active_nodes.pop(node, None)
+                        sessions.pop(node)
         if not active_nodes and any(
             scheduler.get(job_id)["state"] not in {"completed", "failed", "cancelled"}
             for job_id in job_ids
         ):
             raise RuntimeError("all fleet workers became unavailable")
 
-    for session in sessions.values():
-        session.close()
+    for node_sessions in sessions.values():
+        for session in node_sessions.values():
+            session.close()
 
     final = [scheduler.get(job_id) for job_id in job_ids]
     failed = [job for job in final if job["state"] != "completed"]
@@ -222,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         "schema": "gateway-analyzer-swarm/1",
         "jobs": len(final),
         "nodes": sorted({job["node"] for job in final}),
+        "slots_per_node": args.slots_per_node,
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))
