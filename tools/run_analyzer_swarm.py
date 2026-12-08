@@ -20,7 +20,7 @@ from pathlib import Path
 from llm_gateway.fleet import FleetScheduler
 
 
-KIND = "repo_index_shard"
+KINDS = {"repo_index_shard", "repo_language_facts_shard"}
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -72,8 +72,8 @@ class WorkerSession:
             raise RuntimeError("worker session exited before receiving work")
         payload = claim["payload"]
         unit = {
-            "schema": "gateway-repo-index-work/1",
-            "kind": KIND,
+            "schema": "gateway-analyzer-work/1",
+            "kind": claim["kind"],
             "claim": claim["claim"],
             "manifest": payload["manifest"],
             "shard": payload["shard"],
@@ -121,6 +121,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--node", action="append", required=True, type=parse_node)
     result.add_argument("--timeout", type=int, default=300)
     result.add_argument("--max-attempts", type=int, default=3)
+    result.add_argument("--kind", choices=sorted(KINDS), default="repo_index_shard")
     return result
 
 
@@ -142,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     active_nodes = dict(nodes)
     for node in active_nodes:
-        scheduler.register(node, [KIND], 1)
+        scheduler.register(node, [args.kind], 1)
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     job_ids = []
     for shard in shards:
@@ -150,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         job_ids.append(job_id)
         scheduler.submit(
             job_id,
-            KIND,
+            args.kind,
             {
                 "manifest": str(manifest_path),
                 "shard": shard["id"],
@@ -169,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             break
         claims = []
         for node, host in active_nodes.items():
-            scheduler.register(node, [KIND], 1)
+            scheduler.register(node, [args.kind], 1)
             claim = scheduler.claim(node)
             if claim:
                 claims.append((node, host, claim))
