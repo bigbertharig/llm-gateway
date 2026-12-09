@@ -21,6 +21,8 @@ from llm_gateway.fleet import FleetScheduler
 
 
 KINDS = {"repo_index_shard", "repo_language_facts_shard"}
+SLOT_POLICIES = {"fixed", "safe", "balanced", "saturate"}
+CAPABILITY_SCHEMA = "repo-analyzer-worker-capabilities/1"
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -40,6 +42,53 @@ def shared_path(value: str | Path, root: Path) -> Path:
     except ValueError as exc:
         raise ValueError(f"fleet artifact must be under shared root {root}: {path}") from exc
     return path
+
+
+def discover_worker(
+    host: str,
+    deployment: Path,
+    shared_root: Path,
+    kind: str,
+    policy: str,
+    timeout: int = 10,
+) -> dict:
+    """Ask the fixed-function worker to measure and recommend its own capacity."""
+    command = [
+        "env",
+        f"PYTHONPATH={deployment / 'src'}",
+        "python3",
+        "-m",
+        "repo_analyzer.swarm_worker",
+        "--shared-root",
+        str(shared_root),
+        "--capabilities",
+        "--kind",
+        kind,
+        "--slot-policy",
+        policy,
+    ]
+    completed = subprocess.run(
+        [
+            "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            host, shlex.join(command),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if completed.returncode:
+        raise RuntimeError((completed.stderr or "worker discovery failed")[-1800:])
+    try:
+        capability = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("worker returned invalid capability JSON") from exc
+    if not isinstance(capability, dict):
+        raise RuntimeError("worker returned invalid capabilities")
+    slots = capability.get("recommended_slots")
+    if capability.get("schema") != CAPABILITY_SCHEMA or type(slots) is not int or not 1 <= slots <= 64:
+        raise RuntimeError("worker returned invalid capabilities")
+    return capability
 
 
 class WorkerSession:
@@ -127,6 +176,12 @@ def parser() -> argparse.ArgumentParser:
         default=1,
         help="persistent worker processes to run on each physical node (1..64)",
     )
+    result.add_argument(
+        "--slot-policy",
+        choices=sorted(SLOT_POLICIES),
+        default="fixed",
+        help="fixed uses --slots-per-node; other policies ask each worker",
+    )
     result.add_argument("--kind", choices=sorted(KINDS), default="repo_index_shard")
     return result
 
@@ -148,10 +203,35 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("duplicate worker node")
     if not 1 <= args.slots_per_node <= 64:
         raise ValueError("slots per node must be 1..64")
+    capabilities = {}
+    if args.slot_policy == "fixed":
+        node_slots = {node: args.slots_per_node for node in nodes}
+    else:
+        with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+            futures = {
+                pool.submit(
+                    discover_worker,
+                    host,
+                    deployment,
+                    root,
+                    args.kind,
+                    args.slot_policy,
+                ): node
+                for node, host in nodes.items()
+            }
+            for future, node in futures.items():
+                try:
+                    capabilities[node] = future.result()
+                except Exception as exc:
+                    print(json.dumps({"node": node, "discovery_error": str(exc)}), file=sys.stderr)
+        if not capabilities:
+            raise RuntimeError("no fleet workers passed capability discovery")
+        nodes = {node: host for node, host in nodes.items() if node in capabilities}
+        node_slots = {node: capability["recommended_slots"] for node, capability in capabilities.items()}
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     active_nodes = dict(nodes)
     for node in active_nodes:
-        scheduler.register(node, [args.kind], args.slots_per_node)
+        scheduler.register(node, [args.kind], node_slots[node])
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     job_ids = []
     for shard in shards:
@@ -169,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     sessions = {
         node: {
             slot: WorkerSession(host, deployment, root)
-            for slot in range(args.slots_per_node)
+            for slot in range(node_slots[node])
         }
         for node, host in active_nodes.items()
     }
@@ -240,7 +320,8 @@ def main(argv: list[str] | None = None) -> int:
         "schema": "gateway-analyzer-swarm/1",
         "jobs": len(final),
         "nodes": sorted({job["node"] for job in final}),
-        "slots_per_node": args.slots_per_node,
+        "slot_policy": args.slot_policy,
+        "slots_by_node": node_slots,
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))
