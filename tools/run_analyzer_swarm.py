@@ -21,7 +21,7 @@ from llm_gateway.fleet import FleetScheduler
 
 
 KINDS = {"repo_index_shard", "repo_language_facts_shard"}
-SLOT_POLICIES = {"fixed", "safe", "balanced", "saturate"}
+SLOT_POLICIES = {"fixed", "safe", "balanced", "saturate", "adaptive"}
 CAPABILITY_SCHEMA = "repo-analyzer-worker-capabilities/1"
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -185,6 +185,13 @@ def parser() -> argparse.ArgumentParser:
         default="fixed",
         help="fixed uses --slots-per-node; other policies ask each worker",
     )
+    result.add_argument(
+        "--resource-class",
+        choices=("unknown", "cpu", "memory", "io"),
+        default="unknown",
+    )
+    result.add_argument("--memory-mib-per-slot", type=int, default=0)
+    result.add_argument("--run-id", help="optional stable prefix for a distinct repeated run")
     result.add_argument("--kind", choices=sorted(KINDS), default="repo_index_shard")
     return result
 
@@ -206,7 +213,13 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("duplicate worker node")
     if not 1 <= args.slots_per_node <= 64:
         raise ValueError("slots per node must be 1..64")
+    if not 0 <= args.memory_mib_per_slot <= 1_048_576:
+        raise ValueError("memory MiB per slot must be 0..1048576")
+    if args.run_id and not HOST_PATTERN.fullmatch(args.run_id):
+        raise ValueError("run id uses only letters, digits, dot, dash, underscore")
+    scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     capabilities = {}
+    admissions = {}
     if args.slot_policy == "fixed":
         node_slots = {node: args.slots_per_node for node in nodes}
     else:
@@ -218,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                     deployment,
                     root,
                     args.kind,
-                    args.slot_policy,
+                    "balanced" if args.slot_policy == "adaptive" else args.slot_policy,
                 ): node
                 for node, host in nodes.items()
             }
@@ -230,12 +243,25 @@ def main(argv: list[str] | None = None) -> int:
         if not capabilities:
             raise RuntimeError("no fleet workers passed capability discovery")
         nodes = {node: host for node, host in nodes.items() if node in capabilities}
-        node_slots = {node: capability["recommended_slots"] for node, capability in capabilities.items()}
-    scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
+        if args.slot_policy == "adaptive":
+            for node, capability in capabilities.items():
+                admissions[node] = scheduler.admit_slots(
+                    node,
+                    args.kind,
+                    capability["recommendations"],
+                    args.resource_class,
+                    available_memory_bytes=capability.get("available_memory_bytes", 0),
+                    memory_bytes_per_slot=args.memory_mib_per_slot * 1024 * 1024,
+                )
+            node_slots = {node: admission["slots"] for node, admission in admissions.items()}
+        else:
+            node_slots = {node: capability["recommended_slots"] for node, capability in capabilities.items()}
     active_nodes = dict(nodes)
     for node in active_nodes:
         scheduler.register(node, [args.kind], node_slots[node])
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
+    if args.run_id:
+        prefix = f"{args.run_id}-{prefix}"
     job_ids = []
     for shard in shards:
         job_id = f"{prefix}-{shard['id']}"
@@ -331,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         "nodes": sorted({job["node"] for job in final}),
         "slot_policy": args.slot_policy,
         "slots_by_node": node_slots,
+        "admissions": admissions,
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))

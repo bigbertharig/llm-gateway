@@ -43,7 +43,22 @@ source-byte throughput per work kind. `tools/diagnose_cpu_fleet.py` concurrently
 asks every configured worker for identity, supported kinds, resources, and
 safe/balanced/saturate capacity before admission.
 
+Analyzer dispatch also supports `--slot-policy adaptive` with an explicit
+`--resource-class` of `cpu`, `memory`, `io`, or `unknown`. CPU work begins from
+the worker's saturation offer; memory work applies a per-slot memory estimate
+and reserve; unknown and I/O work begin balanced. When a node has at least two
+samples at two or more admitted slot counts, Gateway selects the best measured
+aggregate source-byte curve instead. `--run-id` gives repeated calibration runs
+distinct idempotency keys while retaining one persistent telemetry database.
+
 ## Evidence
+
+On 2026-12-08, worker 11 processed the same 14 language-fact shards with one
+and two admitted slots in a persistent fleet database. Gateway measured
+estimated aggregate rates of 160,434 and 289,498 source bytes/s respectively.
+An `adaptive` run selected two slots with reason `historical_curve`; all three
+runs produced the same 18,504 facts and byte-identical merged JSON. The curve
+is workload- and node-specific evidence, not a permanent Orange Pi constant.
 
 `tests/test_fleet.py` covers two-node placement, durable state after a
 scheduler restart, idempotent submit, stale node reassignment, and rejection of

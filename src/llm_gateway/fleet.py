@@ -40,11 +40,15 @@ class FleetScheduler:
                 CREATE INDEX IF NOT EXISTS jobs_node_state ON jobs(node, state);
                 CREATE TABLE IF NOT EXISTS job_metrics (
                     job_id TEXT PRIMARY KEY, node TEXT NOT NULL, kind TEXT NOT NULL,
-                    elapsed_seconds REAL, telemetry TEXT, completed REAL NOT NULL);
+                    elapsed_seconds REAL, telemetry TEXT, completed REAL NOT NULL,
+                    admitted_slots INTEGER);
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
             if "telemetry" not in columns:
                 db.execute("ALTER TABLE nodes ADD COLUMN telemetry TEXT")
+            metric_columns = {row[1] for row in db.execute("PRAGMA table_info(job_metrics)")}
+            if "admitted_slots" not in metric_columns:
+                db.execute("ALTER TABLE job_metrics ADD COLUMN admitted_slots INTEGER")
 
     @contextmanager
     def _db(self):
@@ -205,9 +209,15 @@ class FleetScheduler:
             elapsed = result.get("elapsed_seconds")
             if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
                 elapsed = None
+            node_slots = db.execute("SELECT slots FROM nodes WHERE id=?", (node_id,)).fetchone()
             db.execute(
-                "INSERT OR REPLACE INTO job_metrics VALUES (?,?,?,?,?,?)",
-                (job_id, node_id, current["kind"], elapsed, encoded_telemetry, self.clock()),
+                "INSERT OR REPLACE INTO job_metrics"
+                "(job_id,node,kind,elapsed_seconds,telemetry,completed,admitted_slots) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    job_id, node_id, current["kind"], elapsed, encoded_telemetry,
+                    self.clock(), node_slots["slots"] if node_slots else None,
+                ),
             )
             if encoded_telemetry is not None:
                 latest = telemetry.get("after", telemetry)
@@ -231,7 +241,7 @@ class FleetScheduler:
                 timings = {}
                 samples_by_kind = {}
                 for row in db.execute(
-                    "SELECT m.kind,m.elapsed_seconds,j.result FROM job_metrics m "
+                    "SELECT m.kind,m.elapsed_seconds,m.admitted_slots,j.result FROM job_metrics m "
                     "JOIN jobs j ON j.id=m.job_id WHERE m.node=? AND m.elapsed_seconds IS NOT NULL",
                     (node["id"],),
                 ):
@@ -248,6 +258,10 @@ class FleetScheduler:
                         "source_bytes_per_second": (
                             round(source_bytes / elapsed, 3) if source_bytes and elapsed else None
                         ),
+                        "admitted_slots": sorted({
+                            row["admitted_slots"] for row in samples
+                            if row["admitted_slots"] is not None
+                        }),
                     }
                 result.append({
                     "id": node["id"],
@@ -259,6 +273,75 @@ class FleetScheduler:
                     "work_class_timings": timings,
                 })
         return {"schema": "gateway-fleet-observation/1", "nodes": result}
+
+    def admit_slots(
+        self,
+        node_id: str,
+        kind: str,
+        recommendations: dict,
+        resource_class: str,
+        *,
+        available_memory_bytes: int = 0,
+        memory_bytes_per_slot: int = 0,
+    ) -> dict:
+        """Choose node concurrency from its offer, resource class, and measured curves."""
+        if resource_class not in {"unknown", "cpu", "memory", "io"}:
+            raise FleetError(400, "invalid resource class")
+        if not isinstance(recommendations, dict) or any(
+            type(recommendations.get(name)) is not int or not 1 <= recommendations[name] <= 64
+            for name in ("safe", "balanced", "saturate")
+        ):
+            raise FleetError(400, "invalid slot recommendations")
+        policy = "saturate" if resource_class == "cpu" else "balanced"
+        selected = recommendations[policy]
+        reason = f"{resource_class}:{policy}"
+        if resource_class == "memory":
+            per_slot = memory_bytes_per_slot or 512 * 1024 * 1024
+            reserve = min(512 * 1024 * 1024, max(0, available_memory_bytes // 4))
+            memory_cap = max(1, (max(0, available_memory_bytes - reserve)) // per_slot)
+            selected = min(selected, memory_cap)
+            reason += f":memory_cap={memory_cap}"
+
+        curves = {}
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT m.admitted_slots,m.elapsed_seconds,j.result FROM job_metrics m "
+                "JOIN jobs j ON j.id=m.job_id WHERE m.node=? AND m.kind=? "
+                "AND m.admitted_slots IS NOT NULL AND m.elapsed_seconds>0",
+                (node_id, kind),
+            ).fetchall()
+        grouped = {}
+        for row in rows:
+            result = json.loads(row["result"])
+            source_bytes = result.get("source_bytes")
+            if not isinstance(source_bytes, int) or source_bytes <= 0:
+                continue
+            grouped.setdefault(row["admitted_slots"], []).append((source_bytes, row["elapsed_seconds"]))
+        for slots, samples in grouped.items():
+            if len(samples) >= 2:
+                elapsed = sum(item[1] for item in samples)
+                curves[slots] = {
+                    "samples": len(samples),
+                    "estimated_aggregate_bytes_per_second": round(
+                        sum(item[0] for item in samples) / elapsed * slots, 3
+                    ),
+                }
+        eligible = {slots: curve for slots, curve in curves.items() if slots <= recommendations["saturate"]}
+        if len(eligible) >= 2:
+            selected = max(
+                eligible,
+                key=lambda slots: (eligible[slots]["estimated_aggregate_bytes_per_second"], -slots),
+            )
+            reason = "historical_curve"
+        return {
+            "schema": "gateway-fleet-admission/1",
+            "node": node_id,
+            "kind": kind,
+            "resource_class": resource_class,
+            "slots": selected,
+            "reason": reason,
+            "curves": curves,
+        }
 
     def fail(
         self,

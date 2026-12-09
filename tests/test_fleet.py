@@ -163,6 +163,7 @@ def test_records_node_telemetry_and_work_class_timing(tmp_path):
         "samples": 1,
         "average_elapsed_seconds": 2.5,
         "source_bytes_per_second": 400.0,
+        "admitted_slots": [2],
     }
 
 
@@ -181,3 +182,33 @@ def test_fleet_api_exposes_observed_nodes(tmp_path, monkeypatch):
         observed = client.get("/v1/fleet/nodes").json()
         assert observed["schema"] == "gateway-fleet-observation/1"
         assert observed["nodes"][0]["telemetry"]["schema"] == "cpu-worker-telemetry/1"
+
+
+def test_admission_uses_resource_class_memory_and_historical_curves(tmp_path):
+    fleet = FleetScheduler(tmp_path / "admission.sqlite")
+    recommendations = {"safe": 1, "balanced": 2, "saturate": 4}
+    memory = fleet.admit_slots(
+        "worker-11",
+        "facts",
+        recommendations,
+        "memory",
+        available_memory_bytes=900 * 1024 * 1024,
+        memory_bytes_per_slot=512 * 1024 * 1024,
+    )
+    assert memory["slots"] == 1
+    assert fleet.admit_slots("worker-11", "facts", recommendations, "cpu")["slots"] == 4
+
+    for slots, elapsed in ((1, 2.0), (2, 1.5)):
+        fleet.register("worker-11", ["facts"], slots)
+        for index in range(2):
+            job = fleet.submit(f"job-{slots}-{index}", "facts", {})
+            claim = fleet.claim("worker-11")
+            fleet.complete(
+                "worker-11",
+                job["id"],
+                claim["claim"],
+                {"elapsed_seconds": elapsed, "source_bytes": 100},
+            )
+    adaptive = fleet.admit_slots("worker-11", "facts", recommendations, "unknown")
+    assert adaptive["slots"] == 2
+    assert adaptive["reason"] == "historical_curve"
