@@ -24,6 +24,8 @@ from .dashboard.claude_code import ClaudeCodeBridge
 from .dashboard.cloud import router as cloud_router
 from .dashboard.cloud_settings import CloudSettings, CloudSettingsError
 from .settings import Settings
+from .context_api import router as context_router
+from .context_policy import ContextPolicyError
 
 log = logging.getLogger("llm_gateway")
 
@@ -131,6 +133,7 @@ def create_app(
         await app.state.http.aclose()
 
     app = FastAPI(title="llm-gateway", version="0.4.0", lifespan=lifespan)
+    app.include_router(context_router)
     app.state.manager = manager
     fleet_db = os.getenv("GATEWAY_FLEET_DB", "")
     if fleet_db:
@@ -179,6 +182,10 @@ def create_app(
 
     @app.exception_handler(GatewayError)
     async def _gateway_error(_req, exc: GatewayError):
+        return error_response(exc.status, str(exc), exc.kind)
+
+    @app.exception_handler(ContextPolicyError)
+    async def _context_policy_error(_req, exc: ContextPolicyError):
         return error_response(exc.status, str(exc), exc.kind)
 
     @app.exception_handler(RigUnavailable)

@@ -37,6 +37,27 @@ whether waiting or an alternate placement is possible. Retrying after a stop
 must re-observe the rig; the earlier preview is not a reservation. The rig must
 keep its local load lock, guard, and occupancy checks after global modes go away.
 
+Model jobs also carry a plan-owned context envelope. The plan states minimum,
+preferred, and maximum tokens plus completion reserve; Gateway resolves that
+intent against exact prompt size, model limits, and current policy. The resolved
+value, not a tool default, is passed to Orchestration for fit and loading. Gateway's
+`/v1/jobs/context/resolve` endpoint returns the initial admission, while
+`/v1/jobs/context/retry` turns a typed input overflow or truncated response into
+the next bounded attempt. Completion-limit truncation grows output allowance
+before it grows the model window. Retry routing opens a fresh chat on the same
+ready model first, then selects another ready model with sufficient context. A
+cold load remains a separate scheduling decision. No retry may exceed the
+plan-owned maximum.
+
+Model capacity and chat reservation are separate. Model weights should remain
+resident across jobs. A durable manager chat may take a large reservation, but
+secondary agent chats should be attached at the plan's admitted tier and
+released when their jobs end. Advertising that a loaded service can support a
+250K chat does not mean every chat reserves 250K. Where an inference backend
+preallocates a global KV pool, the sum of the main and agent reservations must
+remain inside that measured pool; oversized empty agent reservations directly
+reduce concurrency.
+
 ## Clients
 
 - **Dashboard:** show the manager's offer and exact conflict. An operator can

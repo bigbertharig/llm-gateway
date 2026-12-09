@@ -48,6 +48,20 @@ def test_model_load_wait_extends_gateway_control_timeout():
     asyncio.run(client.load_model("demo", wait_s=120))
     assert calls[-1][2]["timeout"] == 130
 
+def test_job_context_admission_is_forwarded_to_runtime():
+    client = OrchestrationClient("http://owner", "fixture")
+    calls = []
+    async def capture(operation, arguments=None, **kwargs):
+        calls.append((operation, arguments))
+        return {"state": "ready"}
+    client.call = capture
+    asyncio.run(client.prepare_chat_profile(
+        "qwen4", owner="analysis-job-1", context_tokens=65536
+    ))
+    assert calls == [("chat.prepare", {
+        "profile": "qwen4", "owner": "analysis-job-1", "context_tokens": 65536,
+    })]
+
 def test_manager_api_forwards_intent_status_and_request_identity():
     owner = fake_owner()
     with TestClient(create_app(Settings.from_env(), orchestration=owner)) as client:

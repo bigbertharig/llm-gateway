@@ -100,8 +100,11 @@ class OrchestrationClient:
         return await self.call('manager.http', {'method': method, 'path': path, 'body': body, 'query': query},
                                request_id=request_id, timeout=timeout)
 
-    async def prepare_chat_profile(self, profile, spec=None, *, owner=None):
-        return await self.call('chat.prepare', {'profile': profile, 'owner': owner or profile})
+    async def prepare_chat_profile(self, profile, spec=None, *, owner=None, context_tokens=None):
+        arguments = {'profile': profile, 'owner': owner or profile}
+        if context_tokens is not None:
+            arguments['context_tokens'] = context_tokens
+        return await self.call('chat.prepare', arguments)
 
     async def release_chat(self, owner, expected_instance=None, expected_chat=None, *, park=False):
         return await self.call('chat.release', {'owner': owner, 'expected_instance': expected_instance, 'expected_chat': expected_chat, 'park': park})
