@@ -16,7 +16,17 @@ def router(scheduler: FleetScheduler) -> APIRouter:
 
     @api.post("/nodes/{node_id}/heartbeat")
     def heartbeat(node_id: str, body: dict):
-        return invoke(scheduler.register, node_id, body.get("kinds"), body.get("slots"))
+        return invoke(
+            scheduler.register,
+            node_id,
+            body.get("kinds"),
+            body.get("slots"),
+            body.get("telemetry"),
+        )
+
+    @api.get("/nodes")
+    def nodes():
+        return invoke(scheduler.nodes)
 
     @api.delete("/nodes/{node_id}")
     def unregister(node_id: str):
@@ -40,7 +50,14 @@ def router(scheduler: FleetScheduler) -> APIRouter:
 
     @api.post("/nodes/{node_id}/complete")
     def complete(node_id: str, body: dict):
-        return invoke(scheduler.complete, node_id, body.get("id"), body.get("claim"), body.get("result"))
+        return invoke(
+            scheduler.complete,
+            node_id,
+            body.get("id"),
+            body.get("claim"),
+            body.get("result"),
+            body.get("telemetry"),
+        )
 
     @api.post("/nodes/{node_id}/fail")
     def fail(node_id: str, body: dict):

@@ -32,13 +32,19 @@ class FleetScheduler:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS nodes (
                     id TEXT PRIMARY KEY, kinds TEXT NOT NULL, slots INTEGER NOT NULL,
-                    seen REAL NOT NULL);
+                    seen REAL NOT NULL, telemetry TEXT);
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
                     state TEXT NOT NULL, node TEXT, claim TEXT, expires REAL,
                     attempts INTEGER NOT NULL DEFAULT 0, result TEXT, created REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS jobs_node_state ON jobs(node, state);
+                CREATE TABLE IF NOT EXISTS job_metrics (
+                    job_id TEXT PRIMARY KEY, node TEXT NOT NULL, kind TEXT NOT NULL,
+                    elapsed_seconds REAL, telemetry TEXT, completed REAL NOT NULL);
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
+            if "telemetry" not in columns:
+                db.execute("ALTER TABLE nodes ADD COLUMN telemetry TEXT")
 
     @contextmanager
     def _db(self):
@@ -70,17 +76,32 @@ class FleetScheduler:
                 candidates.append((used / node["slots"], completed, node["id"]))
         return min(candidates)[2] if candidates else None
 
-    def register(self, node_id: str, kinds: list[str], slots: int):
+    @staticmethod
+    def _encoded_telemetry(telemetry: dict | None) -> str | None:
+        if telemetry is None:
+            return None
+        if not isinstance(telemetry, dict) or not isinstance(telemetry.get("schema"), str):
+            raise FleetError(400, "invalid telemetry")
+        encoded = json.dumps(telemetry, sort_keys=True)
+        if len(encoded) > 65536:
+            raise FleetError(413, "telemetry too large")
+        return encoded
+
+    def register(self, node_id: str, kinds: list[str], slots: int, telemetry: dict | None = None):
         if not isinstance(node_id, str) or not node_id or not node_id.replace("-", "").replace("_", "").isalnum():
             raise FleetError(400, "invalid node id")
         if not kinds or any(not isinstance(k, str) or not k or len(k) > 80 for k in kinds):
             raise FleetError(400, "invalid workload kinds")
         if type(slots) is not int or not 1 <= slots <= 64:
             raise FleetError(400, "slots must be 1..64")
+        encoded_telemetry = self._encoded_telemetry(telemetry)
         with self._db() as db:
-            db.execute("INSERT INTO nodes VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                       "kinds=excluded.kinds, slots=excluded.slots, seen=excluded.seen",
-                       (node_id, json.dumps(sorted(set(kinds))), slots, self.clock()))
+            db.execute(
+                "INSERT INTO nodes(id,kinds,slots,seen,telemetry) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET kinds=excluded.kinds, slots=excluded.slots, "
+                "seen=excluded.seen, telemetry=COALESCE(excluded.telemetry,nodes.telemetry)",
+                (node_id, json.dumps(sorted(set(kinds))), slots, self.clock(), encoded_telemetry),
+            )
         return {"schema": SCHEMA, "node": node_id}
 
     def unregister(self, node_id: str):
@@ -154,20 +175,90 @@ class FleetScheduler:
                 raise FleetError(409, "claim no longer current")
         return {"ok": True}
 
-    def complete(self, node_id: str, job_id: str, claim: str, result: dict):
+    def complete(
+        self,
+        node_id: str,
+        job_id: str,
+        claim: str,
+        result: dict,
+        telemetry: dict | None = None,
+    ):
         if not isinstance(result, dict):
             raise FleetError(400, "result must be an object")
         encoded = json.dumps(result)
         if len(encoded) > 65536:
             raise FleetError(413, "result too large")
+        encoded_telemetry = self._encoded_telemetry(telemetry)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT kind FROM jobs WHERE id=? AND node=? AND claim=? AND state='running' AND expires>=?",
+                (job_id, node_id, claim, self.clock()),
+            ).fetchone()
+            if current is None:
+                raise FleetError(409, "late or foreign result rejected")
             updated = db.execute("UPDATE jobs SET state='completed',result=?,expires=NULL WHERE id=? AND node=? "
                                  "AND claim=? AND state='running' AND expires>=?",
                                  (encoded, job_id, node_id, claim, self.clock())).rowcount
             if not updated:
                 raise FleetError(409, "late or foreign result rejected")
+            elapsed = result.get("elapsed_seconds")
+            if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
+                elapsed = None
+            db.execute(
+                "INSERT OR REPLACE INTO job_metrics VALUES (?,?,?,?,?,?)",
+                (job_id, node_id, current["kind"], elapsed, encoded_telemetry, self.clock()),
+            )
+            if encoded_telemetry is not None:
+                latest = telemetry.get("after", telemetry)
+                db.execute(
+                    "UPDATE nodes SET telemetry=?,seen=? WHERE id=?",
+                    (json.dumps(latest, sort_keys=True), self.clock(), node_id),
+                )
         return self.get(job_id)
+
+    def nodes(self):
+        """Return observed capacity and historical work-class timing."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._reconcile(db)
+            result = []
+            for node in db.execute("SELECT * FROM nodes ORDER BY id"):
+                used = db.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE node=? AND state IN ('assigned','running')",
+                    (node["id"],),
+                ).fetchone()[0]
+                timings = {}
+                samples_by_kind = {}
+                for row in db.execute(
+                    "SELECT m.kind,m.elapsed_seconds,j.result FROM job_metrics m "
+                    "JOIN jobs j ON j.id=m.job_id WHERE m.node=? AND m.elapsed_seconds IS NOT NULL",
+                    (node["id"],),
+                ):
+                    samples_by_kind.setdefault(row["kind"], []).append(row)
+                for kind, samples in samples_by_kind.items():
+                    elapsed = sum(row["elapsed_seconds"] for row in samples)
+                    source_bytes = sum(
+                        value.get("source_bytes", 0)
+                        for value in (json.loads(row["result"]) for row in samples)
+                    )
+                    timings[kind] = {
+                        "samples": len(samples),
+                        "average_elapsed_seconds": round(elapsed / len(samples), 6),
+                        "source_bytes_per_second": (
+                            round(source_bytes / elapsed, 3) if source_bytes and elapsed else None
+                        ),
+                    }
+                result.append({
+                    "id": node["id"],
+                    "kinds": json.loads(node["kinds"]),
+                    "slots": node["slots"],
+                    "used_slots": used,
+                    "seen": node["seen"],
+                    "telemetry": json.loads(node["telemetry"]) if node["telemetry"] else None,
+                    "work_class_timings": timings,
+                })
+        return {"schema": "gateway-fleet-observation/1", "nodes": result}
 
     def fail(
         self,

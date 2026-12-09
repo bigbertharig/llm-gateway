@@ -20,7 +20,8 @@ slots. The node owns its local execution; the Gateway queue never names GPU
 cards or selects CUDA, Vulkan, or Metal. Model-serving Orchestration nodes will
 advertise model offers through an adapter and retain all on-machine placement.
 
-- `POST /v1/fleet/nodes/{id}/heartbeat`: `{"kinds":["digest"],"slots":1}`
+- `POST /v1/fleet/nodes/{id}/heartbeat`: `{"kinds":["digest"],"slots":1,"telemetry":{...}}`
+- `GET /v1/fleet/nodes`: observed capacity, latest telemetry, and per-work-class rates.
 - `POST /v1/fleet/jobs`: `{"id":"stable-id","kind":"digest","payload":{...}}`
 - `POST /v1/fleet/nodes/{id}/claim`: returns a job with a fresh claim ID, or null.
 - `POST /v1/fleet/nodes/{id}/renew`: `{"id":"stable-id","claim":"..."}`
@@ -33,6 +34,14 @@ claims. A stale node or expired claim can be reassigned at most three times.
 Only the current unexpired claim can complete a job; late results are rejected.
 The test worker computes a SHA-256 digest as a bounded, deterministic CPU
 workload. It is a protocol probe, not a production research task executor.
+
+CPU workers use the same observed-state boundary as GPU Orchestration. A
+versioned `cpu-worker-telemetry/1` snapshot reports CPU/load and memory state;
+job completion may attach a `cpu-worker-telemetry-interval/1`. Gateway stores
+the latest node observation separately from leases and derives historical
+source-byte throughput per work kind. `tools/diagnose_cpu_fleet.py` concurrently
+asks every configured worker for identity, supported kinds, resources, and
+safe/balanced/saturate capacity before admission.
 
 ## Evidence
 

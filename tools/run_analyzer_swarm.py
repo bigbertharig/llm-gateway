@@ -144,7 +144,10 @@ class WorkerSession:
         receipt = response.get("receipt")
         if not isinstance(receipt, dict) or receipt.get("shard_id") != payload["shard"]:
             raise RuntimeError("worker returned an invalid shard receipt")
-        return receipt
+        telemetry = response.get("telemetry")
+        if not isinstance(telemetry, dict) or telemetry.get("schema") != "cpu-worker-telemetry-interval/1":
+            raise RuntimeError("worker returned invalid telemetry")
+        return receipt, telemetry
 
     def close(self) -> None:
         if self.process.stdin:
@@ -278,8 +281,14 @@ def main(argv: list[str] | None = None) -> int:
             }
             for future, (node, slot, claim) in futures.items():
                 try:
-                    receipt = future.result()
-                    scheduler.complete(node, claim["id"], claim["claim"], receipt)
+                    receipt, telemetry = future.result()
+                    scheduler.complete(
+                        node,
+                        claim["id"],
+                        claim["claim"],
+                        receipt,
+                        telemetry=telemetry,
+                    )
                 except Exception as exc:  # failure becomes explicit scheduler state
                     scheduler.fail(
                         node,

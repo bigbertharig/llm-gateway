@@ -129,3 +129,55 @@ def test_unregister_reassigns_work_and_api_removes_worker(tmp_path, monkeypatch)
         response = client.delete("/v1/fleet/nodes/worker-11")
         assert response.status_code == 200
         assert response.json()["removed"]
+
+
+def test_records_node_telemetry_and_work_class_timing(tmp_path):
+    fleet = FleetScheduler(tmp_path / "telemetry.sqlite")
+    initial = {
+        "schema": "cpu-worker-telemetry/1",
+        "memory": {"available_bytes": 1_500_000_000},
+    }
+    fleet.register("worker-11", ["repo_language_facts_shard"], 2, initial)
+    fleet.submit("fact-1", "repo_language_facts_shard", {})
+    claim = fleet.claim("worker-11")
+    interval = {
+        "schema": "cpu-worker-telemetry-interval/1",
+        "cpu_busy_pct": 92.5,
+        "before": initial,
+        "after": {
+            "schema": "cpu-worker-telemetry/1",
+            "memory": {"available_bytes": 1_200_000_000},
+        },
+    }
+    fleet.complete(
+        "worker-11",
+        claim["id"],
+        claim["claim"],
+        {"elapsed_seconds": 2.5, "source_bytes": 1000},
+        telemetry=interval,
+    )
+    observed = fleet.nodes()["nodes"][0]
+    assert observed["slots"] == 2
+    assert observed["telemetry"]["memory"]["available_bytes"] == 1_200_000_000
+    assert observed["work_class_timings"]["repo_language_facts_shard"] == {
+        "samples": 1,
+        "average_elapsed_seconds": 2.5,
+        "source_bytes_per_second": 400.0,
+    }
+
+
+def test_fleet_api_exposes_observed_nodes(tmp_path, monkeypatch):
+    monkeypatch.setenv("GATEWAY_FLEET_DB", str(tmp_path / "observed-api.sqlite"))
+    with TestClient(create_app(Settings.from_env())) as client:
+        response = client.post(
+            "/v1/fleet/nodes/worker-11/heartbeat",
+            json={
+                "kinds": ["digest"],
+                "slots": 1,
+                "telemetry": {"schema": "cpu-worker-telemetry/1", "load_average": [0, 0, 0]},
+            },
+        )
+        response.raise_for_status()
+        observed = client.get("/v1/fleet/nodes").json()
+        assert observed["schema"] == "gateway-fleet-observation/1"
+        assert observed["nodes"][0]["telemetry"]["schema"] == "cpu-worker-telemetry/1"
