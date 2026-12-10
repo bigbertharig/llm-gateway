@@ -21,8 +21,7 @@ GET_PATHS = frozenset({
     "/dashboard/assets/dashboard-rig.js", "/dashboard/assets/dashboard-models.js",
     "/dashboard/assets/dashboard-benchmarks.js", "/dashboard/assets/dashboard-chat.js",
     "/dashboard/assets/dashboard-app.js", "/dashboard/api/rig", "/dashboard/api/models",
-    "/dashboard/api/benchmarks", "/dashboard/api/orchestration",
-    "/dashboard/api/orchestration/diagnostics", "/dashboard/api/orchestration/activity",
+    "/dashboard/api/benchmarks",
     "/dashboard/api/chat/options", "/dashboard/api/chat/conversations",
     "/dashboard/api/chat/codex/account",
     "/dashboard/api/chat/codex/models",
@@ -31,10 +30,6 @@ GET_PATHS = frozenset({
 })
 RIG_ACTIONS = frozenset({"kill", "unload", "unclaim", "cancel", "load"})
 RUN_ACTIONS = frozenset({"recover", "dismiss", "stop"})
-ORCHESTRATION_ACTIONS = frozenset({
-    "kill_plan", "kill_all_active",
-    "batch_outputs", "cleanup_stale", "requeue_worker",
-})
 MAX_BODY = 1_048_576
 MAX_CHAT_TURN_BODY = 15 * 1024 * 1024
 MAX_TRANSFER_BODY = 12 * 1024 * 1024
@@ -96,8 +91,6 @@ def _allowed(method: str, path: str) -> bool:
         return path.rsplit("/", 1)[-1] in RUN_ACTIONS
     if path.startswith("/dashboard/api/rig/"):
         return path.rsplit("/", 1)[-1] in RIG_ACTIONS
-    if path.startswith("/dashboard/api/orchestration/"):
-        return path.rsplit("/", 1)[-1] in ORCHESTRATION_ACTIONS
     return False
 
 
