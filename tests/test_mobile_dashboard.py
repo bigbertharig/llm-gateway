@@ -174,6 +174,8 @@ def test_mobile_dashboard_keeps_mobile_defaults_and_uses_desktop_design_tokens()
     assert '[id^="conversationList"]{grid-template-columns:minmax(0,1fr)' in desktop
     assert 'max-height:calc(100vh - 380px)' in desktop
     assert 'grid-template-columns:280px minmax(0,1fr)' in desktop
+    assert '.work:is(.wide-list,.conversation-open)>[id^="createConversationPanel"]{grid-column:1;grid-row:2' in desktop
+    assert '.work>[id^="createConversationPanel"]{grid-column:1/-1}' not in desktop
     assert '.work:is(.wide-list,.conversation-open)>[id^="listPanel"]' in desktop
     assert '.work.wide-list>[id^="emptyConversationPanel"]' in desktop
     assert 'wide-brand' in page and 'compact-brand' in page
