@@ -263,6 +263,7 @@ def test_ready_roster_uses_served_context_and_matching_identity(client, env):
         "id": "gpu-rig/coder-7b", "model": "qwen2.5-coder:7b",
         "registry_profile": None, "state": "ready", "gpu_ids": [1, 2], "context_length": 8192,
         "output_limit": None, "tool_call_format": None, "tokenizer_path": "/tokenize",
+            "node_id": "local",
         "capabilities": {"responses": "native"},
     }]}
     assert env["starts"]() == []

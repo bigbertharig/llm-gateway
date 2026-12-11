@@ -2137,7 +2137,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             port = None
         else:
             prepared = await asyncio.wait_for(manager.prepare_chat_profile(model, owner=cid), timeout=900)
-            port = prepared["port"]
+            port = prepared["runtime_route"]
         shared_history = None
         if model in SHARED_PROFILES:
             shared_history = await prepare_shared_context(

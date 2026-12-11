@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,21 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def runtime_node_urls(node_id: str, upstream_host: str) -> tuple[tuple[str, str], ...]:
+    raw = os.getenv("GATEWAY_RUNTIME_NODES", "")
+    if not raw:
+        return ((node_id, f"http://{upstream_host}"),)
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError("GATEWAY_RUNTIME_NODES must be a JSON object") from exc
+    if not isinstance(value, dict) or not value or any(
+            not isinstance(key, str) or not isinstance(origin, str)
+            for key, origin in value.items()):
+        raise RuntimeError("GATEWAY_RUNTIME_NODES must map node IDs to HTTP(S) origins")
+    return tuple(sorted(value.items()))
+
+
 @dataclass(frozen=True)
 class Settings:
     """All gateway configuration. Every value comes from the environment with an explicit default."""
@@ -45,11 +61,15 @@ class Settings:
     runtime_enabled: bool = False
     orchestration_url: str = ''
     orchestration_token: str = ''
+    orchestration_node_id: str = 'local'
+    runtime_node_urls: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_env(cls) -> "Settings":
+        upstream_host = os.getenv("UPSTREAM_HOST", "127.0.0.1")
+        node_id = os.getenv("ORCHESTRATION_NODE_ID", "local")
         return cls(
-            upstream_host=os.getenv("UPSTREAM_HOST", "127.0.0.1"),
+            upstream_host=upstream_host,
             model_prefix=os.getenv("MODEL_PREFIX", "gpu-rig"),
             bind=os.getenv("GATEWAY_BIND", "127.0.0.1"),
             port=int(os.getenv("GATEWAY_PORT", "8080")),
@@ -59,6 +79,8 @@ class Settings:
             runtime_enabled=os.getenv('GATEWAY_MODE', 'cloud' if not os.getenv('ORCHESTRATION_URL') else 'integrated') != 'cloud',
             orchestration_url=os.getenv('ORCHESTRATION_URL', ''),
             orchestration_token=os.getenv('ORCHESTRATION_CONTROL_TOKEN', ''),
+            orchestration_node_id=node_id,
+            runtime_node_urls=runtime_node_urls(node_id, upstream_host),
         )
 
     def validate(self) -> None:
@@ -66,5 +88,8 @@ class Settings:
             raise RuntimeError('Local models require ORCHESTRATION_URL and ORCHESTRATION_CONTROL_TOKEN')
         if self.start_timeout_seconds <= 0 or self.request_timeout_seconds <= 0:
             raise RuntimeError("timeouts must be positive")
+        from .runtime_nodes import RuntimeNodeRegistry
+        RuntimeNodeRegistry(dict(self.runtime_node_urls or runtime_node_urls(
+            self.orchestration_node_id, self.upstream_host)))
         if not self.api_keys and not is_loopback(self.bind):
             raise RuntimeError(f"GATEWAY_BIND {self.bind} is not loopback: add keys to GATEWAY_API_KEYS_FILE first")

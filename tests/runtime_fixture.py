@@ -16,7 +16,9 @@ def fake_owner(lib=None, state=None, rig=None):
         rows = {p['id']: p for p in json.loads(Path(lib).read_text())['remote_profiles']} if lib else {}
         status = await rig.status() if rig else json.loads(Path(state).read_text()) if state else {'profiles': []}
         if op == 'snapshot':
-            result = {'model_prefix': 'gpu-rig', 'profiles': rows, 'chat_offers': rows, 'shared_profiles': {}, 'route_prefixes': PREFIXES,
+            result = {'node': {'schema': 'orchestration-node/1', 'node_id': 'local',
+                      'scope': 'one-machine', 'runtime_route_schema': 'orchestration-runtime-route/1'},
+                      'model_prefix': 'gpu-rig', 'profiles': rows, 'chat_offers': rows, 'shared_profiles': {}, 'route_prefixes': PREFIXES,
                       'summary': {'models': [{'model': 'fixture', 'status': 'active', 'scores': {}}], 'roles': {}, 'key_tests': []}}
         elif op == 'rig.status':
             if os.getenv('FAKE_RIG_SSH') == 'down':
@@ -39,7 +41,8 @@ def fake_owner(lib=None, state=None, rig=None):
                     status.setdefault('profiles', []).append(loaded)
                     Path(state).write_text(json.dumps(status))
                     with Path(str(state)+'.starts').open('a') as f: f.write(pid+'\n')
-                result = {'port': loaded['port']}
+                result = {'route': {'schema': 'orchestration-runtime-route/1',
+                                    'node_id': 'local', 'port': loaded['port']}}
         elif op == 'shared.turn':
             result = await rig.shared_kv('turn', **args)
         elif op == 'manager.status':

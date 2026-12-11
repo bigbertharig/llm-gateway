@@ -11,7 +11,8 @@
       "tests/test_entrypoint.py",
       "tests/test_compatibility_manifest.py",
       "tests/test_rigctl_transport.py",
-      "tests/test_fleet.py"
+      "tests/test_fleet.py",
+      "tests/test_runtime_nodes.py"
     ]
   },
   "dashboard_ui": {
@@ -31,7 +32,8 @@
       "tests/test_dashboard_chat.py",
       "tests/test_codex_bridge.py",
       "tests/test_claude_code.py",
-      "tests/test_shared_chat.py"
+      "tests/test_shared_chat.py",
+      "tests/test_context_policy.py"
     ]
   },
   "tool_policy": {
@@ -40,7 +42,8 @@
       "tests/test_tool_catalog_sync.py",
       "tests/test_tool_family_modes.py",
       "tests/test_dashboard_tool_runtime.py",
-      "tests/test_harness_client.py"
+      "tests/test_harness_client.py",
+      "tests/test_analyzer_swarm_runner.py"
     ]
   },
   "google_workspace": {

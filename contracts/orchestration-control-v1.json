@@ -3,5 +3,8 @@
   "producer": "llm_orchestration",
   "unknown_version": "refuse",
   "transport_failure": "retain request_id; no automatic retry",
+  "node_descriptor": "orchestration-node/1",
+  "runtime_route": "orchestration-runtime-route/1",
+  "network_origin_owner": "gateway configuration",
   "local_fallback": false
 }

@@ -62,6 +62,19 @@ def test_job_context_admission_is_forwarded_to_runtime():
         "profile": "qwen4", "owner": "analysis-job-1", "context_tokens": 65536,
     })]
 
+
+def test_runtime_route_must_belong_to_the_contacted_node():
+    def handler(request):
+        envelope = json.loads(request.content)
+        return httpx.Response(200, json={
+            'schema': envelope['schema'], 'request_id': envelope['request_id'], 'ok': True,
+            'result': {'route': {'schema': 'orchestration-runtime-route/1',
+                                 'node_id': 'another-node', 'port': 11434}}})
+    client = OrchestrationClient('http://owner', 'fixture', node_id='big-bertha',
+                                 transport=httpx.MockTransport(handler))
+    with pytest.raises(ManagerError, match='differs from its Orchestration authority'):
+        asyncio.run(client.call('route.prepare', {'profile': 'demo'}))
+
 def test_manager_api_forwards_intent_status_and_request_identity():
     owner = fake_owner()
     with TestClient(create_app(Settings.from_env(), orchestration=owner)) as client:
@@ -81,12 +94,15 @@ def test_manager_api_accepts_bodyless_post_for_unload():
     request = next(c for c in owner.calls if c['operation'] == 'manager.http')
     assert request['arguments']['body'] == {}
 
-def test_gateway_has_no_local_decision_engine_or_command_fallback():
+def test_gateway_has_no_local_decision_engine_or_command_fallback(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     assert not (root / 'src/llm_gateway/manager/core.py').exists()
     assert not (root / 'tools/generate_profiles.py').exists()
     client = (root / 'src/llm_gateway/orchestration_client.py').read_text()
     assert 'subprocess' not in client and 'create_subprocess' not in client
+    monkeypatch.delenv('ORCHESTRATION_URL', raising=False)
+    monkeypatch.delenv('ORCHESTRATION_CONTROL_TOKEN', raising=False)
+    monkeypatch.setenv('GATEWAY_MODE', 'cloud')
     with TestClient(create_app(Settings.from_env())) as app:
         assert app.get('/v1/manager/status').status_code == 503
         assert app.get('/health').status_code == 200
