@@ -9,6 +9,8 @@ def test_main_uses_current_settings(monkeypatch, tmp_path, caplog, mode):
     monkeypatch.setenv("GATEWAY_API_KEYS_FILE", str(tmp_path / "missing"))
     monkeypatch.setenv("ORCHESTRATION_URL", "http://127.0.0.1:8092")
     monkeypatch.setenv("ORCHESTRATION_CONTROL_TOKEN", "startup-test-secret")
+    monkeypatch.setenv("ORCHESTRATION_NODE_ID", "test-node")
+    monkeypatch.setenv("GATEWAY_RUNTIME_NODES", '{"test-node":"http://127.0.0.1"}')
     seen = {}
     sentinel = object()
     def create(settings):

@@ -27,10 +27,10 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def runtime_node_urls(node_id: str, upstream_host: str) -> tuple[tuple[str, str], ...]:
+def runtime_node_urls() -> tuple[tuple[str, str], ...]:
     raw = os.getenv("GATEWAY_RUNTIME_NODES", "")
     if not raw:
-        return ((node_id, f"http://{upstream_host}"),)
+        return ()
     try:
         value = json.loads(raw)
     except ValueError as exc:
@@ -46,8 +46,6 @@ def runtime_node_urls(node_id: str, upstream_host: str) -> tuple[tuple[str, str]
 class Settings:
     """All gateway configuration. Every value comes from the environment with an explicit default."""
 
-    # Host that serves the profile ports: 127.0.0.1 on the rig, or the Pi's end of its rig tunnel.
-    upstream_host: str
     # Model ids are published as "<prefix>/<profile id>".
     model_prefix: str
     bind: str
@@ -61,15 +59,13 @@ class Settings:
     runtime_enabled: bool = False
     orchestration_url: str = ''
     orchestration_token: str = ''
-    orchestration_node_id: str = 'local'
+    orchestration_node_id: str = ''
     runtime_node_urls: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_env(cls) -> "Settings":
-        upstream_host = os.getenv("UPSTREAM_HOST", "127.0.0.1")
-        node_id = os.getenv("ORCHESTRATION_NODE_ID", "local")
+        node_id = os.getenv("ORCHESTRATION_NODE_ID", "")
         return cls(
-            upstream_host=upstream_host,
             model_prefix=os.getenv("MODEL_PREFIX", "gpu-rig"),
             bind=os.getenv("GATEWAY_BIND", "127.0.0.1"),
             port=int(os.getenv("GATEWAY_PORT", "8080")),
@@ -80,16 +76,20 @@ class Settings:
             orchestration_url=os.getenv('ORCHESTRATION_URL', ''),
             orchestration_token=os.getenv('ORCHESTRATION_CONTROL_TOKEN', ''),
             orchestration_node_id=node_id,
-            runtime_node_urls=runtime_node_urls(node_id, upstream_host),
+            runtime_node_urls=runtime_node_urls(),
         )
 
     def validate(self) -> None:
         if self.runtime_enabled and (not self.orchestration_url or not self.orchestration_token):
             raise RuntimeError('Local models require ORCHESTRATION_URL and ORCHESTRATION_CONTROL_TOKEN')
+        if self.runtime_enabled and (not self.orchestration_node_id or not self.runtime_node_urls):
+            raise RuntimeError('Local models require ORCHESTRATION_NODE_ID and GATEWAY_RUNTIME_NODES')
         if self.start_timeout_seconds <= 0 or self.request_timeout_seconds <= 0:
             raise RuntimeError("timeouts must be positive")
         from .runtime_nodes import RuntimeNodeRegistry
-        RuntimeNodeRegistry(dict(self.runtime_node_urls or runtime_node_urls(
-            self.orchestration_node_id, self.upstream_host)))
+        if self.runtime_node_urls:
+            nodes = RuntimeNodeRegistry(dict(self.runtime_node_urls))
+            if self.runtime_enabled and self.orchestration_node_id not in nodes.origins:
+                raise RuntimeError('ORCHESTRATION_NODE_ID is absent from GATEWAY_RUNTIME_NODES')
         if not self.api_keys and not is_loopback(self.bind):
             raise RuntimeError(f"GATEWAY_BIND {self.bind} is not loopback: add keys to GATEWAY_API_KEYS_FILE first")

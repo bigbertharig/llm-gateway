@@ -108,8 +108,7 @@ def create_app(
         manager = Manager(s.orchestration_url, s.orchestration_token,
                           timeout=s.start_timeout_seconds, model_prefix=s.model_prefix,
                           node_id=s.orchestration_node_id)
-    runtime_nodes = RuntimeNodeRegistry(dict(s.runtime_node_urls or ((
-        s.orchestration_node_id, f"http://{s.upstream_host}"),)))
+    runtime_nodes = RuntimeNodeRegistry(dict(s.runtime_node_urls)) if s.runtime_node_urls else None
     profiles = manager.profiles if manager else Profiles()
     rig = manager.rig if manager else None
     codex_bridge = CodexBridge()
@@ -244,6 +243,8 @@ def create_app(
         With `profile` set, logs the request's token usage (see log_usage).
         """
         client: httpx.AsyncClient = request.app.state.http
+        if runtime_nodes is None:
+            raise GatewayError(503, "Runtime node registry is not configured", "capability_unavailable")
         try:
             endpoint = runtime_nodes.endpoint(route, path)
         except RuntimeNodeError as exc:
@@ -746,6 +747,8 @@ def create_app(
         if cached and time.monotonic() - cached[0] < 60:
             return cached[1]
         try:
+            if runtime_nodes is None:
+                return "unknown"
             response = await app.state.http.post(runtime_nodes.endpoint(route, "/v1/responses"),
                                                  json={}, timeout=3.0)
             capability = ("unsupported" if response.status_code in (404, 405) else
@@ -759,6 +762,8 @@ def create_app(
     async def ready_roster():
         """Read-only routes a harness may use without asking the rig to load a model."""
         data = []
+        if runtime_nodes is None:
+            return {"object": "ready_roster", "version": 1, "data": data}
         status = await rig.status()
         for pid, profile, loaded in matching_ready(status):
             data.append({
@@ -803,6 +808,8 @@ def create_app(
     async def runtime_route(request: Request, pid: str) -> dict:
         if manager is None:
             raise GatewayError(503, 'Orchestration connection is not configured', 'capability_unavailable')
+        if runtime_nodes is None:
+            raise GatewayError(503, 'Runtime node registry is not configured', 'capability_unavailable')
         return (await manager.call('route.prepare', {
             'profile': pid,
             'ready_only': request.headers.get('X-Require-Ready', '').lower() == 'true'}))['route']

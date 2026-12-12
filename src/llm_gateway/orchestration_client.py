@@ -47,8 +47,8 @@ class RuntimeView:
         return []
 
 class OrchestrationClient:
-    def __init__(self, endpoint, token, *, timeout=900, transport=None, model_prefix="gpu-rig",
-                 node_id="local"):
+    def __init__(self, endpoint, token, *, node_id, timeout=900, transport=None,
+                 model_prefix="gpu-rig"):
         parsed = urlsplit(endpoint)
         if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError('ORCHESTRATION_URL must be an explicit HTTP(S) service URL')

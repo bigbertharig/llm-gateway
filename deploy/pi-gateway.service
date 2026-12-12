@@ -15,9 +15,10 @@ User=bryan
 Group=bryan
 WorkingDirectory=/home/bryan/llm-gateway
 Environment=PYTHONPATH=/home/bryan/llm-gateway/src
+# Shared protected credentials for the Gateway-to-Orchestration control link.
+EnvironmentFile=/home/bryan/.config/llm-orchestration/gateway-connection.env
 # Private site and connector configuration.
 EnvironmentFile=/etc/llm-gateway/site/environment
-Environment=UPSTREAM_HOST=127.0.0.1
 Environment=MODEL_PREFIX=gpu-rig
 Environment=GATEWAY_BIND=127.0.0.1
 Environment=GATEWAY_PORT=8080

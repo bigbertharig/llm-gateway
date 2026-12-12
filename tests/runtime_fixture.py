@@ -57,6 +57,7 @@ def fake_owner(lib=None, state=None, rig=None):
             error = {'status': 400, 'message': 'Unexpected fixture operation: '+op}
         return httpx.Response(200, json={'schema': envelope['schema'], 'request_id': envelope['request_id'],
                                         'ok': error is None, **({'error': error} if error else {'result': result})})
-    owner = OrchestrationClient('http://fixture', 'fixture', transport=httpx.MockTransport(respond))
+    owner = OrchestrationClient('http://fixture', 'fixture', node_id='local',
+                                transport=httpx.MockTransport(respond))
     owner.calls = calls
     return owner

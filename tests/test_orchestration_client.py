@@ -14,7 +14,8 @@ def test_version_and_identity_mismatch_refused_without_fallback():
         def handler(request):
             e = json.loads(request.content)
             return httpx.Response(200, json={'schema': e['schema'], 'request_id': e['request_id'], 'ok': True, 'result': {}, **patch})
-        client = OrchestrationClient('http://owner', 'fixture', transport=httpx.MockTransport(handler))
+        client = OrchestrationClient('http://owner', 'fixture', node_id='local',
+                                     transport=httpx.MockTransport(handler))
         with pytest.raises(ManagerError, match='identity mismatch'):
             asyncio.run(client.call('rig.status'))
 
@@ -23,14 +24,15 @@ def test_uncertain_write_retains_request_identity_and_is_not_retried():
     def handler(request):
         calls.append(json.loads(request.content))
         raise httpx.ReadTimeout('lost response')
-    client = OrchestrationClient('http://owner', 'fixture', transport=httpx.MockTransport(handler))
+    client = OrchestrationClient('http://owner', 'fixture', node_id='local',
+                                 transport=httpx.MockTransport(handler))
     with pytest.raises(ManagerError) as caught:
         asyncio.run(client.call('manager.load_model', {'args': ['x']}, request_id='original-id'))
     assert caught.value.extra['request_id'] == 'original-id'
     assert len(calls) == 1
 
 def test_model_load_wait_extends_gateway_control_timeout():
-    client = OrchestrationClient("http://owner", "fixture", timeout=10)
+    client = OrchestrationClient("http://owner", "fixture", node_id='local', timeout=10)
     calls = []
     async def capture(operation, arguments=None, **kwargs):
         calls.append((operation, arguments, kwargs))
@@ -49,7 +51,7 @@ def test_model_load_wait_extends_gateway_control_timeout():
     assert calls[-1][2]["timeout"] == 130
 
 def test_job_context_admission_is_forwarded_to_runtime():
-    client = OrchestrationClient("http://owner", "fixture")
+    client = OrchestrationClient("http://owner", "fixture", node_id='local')
     calls = []
     async def capture(operation, arguments=None, **kwargs):
         calls.append((operation, arguments))

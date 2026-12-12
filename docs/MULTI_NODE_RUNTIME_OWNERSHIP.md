@@ -8,6 +8,11 @@ Gateway also has an opt-in SQLite fleet task scheduler, tested with two CPU host
 [Fleet scheduler bringup](FLEET_SCHEDULER_BRINGUP_20261202.md). Multi-node offer selection remains
 planned. Apple and a second managed rig are not live.
 
+The coordinated single-node crossover uses `deploy/rollout_runtime_nodes.sh`. It stops Gateway and
+Orchestration together, installs one explicit node identity, starts and verifies Orchestration, then
+starts Gateway and checks a real tokenizer request through the configured node route. Llama servers
+and the runtime tunnel remain independent data-plane processes.
+
 ## Boundary
 
 Gateway owns the fleet view. It asks each configured Orchestration node for

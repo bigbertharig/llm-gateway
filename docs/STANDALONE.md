@@ -52,7 +52,7 @@ Set `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN`. Orchestration's `rig-
 provides `orchestration-control/1`; its CLI/API works without Gateway. Gateway is a request
 client and dashboard, with no local scheduler, profile generator, controller heartbeat or
 command fallback. `MODEL_PREFIX` must match the owner's `ORCHESTRATION_MODEL_PREFIX`.
-Configure `UPSTREAM_HOST` for the inference network connection separately.
+Configure the matching `ORCHESTRATION_NODE_ID` and `GATEWAY_RUNTIME_NODES` network origin separately.
 
 The owner validates local offers, readiness, model/context identity, admission, placement,
 shared-chat allocation, explicit reset/unload intent and runtime recovery. Gateway retains

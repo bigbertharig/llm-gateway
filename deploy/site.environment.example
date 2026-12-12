@@ -3,5 +3,5 @@
 RIG_SSH_TARGET=operator@192.168.50.3
 
 # One-machine Orchestration authority and the Gateway-owned route to its llama ports.
-ORCHESTRATION_NODE_ID=local
-GATEWAY_RUNTIME_NODES='{"local":"http://127.0.0.1"}'
+ORCHESTRATION_NODE_ID=big-bertha
+GATEWAY_RUNTIME_NODES='{"big-bertha":"http://127.0.0.1"}'

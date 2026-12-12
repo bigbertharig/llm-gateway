@@ -22,8 +22,8 @@ dashboard. A non-loopback bind requires configured Gateway bearer keys. See
 
 For local models, configure `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN` in the
 protected service environment. The owner must support `orchestration-control/1` and use the
-same model prefix. `UPSTREAM_HOST` identifies the reachable inference host/tunnel; Gateway
-continues to own that network connection. `GATEWAY_MODE=cloud` explicitly disables local access.
+same model prefix and `ORCHESTRATION_NODE_ID`. `GATEWAY_RUNTIME_NODES` maps that identity to the
+reachable inference origin or tunnel. `GATEWAY_MODE=cloud` explicitly disables local access.
 
 There is no `RIG_COMMAND`, SSH command fallback, local model-file import or embedded scheduler.
 An absent connection returns a specific unavailable response. An unavailable owner leaves
