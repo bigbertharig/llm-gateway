@@ -579,3 +579,25 @@ def test_reservation_refuses_wrong_board_before_work(tmp_path, monkeypatch):
 def test_reservation_rejects_alias_for_the_same_worker(tmp_path):
     with pytest.raises(ValueError, match="duplicate worker host"):
         RUNNER.main(swarm_args(tmp_path) + ["--node", "another=fake-cpu", "--reserve-workers"])
+
+
+@pytest.mark.parametrize("interval", ["0", "0.49", "3.1", "nan", "inf"])
+def test_temperature_poll_interval_is_bounded(tmp_path, interval):
+    with pytest.raises(ValueError, match="polling requires"):
+        RUNNER.main(swarm_args(tmp_path) + ["--max-start-temp-c", "65", "--max-run-temp-c", "80",
+                                           "--temp-poll-seconds", interval, "--reuse-ssh"])
+
+
+@pytest.mark.skipif(RUNNER.sys.platform != "linux", reason="Linux SSH control sockets")
+def test_faster_polling_requires_pool_and_reports_fresh_peak(tmp_path, monkeypatch, capsys):
+    args = swarm_args(tmp_path) + ["--max-start-temp-c", "65", "--max-run-temp-c", "80",
+                                   "--temp-poll-seconds", "0.5"]
+    with pytest.raises(ValueError, match="requires pooled SSH"):
+        RUNNER.main(args)
+    tmp_path.chmod(0o700)
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", lambda host: 60.0)
+    monkeypatch.setattr(RUNNER, "WorkerSession", ReceiptSession)
+    assert RUNNER.main(args + ["--ssh-control-dir", str(tmp_path)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["thermal_guard"]["interval_seconds"] == 0.5
+    assert summary["thermal_guard"]["peak_c"] == {"cpu-11": 60.0}

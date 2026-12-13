@@ -231,3 +231,7 @@ with worker_connections(hosts) as directory:
 ```
 
 Use the same local account and SSH host arguments throughout. The control directory must be owner-only. The two options are mutually exclusive. A missing pooled connection fails closed. Defaults still use ordinary SSH. Each invocation still launches fresh analyzer processes and must acquire its own reservations. The context closes its own foreground masters on exit. The SSH agent, host configuration and Pi services remain unchanged.
+
+### Sampling short jobs
+
+The default three-second runtime interval can yield only one sample per board on a short batch. With a private or shared SSH pool, add `--temp-poll-seconds 1` for more frequent readings. Valid intervals are 0.5 through 3 seconds. The runner reports the requested interval, fresh sample peaks, probe counts and transitions. This remains a sampled admission policy. It can miss spikes between readings, during setup or during shutdown. Retain the independent monitor.

@@ -152,6 +152,7 @@ class ThermalGuard:
         self.probes = {}
         self.started = time.monotonic()
         self.counts = {}
+        self.peaks = {}
         self.events = []
 
     def transition(self, node, blocked, reason, temperature, now):
@@ -171,6 +172,8 @@ class ThermalGuard:
         self.samples[node] = started
         temp = result["temperature_c"]
         stale = now - started >= self.freshness
+        if not stale and temp is not None:
+            self.peaks[node] = max(self.peaks.get(node, temp), temp)
         if stale or not result["admitted"]:
             self.cool[node] = 0
             self.transition(node, True, "stale" if stale else result["reason"], temp, now)
@@ -341,6 +344,8 @@ def parser() -> argparse.ArgumentParser:
                         help="lock declared board names and verify their SSH hostnames on Linux")
     result.add_argument("--require-all-nodes", action="store_true",
                         help="abort before assignment if startup checks exclude any requested node")
+    result.add_argument("--temp-poll-seconds", type=float,
+                        help="runtime check interval 0.5 to 3 s, faster checks require pooled SSH")
     result.add_argument("--max-run-temp-c", type=float,
                         help="poll CPU temperatures during dispatch and drain hot workers")
     result.add_argument("--resume-wait-seconds", type=float, default=0,
@@ -422,6 +427,12 @@ def dispatch(args, reservations):
                 or not args.max_run_temp_c > args.max_start_temp_c):
             raise ValueError("runtime temperature must exceed the required startup limit")
         guard = ThermalGuard(args.max_run_temp_c, args.max_start_temp_c)
+    if args.temp_poll_seconds is not None:
+        if guard is None or not 0.5 <= args.temp_poll_seconds <= 3.0:
+            raise ValueError("polling requires a runtime limit and an interval from 0.5 to 3 seconds")
+        if args.temp_poll_seconds < 3 and not (args.reuse_ssh or args.ssh_control_dir):
+            raise ValueError("faster polling requires pooled SSH")
+        guard.interval = args.temp_poll_seconds
     if args.max_start_temp_c is not None and (
         not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0
     ):
@@ -636,6 +647,7 @@ def dispatch(args, reservations):
         "admissions": admissions,
         **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
         **({"thermal_guard": {"max_run_temp_c": guard.maximum, "samples": guard.counts,
+                              "interval_seconds": guard.interval, "peak_c": guard.peaks,
                               "transitions": guard.events}} if guard else {}),
         "resume_idle_seconds": round(waited, 3),
         "stale_results": stale_results,
