@@ -73,6 +73,8 @@ def modify(root, key):
         "/etc/ssh/sshd_config.d/00-bertha.conf": (SSH, "0644", 0),
         "/etc/sudoers.d/90-bertha": ("bryan ALL=(ALL:ALL) NOPASSWD: ALL\n", "0440", 0),
         "/etc/systemd/system/ssh.service.d/10-bertha.conf": (PRE, "0644", 0),
+        "/etc/systemd/system/systemd-networkd-wait-online.service.d/zz-bertha.conf":
+            ((FILES / "zz-bertha.conf").read_text(), "0644", 0),
         "/etc/systemd/system/bertha-deps.service":
             ((FILES / "bertha-deps.service").read_text(), "0644", 0),
     }
