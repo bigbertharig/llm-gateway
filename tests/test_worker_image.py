@@ -43,3 +43,20 @@ def test_inventory_detects_duplicate_ids_and_drift(monkeypatch):
         assert "duplicate_host_fingerprint" in report[name]["flags"]
         assert "duplicate_machine_id_sha256" in report[name]["flags"]
     assert report["b"]["package_changes"] == ["extra", "python"]
+
+
+@pytest.mark.parametrize("uid,tty,remote,pin,allowed", [
+    (0, True, False, None, True),
+    (0, True, True, None, False),
+    (0, True, True, "SHA256:different", False),
+    (0, True, True, "SHA256:target", True),
+    (0, False, True, "SHA256:target", False),
+    (1000, True, True, "SHA256:target", False),
+])
+def test_interactive_setup_pin(monkeypatch, uid, tty, remote, pin, allowed):
+    t = load_tool(monkeypatch, "setup_orange_worker")
+    if allowed:
+        t.validate_apply(uid, tty, remote, pin, "SHA256:target")
+    else:
+        with pytest.raises(ValueError):
+            t.validate_apply(uid, tty, remote, pin, "SHA256:target")

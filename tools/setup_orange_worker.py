@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure one fresh Orange Pi Prime from its local console after Armbian first login."""
+"""Configure one fresh Orange Pi Prime after Armbian first login."""
 import argparse
 import os
 from pathlib import Path
@@ -41,12 +41,22 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def validate_apply(uid, interactive, remote, expected, actual):
+    if uid != 0 or not interactive:
+        raise ValueError("apply requires an interactive root terminal")
+    if remote and not expected:
+        raise ValueError("SSH setup requires --expected-host-key")
+    if expected is not None and expected != actual:
+        raise ValueError("worker fingerprint does not match the expected host key")
+
+
 def main():
     import pwd
     import socket
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    parser.add_argument("--apply", action="store_true", help="apply at the new board console")
+    parser.add_argument("--apply", action="store_true", help="apply interactively on the new board")
+    parser.add_argument("--expected-host-key", help="pinned ED25519 SHA256 fingerprint for SSH setup")
     args = parser.parse_args()
     release = dict(line.split("=", 1) for line in Path("/etc/armbian-release").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
@@ -60,8 +70,14 @@ def main():
     print("Planned actions", actions, "packages", PACKAGES)
     if not args.apply:
         return
-    if os.geteuid() != 0 or not os.isatty(0) or os.environ.get("SSH_CONNECTION"):
-        parser.error("apply requires root at the local console")
+    try:
+        remote = any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+        # sudo can filter the SSH environment and allocate a fresh pseudo-terminal.
+        if os.isatty(0) and os.ttyname(0).startswith("/dev/pts/"):
+            remote = True
+        validate_apply(os.geteuid(), os.isatty(0), remote, args.expected_host_key, host)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not re.fullmatch(r"[a-f0-9]{32}", Path("/etc/machine-id").read_text().strip()):
         parser.error("missing machine identity")
     if input("Confirm new board by typing its worker name: ") != args.name:
