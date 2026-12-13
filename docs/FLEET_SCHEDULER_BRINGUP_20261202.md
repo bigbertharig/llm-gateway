@@ -216,3 +216,18 @@ Read the named CPU zones using a fixed shell loop over sysfs. Validate every rea
 Use `--reserve-workers` with the actual board hostname as each node ID. Before admission the runner locks every declared name on the Pi's shared ext4 volume under `.gateway-worker-reservations`, verifies the remote hostname over SSH and rejects duplicate host arguments. The whole requested set stays reserved through cleanup. Conflicts fail immediately and release partially acquired locks. Empty lock files remain so all contenders lock the same inode. The kernel releases ownership on process exit.
 
 This opt-in agreement is limited to runners sharing the same lock directory and filesystem semantics. It cannot exclude an unrelated process or fence an orphaned remote worker. Check active workers and leases before recovery. Hostname checks help catch misrouting and depend on the existing SSH trust configuration.
+
+### Reuse SSH connections without changing system configuration
+
+On Linux, `--reuse-ssh` opens a private OpenSSH control socket per host for a single runner invocation. For multiple consecutive invocations keep one Python context open on the controller and pass the directory to each child in turn. Include every worker host and keep each batch's normal health checks.
+
+```python
+import subprocess
+from llm_gateway.fleet_ssh import worker_connections
+
+with worker_connections(hosts) as directory:
+    for argv in batch_commands:
+        subprocess.run([*argv, "--ssh-control-dir", str(directory)], check=True)
+```
+
+Use the same local account and SSH host arguments throughout. The control directory must be owner-only. The two options are mutually exclusive. A missing pooled connection fails closed. Defaults still use ordinary SSH. Each invocation still launches fresh analyzer processes and must acquire its own reservations. The context closes its own foreground masters on exit. The SSH agent, host configuration and Pi services remain unchanged.

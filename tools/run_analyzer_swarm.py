@@ -22,6 +22,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from llm_gateway.fleet import FleetError, FleetScheduler
+from llm_gateway.fleet_ssh import PooledHost, private_control_path, ssh_command, worker_connections
 
 
 KINDS = {"repo_index_shard", "repo_language_facts_shard"}
@@ -60,8 +61,7 @@ def shared_path(value: str | Path, root: Path) -> Path:
 
 def verify_worker_identity(node, host):
     result = subprocess.run(
-        ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host,
-         "cat /proc/sys/kernel/hostname"],
+        ssh_command(host, "cat /proc/sys/kernel/hostname"),
         capture_output=True, text=True, timeout=10, check=False,
     )
     if result.returncode or result.stdout.strip() != node:
@@ -96,7 +96,7 @@ def reserve_workers(root, nodes):
         yield
 
 
-def read_cpu_temperature(host: str) -> float:
+def read_cpu_temperature(host: str | PooledHost) -> float:
     """Read the hottest named CPU zone in degrees Celsius over one bounded SSH call."""
     # Use only shell builtins on the board. Launching an interpreter for each
     # reading adds load to the CPU being measured.
@@ -110,8 +110,7 @@ for zone in /sys/class/thermal/thermal_zone*; do
 done
 """
     result = subprocess.run(
-        ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host,
-         probe],
+        ssh_command(host, probe),
         capture_output=True, text=True, timeout=10, check=False,
     )
     if result.returncode:
@@ -122,7 +121,7 @@ done
     return max(map(int, readings)) / 1000
 
 
-def temperature_check(host: str, maximum: float) -> dict:
+def temperature_check(host: str | PooledHost, maximum: float) -> dict:
     try:
         temperature = read_cpu_temperature(host)
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
@@ -200,7 +199,7 @@ class ThermalGuard:
 
 
 def discover_worker(
-    host: str,
+    host: str | PooledHost,
     deployment: Path,
     shared_root: Path,
     kind: str,
@@ -223,10 +222,7 @@ def discover_worker(
         policy,
     ]
     completed = subprocess.run(
-        [
-            "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-            host, shlex.join(command),
-        ],
+        ssh_command(host, shlex.join(command)),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -249,7 +245,7 @@ def discover_worker(
 class WorkerSession:
     """One fixed-function process on a worker; Gateway still owns every lease."""
 
-    def __init__(self, host: str, deployment: Path, shared_root: Path):
+    def __init__(self, host: str | PooledHost, deployment: Path, shared_root: Path):
         command = [
             "env",
             f"PYTHONPATH={deployment / 'src'}",
@@ -260,10 +256,7 @@ class WorkerSession:
             str(shared_root),
         ]
         self.process = subprocess.Popen(
-            [
-                "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-                host, shlex.join(command),
-            ],
+            ssh_command(host, shlex.join(command), stream=True),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -339,6 +332,11 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--db", required=True, type=Path)
     result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
+    transport = result.add_mutually_exclusive_group()
+    transport.add_argument("--reuse-ssh", action="store_true",
+                           help="share a private SSH transport per host during this invocation")
+    transport.add_argument("--ssh-control-dir", type=Path,
+                           help="reuse an existing worker_connections context across batches")
     result.add_argument("--reserve-workers", action="store_true",
                         help="lock declared board names and verify their SSH hostnames on Linux")
     result.add_argument("--require-all-nodes", action="store_true",
@@ -428,6 +426,12 @@ def dispatch(args, reservations):
         not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0
     ):
         raise ValueError("maximum start temperature must be finite and positive")
+    directory = args.ssh_control_dir
+    if args.reuse_ssh:
+        directory = reservations.enter_context(worker_connections(nodes.values()))
+    if directory is not None:
+        path = private_control_path(directory)
+        nodes = {node: PooledHost(host, path) for node, host in nodes.items()}
     if args.reserve_workers:
         reservations.enter_context(reserve_workers(root, nodes))
     checks = {}
@@ -627,6 +631,7 @@ def dispatch(args, reservations):
         "nodes": sorted({job["node"] for job in final}),
         "slot_policy": args.slot_policy,
         "slots_by_node": node_slots,
+        "ssh_transport": "private" if args.reuse_ssh else "shared" if directory else "default",
         "reserved_workers": sorted(dict(args.node)) if args.reserve_workers else [],
         "admissions": admissions,
         **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
