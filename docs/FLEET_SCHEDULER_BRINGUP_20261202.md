@@ -249,3 +249,16 @@ The authoritative brief and receipts are on the Pi under `~/big-bertha/project/0
 The 28-shard follow-up completed all work but failed thermal validation. The first independent reading on worker 17 before batch 14 was 90.568 °C. A newer, cooler sample replaced it before the old preflight checked the latest reading. The command exit code alone cannot certify thermal compliance.
 
 Use `llm_gateway.fleet_monitor.TraceGuard` in the independent sensor reader. Record every line, including invalid samples, before publishing the latest value. Keep the same guard and stream alive across cooldowns, batches, merge and cleanup. Fail on any nonempty status failure and never reset a tripped guard in place. This is separate from the runner's recoverable 80 °C admission limit. Replaying 186 individual traces against their monotonic timestamps caught the exact first-sample violation. The Pi campaign harness is in `~/big-bertha/project/results/fleet/20261213-continuous/`.
+
+### Matched sustained results with continuous monitoring
+
+Use 28 shards as the starting layout for the 6,374-file language-facts fixture on workers 11, 12, 13, 14, 16 and 17, one slot each. The two phases used identical code at `6295eaf`, except for the shard count passed to the harness. Both used shared SSH, hostname verification, reservations, strict startup at 65 °C, one-second runtime polling, 80 °C drain, two cool readings for reentry and an independent 90 °C stop.
+
+| Shards | Verified batches | First-attempt claims | Phase seconds | Source MB/s | Median dispatch plus merge | Trace peak |
+|---|---:|---:|---:|---:|---:|---:|
+| 28 | 17 | 476 | 921.321 | 1.466 | 47.49 s | 86.648 °C |
+| 56 | 16 | 896 | 941.739 | 1.350 | 51.04 s | 87.374 °C |
+
+Each merged result matched the 346,796-fact serial reference. The 22,285 independent readings had no recorded gap above 0.506 seconds. Phase throughput includes cooldown and verification. The 28-shard phase ran first and achieved 8.6% higher throughput. This is one comparison on one workload. Repeat in reverse order before applying it to other workloads. Physical switch mapping, energy, eight-board throughput and pod-wide fencing remain unverified.
+
+See `~/big-bertha/project/results/fleet/20261213-continuous/comparison.json` and the adjacent `20261213-continuous-56` report on the Pi. Retain the invalidated `20261213-sustained-28` thermal audit separately.
