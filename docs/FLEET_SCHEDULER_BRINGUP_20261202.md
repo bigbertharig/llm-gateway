@@ -243,3 +243,9 @@ For matched runs, add `--check-hostnames --expect-link-mbps 1000 --require-all-n
 On six healthy candidates with open SSH connections the 14-shard guarded median including merge was 3.62 s versus 10.13 s on one board and about 1.12 s for the controller's local serial control. For 56 shards, 6,374 files and 79,451,891 source bytes, 15 verified batches ran in 944.317 s including cooldown and validation. All 840 first-attempt shard claims and artifact digests matched. Median dispatch plus merge took 49.72 s. With one-second sampling, 322 drains and 280 reentries, throughput was 1.26 MB/s across the phase. The independent monitor peaked at 88.54 °C. Keep one slot per board. Avoid inferring an eight-board rate.
 
 The authoritative brief and receipts are on the Pi under `~/big-bertha/project/04-fleet.md` and `results/fleet/20261213-{warm,full,sustained,transfer}`. No service or board restart was required.
+
+### Preserve the first thermal violation
+
+The 28-shard follow-up completed all work but failed thermal validation. The first independent reading on worker 17 before batch 14 was 90.568 °C. A newer, cooler sample replaced it before the old preflight checked the latest reading. The command exit code alone cannot certify thermal compliance.
+
+Use `llm_gateway.fleet_monitor.TraceGuard` in the independent sensor reader. Record every line, including invalid samples, before publishing the latest value. Keep the same guard and stream alive across cooldowns, batches, merge and cleanup. Fail on any nonempty status failure and never reset a tripped guard in place. This is separate from the runner's recoverable 80 °C admission limit. Replaying 186 individual traces against their monotonic timestamps caught the exact first-sample violation. The Pi campaign harness is in `~/big-bertha/project/results/fleet/20261213-continuous/`.
