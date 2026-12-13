@@ -262,3 +262,9 @@ Use 28 shards as the starting layout for the 6,374-file language-facts fixture o
 Each merged result matched the 346,796-fact serial reference. The 22,285 independent readings had no recorded gap above 0.506 seconds. Phase throughput includes cooldown and verification. The 28-shard phase ran first and achieved 8.6% higher throughput. This is one comparison on one workload. Repeat in reverse order before applying it to other workloads. Physical switch mapping, energy, eight-board throughput and pod-wide fencing remain unverified.
 
 See `~/big-bertha/project/results/fleet/20261213-continuous/comparison.json` and the adjacent `20261213-continuous-56` report on the Pi. Retain the invalidated `20261213-sustained-28` thermal audit separately.
+
+### Worker software audit and spare cards
+
+Run `tools/audit_cpu_workers.py` from the controller with `PYTHONPATH=src`, one `--node worker-N=address` per enrolled board and `--out` pointing to a private JSON receipt. It compares against the first responding node in lexical order. Exit 1 indicates a failed probe, differences, missing shared configuration, failed services, mismatched hostnames or duplicated identities. Matching workers can still share an undesirable configuration. The report compares selected software and service fields only.
+
+The December 13 post-cycle cohort of workers 11–17 matched all 305 package versions and 33 enabled units on Armbian Community 26.2.0-trunk.385. Machine IDs and host fingerprints differed as expected. Worker 10 remains excluded pending independent host-key confirmation. The controller's `~/big-bertha/campaigns/worker-image/` holds an unmodified signed Debian 13 Minimal Orange Pi Prime image and a separate console setup script. Version 26.11.0-trunk.137 has a newer kernel. Validate it on a spare card before changing any existing installation. See the controller's `~/big-bertha/project/results/fleet/20261213-worker-image/README.md` for the audit and the setup guide.
