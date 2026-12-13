@@ -1,0 +1,10 @@
+#!/bin/bash
+# Network failures must leave the maintenance SSH session available.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=2 -o DPkg::Lock::Timeout=120 update --error-on=any
+apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends nfs-common python3-venv
+systemctl daemon-reload
+systemctl start media-bryan-shared.automount
+timeout 25 runuser -u bryan -- test -r /media/bryan/shared/tool-deployments/github-analyzer/b5813a2/src/repo_analyzer/swarm_worker.py
+touch /var/lib/bertha-ready

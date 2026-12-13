@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs before sshd checks its configuration, including on a retry after power loss.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+stamp=/var/lib/bertha-enrolled
+if [[ -f $stamp ]]; then exit 0; fi
+umask 077
+mid=$(cat /etc/machine-id)
+[[ $mid =~ ^[a-f0-9]{32}$ && $mid != 00000000000000000000000000000000 ]]
+if ! getent group bryan >/dev/null; then groupadd -g 1000 bryan; fi
+if ! id bryan >/dev/null 2>&1; then
+    useradd -m -u 1000 -g bryan -G sudo -s /bin/bash bryan
+fi
+[[ $(id -u bryan) == 1000 && $(id -g bryan) == 1000 ]]
+[[ $(getent passwd bryan | cut -d: -f6) == /home/bryan ]]
+passwd -l bryan
+ssh-keygen -lf /etc/bertha-controller.pub >/dev/null
+install -d -o bryan -g bryan -m 0700 /home/bryan/.ssh
+install -o bryan -g bryan -m 0600 /etc/bertha-controller.pub /home/bryan/.ssh/authorized_keys
+visudo -c
+ssh-keygen -A
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+name=prime-${mid:0:12}
+sed -i "s/\\<orangepiprime\\>/$name/g" /etc/hosts
+printf '%s\n' "$name" > /etc/hostname
+chmod 0644 /etc/hostname
+hostname "$name"
+sync
+touch "$stamp"
