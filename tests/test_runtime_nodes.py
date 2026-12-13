@@ -29,3 +29,17 @@ def test_owner_cannot_supply_an_unconfigured_node_or_url():
 def test_invalid_operator_origin_fails(origin):
     with pytest.raises(RuntimeNodeError):
         RuntimeNodeRegistry({"node": origin})
+
+
+def test_same_port_preserves_node_identity_across_registry_reload():
+    origins = {"rig-a": "https://first.invalid", "rig-b": "https://second.invalid"}
+    nodes = RuntimeNodeRegistry(origins)
+    first, second = [nodes.route(node, 11434) for node in origins]
+    path = "/v1/chat/completions"
+    reloaded = RuntimeNodeRegistry(dict(reversed(list(origins.items()))))
+    assert reloaded.endpoint(second, path) == "https://second.invalid:11434" + path
+    assert reloaded.endpoint(first, path) == "https://first.invalid:11434" + path
+    remaining = RuntimeNodeRegistry({"rig-b": origins["rig-b"]})
+    with pytest.raises(RuntimeNodeError, match="not configured"):
+        remaining.endpoint(first, path)
+    assert remaining.endpoint(second, path) == reloaded.endpoint(second, path)
