@@ -511,3 +511,35 @@ def test_cancellation_while_processing_keeps_remaining_session_healthy(tmp_path,
 def test_bad_resume_budget_is_rejected(tmp_path, value):
     with pytest.raises(ValueError, match="resume wait"):
         RUNNER.main(swarm_args(tmp_path) + ["--resume-wait-seconds", value])
+
+
+@pytest.mark.parametrize("text", ["", "-1\n", "48000\n-1\n", "NaN\n", "48.1\n", "48000\n\n"])
+def test_sensor_output_fails_closed(monkeypatch, text):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess([], 0, text, ""))
+    assert RUNNER.temperature_check("board", 65)["admitted"] is False
+
+
+def test_sensor_uses_hottest_named_zone(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
+                        subprocess.CompletedProcess([], 0, "48000\n65123\n51000\n", ""))
+    assert RUNNER.read_cpu_temperature("board") == 65.123
+
+
+@pytest.mark.parametrize("discovery", [False, True])
+def test_required_cohort_aborts_before_assignment(monkeypatch, tmp_path, discovery):
+    args = swarm_args(tmp_path) + ["--node", "cpu-12=hot", "--require-all-nodes"]
+    if discovery:
+        def discover(host, *args):
+            if host == "hot":
+                raise RuntimeError("unavailable")
+            return {"recommended_slots": 1}
+        monkeypatch.setattr(RUNNER, "discover_worker", discover)
+        args.extend(["--slot-policy", "balanced"])
+    else:
+        args.extend(["--max-start-temp-c", "65"])
+        monkeypatch.setattr(RUNNER, "read_cpu_temperature", lambda host: 68 if host == "hot" else 52)
+    with pytest.raises(RuntimeError, match="required worker"):
+        RUNNER.main(args)
+    assert not (tmp_path / "receipts.json").exists()
+    if not discovery:
+        assert not (tmp_path / "fleet.sqlite").exists()

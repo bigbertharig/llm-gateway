@@ -59,25 +59,28 @@ def shared_path(value: str | Path, root: Path) -> Path:
 
 def read_cpu_temperature(host: str) -> float:
     """Read the hottest named CPU zone in degrees Celsius over one bounded SSH call."""
+    # Use only shell builtins on the board. Launching an interpreter for each
+    # reading adds load to the CPU being measured.
     probe = """
-from pathlib import Path
-
-values = []
-for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
-    if (zone / "type").read_text().strip() == "cpu-thermal":
-        values.append(int((zone / "temp").read_text()))
-if not values or min(values) < 0:
-    raise SystemExit(1)
-print(max(values))
+for zone in /sys/class/thermal/thermal_zone*; do
+    read -r kind < "$zone/type" || exit 1
+    if [ "$kind" = cpu-thermal ]; then
+        read -r temp < "$zone/temp" || exit 1
+        echo "$temp"
+    fi
+done
 """
     result = subprocess.run(
         ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host,
-         shlex.join(["python3", "-B", "-c", probe])],
+         probe],
         capture_output=True, text=True, timeout=10, check=False,
     )
     if result.returncode:
         raise RuntimeError("CPU temperature probe failed")
-    return int(result.stdout.strip()) / 1000
+    readings = result.stdout.splitlines()
+    if not readings or not all(re.fullmatch(r"[0-9]{1,9}", value) for value in readings):
+        raise RuntimeError("CPU temperature readings missing or invalid")
+    return max(map(int, readings)) / 1000
 
 
 def temperature_check(host: str, maximum: float) -> dict:
@@ -297,6 +300,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--db", required=True, type=Path)
     result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
+    result.add_argument("--require-all-nodes", action="store_true",
+                        help="abort before assignment if startup checks exclude any requested node")
     result.add_argument("--max-run-temp-c", type=float,
                         help="poll CPU temperatures during dispatch and drain hot workers")
     result.add_argument("--resume-wait-seconds", type=float, default=0,
@@ -384,8 +389,10 @@ def main(argv: list[str] | None = None) -> int:
             }
             checks = {node: future.result() for node, future in pending_checks.items()}
         nodes = {node: host for node, host in nodes.items() if checks[node]["admitted"]}
-        if not nodes:
+        if not nodes or (args.require_all_nodes and len(nodes) != len(args.node)):
             print(json.dumps({"temperature_checks": checks}, sort_keys=True), file=sys.stderr)
+            if nodes:
+                raise RuntimeError("temperature admission excluded a required worker")
             raise RuntimeError("no fleet workers passed temperature admission")
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     capabilities = {}
@@ -410,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
                     capabilities[node] = future.result()
                 except Exception as exc:
                     print(json.dumps({"node": node, "discovery_error": str(exc)}), file=sys.stderr)
+        if args.require_all_nodes and len(capabilities) != len(nodes):
+            raise RuntimeError("discovery excluded a required worker")
         if not capabilities:
             raise RuntimeError("no fleet workers passed capability discovery")
         nodes = {node: host for node, host in nodes.items() if node in capabilities}

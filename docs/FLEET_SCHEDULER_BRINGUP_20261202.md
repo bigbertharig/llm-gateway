@@ -204,3 +204,9 @@ Transitions go to stderr. The successful JSON summary includes per-node probe co
 After an unexpected controller exit, reuse its manifest, database, run ID and output paths. Pass `--resume-wait-seconds 90` to allow an idle runner to wait up to 90 seconds per idle period for old claims to finish or expire. The default is zero. Allow for the original timeout plus 30 seconds when choosing the budget. The summary reports cumulative idle sleep. A timeout preserves valid old claims and emits no new accepted manifest.
 
 The runner restricts claims and reconciliation to its manifest's job IDs. A late result rejected with HTTP 409 cannot overwrite a cancelled or reassigned job. A cancelled shard makes the batch incomplete even if the rest finish. Continue using dedicated databases, as node capacity and heartbeats are shared within a database.
+
+### Matched cohorts and sensor overhead
+
+For matched scaling tests, add `--require-all-nodes` to abort before assignment on partial temperature or capability admission. This checks the starting set. A board may still drain during dispatch. Preserve actual participants and completed shard counts separately from requested nodes.
+
+Read the named CPU zones using a fixed shell loop over sysfs. Validate every reading on the controller and use the maximum. This avoids repeatedly starting a Python interpreter on the monitored board. SSH setup still has a cost. Keep independent thermal traces when measuring the effect.
