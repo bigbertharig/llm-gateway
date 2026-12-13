@@ -8,6 +8,9 @@ verified. The existing home-LAN dashboard is a separate administrative surface.
 See [the security model](REMOTE_ACCESS_SECURITY.md) for the trust boundaries;
 keep this installation's actual names and addresses in private operations notes.
 
+For another installation, use the [per-user Gateway profile](DESKTOP_ACCESS.md).
+The following deployment notes describe the Pi only.
+
 ## Prepared state
 
 - Tailscale is installed on the Pi; `tailscaled` is running for enrollment.

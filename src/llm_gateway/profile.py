@@ -1,0 +1,131 @@
+"""Opt-in per-installation launcher. Existing service entry points are unchanged."""
+import argparse
+import os
+import re
+import tomllib
+from pathlib import Path
+
+from .settings import Settings
+
+TEMPLATE = """# Relative paths start in this file's directory. Store secrets separately.
+mode = "cloud"
+gateway_port = 18080
+data_dir = "desktop-data"
+api_keys_file = "desktop.keys"
+
+[mobile]
+enabled = false
+port = 18844
+tailscale_host = ""
+tailscale_user = ""
+permissions = ["observe"]
+"""
+GRANTS = {"observe", "create", "continue", "interrupt", "approve",
+          "workspace-read", "transfer-read", "transfer-write"}
+
+
+def default_path():
+    if os.getenv("GATEWAY_PROFILE"):
+        return Path(os.environ["GATEWAY_PROFILE"]).expanduser()
+    base = "LOCALAPPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"
+    return Path(os.getenv(base) or Path.home() / ".config") / "llm-gateway" / "desktop.toml"
+
+
+def load_profile(path):
+    with path.open("rb") as stream:
+        cfg = tomllib.load(stream)
+    defaults = tomllib.loads(TEMPLATE)
+    mobile = cfg.get("mobile")
+    if (cfg.keys() != defaults.keys() or not isinstance(mobile, dict)
+            or mobile.keys() != defaults["mobile"].keys()):
+        raise ValueError("Missing or unknown profile fields. Compare with init template.")
+    ports = cfg["gateway_port"], mobile["port"]
+    if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or ports[0] == ports[1]:
+        raise ValueError("Choose distinct ports from 1 through 65535")
+    if cfg["mode"] not in ("cloud", "integrated") or type(mobile["enabled"]) is not bool:
+        raise ValueError("Expected cloud or integrated mode and boolean mobile.enabled")
+    for field in ("data_dir", "api_keys_file"):
+        value = cfg[field]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Expected a path for " + field)
+        cfg[field] = (path.parent / Path(value).expanduser()).resolve()
+    grants = mobile["permissions"]
+    if not isinstance(grants, list) or not grants or any(
+            not isinstance(g, str) or g not in GRANTS for g in grants):
+        raise ValueError("Invalid mobile permissions")
+    host, user = mobile["tailscale_host"], mobile["tailscale_user"]
+    if not isinstance(host, str) or not isinstance(user, str):
+        raise ValueError("Expected strings for mobile host and login")
+    if mobile["enabled"] or host or user:
+        if (len(host) > 253 or "." not in host or any(
+                not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
+                for part in host.split(".")) or not re.fullmatch(r"[!-~]+", user)):
+            raise ValueError("Set the exact mobile DNS name and Tailscale login")
+    return cfg
+
+
+def configure(cfg):
+    m = cfg["mobile"]
+    root = cfg["data_dir"]
+    if cfg["mode"] == "cloud":
+        for key in ("ORCHESTRATION_URL", "ORCHESTRATION_CONTROL_TOKEN",
+                    "ORCHESTRATION_NODE_ID", "GATEWAY_RUNTIME_NODES"):
+            os.environ.pop(key, None)
+    os.environ.update(
+        GATEWAY_MODE=cfg["mode"], GATEWAY_BIND="127.0.0.1",
+        GATEWAY_PORT=str(cfg["gateway_port"]), GATEWAY_API_KEYS_FILE=str(cfg["api_keys_file"]),
+        CHAT_DATA_ROOT=str(root / "chat"), CLOUD_SETTINGS_ROOT=str(root / "cloud"),
+        DASHBOARD_TRANSFER_ROOT=str(root / "transfers"), GATEWAY_FLEET_DB="",
+        GATEWAY_RESTART_ENABLED="0", MOBILE_GATEWAY_PORT=str(cfg["gateway_port"]),
+        MOBILE_TAILSCALE_HOST=m["tailscale_host"], MOBILE_TAILSCALE_USER=m["tailscale_user"],
+        MOBILE_PERMISSIONS=",".join(m["permissions"]), MOBILE_TOOL_SERVERS="",
+    )
+    if not m["enabled"]:
+        os.environ.pop("MOBILE_PROXY_TOKEN", None)
+    elif not re.fullmatch(r"[!-~]{32,}", os.getenv("MOBILE_PROXY_TOKEN", "")):
+        raise ValueError("Set a separate random MOBILE_PROXY_TOKEN of at least 32 ASCII characters")
+    settings = Settings.from_env()
+    settings.validate()
+    if not settings.api_keys or any(not re.fullmatch(r"[!-~]{32,}", k) for k in settings.api_keys):
+        raise ValueError("Provide a private API key file with random keys of at least 32 ASCII characters")
+    if os.getenv("MOBILE_PROXY_TOKEN") in settings.api_keys:
+        raise ValueError("Use distinct API and mobile credentials")
+    return settings
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["init", "check", "dashboard", "mobile"])
+    parser.add_argument("--config", type=Path, default=default_path())
+    args = parser.parse_args(argv)
+    path = args.config.expanduser().absolute()
+    try:
+        if args.action == "init":
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(TEMPLATE)
+            print(path)
+            return
+        cfg = load_profile(path)
+        m = cfg["mobile"]
+        if args.action == "mobile" and not m["enabled"]:
+            raise ValueError("Mobile is disabled in this profile")
+        settings = configure(cfg)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    if args.action == "check":
+        mobile = m["port"] if m["enabled"] else "disabled"
+        print(f"{path} | {cfg['mode']} | loopback {settings.port} | mobile {mobile}")
+        return
+    import uvicorn
+    if args.action == "mobile":
+        from .mobile_dashboard import create_app
+        app, port = create_app(gateway_key=settings.api_keys[0]), m["port"]
+    else:
+        from .app import create_app
+        app, port = create_app(settings), settings.port
+    uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False, timeout_graceful_shutdown=10)
+
+
+if __name__ == "__main__":
+    main()

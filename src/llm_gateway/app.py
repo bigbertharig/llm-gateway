@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
-from .dashboard.google_workspace import router as google_workspace_router
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
 from .dashboard.codex_bridge import CodexBridge
@@ -174,7 +173,10 @@ def create_app(
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
     app.include_router(dashboard_router(manager))
-    app.include_router(google_workspace_router)
+    # The optional connector requires POSIX file modes and advisory locks.
+    if os.name == "posix":
+        from .dashboard.google_workspace import router as google_workspace_router
+        app.include_router(google_workspace_router)
     app.include_router(transfers_router)
     app.include_router(cloud_router(cloud_settings, codex_bridge, claude_code_bridge,
                                     codex_api_bridge))
@@ -363,7 +365,7 @@ def create_app(
         supplied = request.headers.get('authorization', '').removeprefix('Bearer ')
         if not s.api_keys or not any(hmac.compare_digest(supplied, key) for key in s.api_keys):
             return error_response(401, 'Restart requires a configured bearer key', 'unauthorized')
-        if os.getenv('GATEWAY_RESTART_ENABLED') != '1':
+        if os.name != 'posix' or os.getenv('GATEWAY_RESTART_ENABLED') != '1':
             return error_response(503, 'Restart operation is not configured', 'capability_unavailable')
         body = await request.json()
         if not isinstance(body, dict) or body.get('schema') != 'gateway-reset/1':

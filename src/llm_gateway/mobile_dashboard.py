@@ -18,7 +18,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
 
-UPSTREAM = "http://127.0.0.1:8080"
+def _upstream() -> str:
+    """Only the port is configurable. Never forward the mobile token off loopback."""
+    port = os.getenv("MOBILE_GATEWAY_PORT", "8080")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise ValueError("Invalid MOBILE_GATEWAY_PORT")
+    return f"http://127.0.0.1:{port}"
+
+
 STATIC = Path(__file__).parent / "dashboard" / "static" / "mobile.html"
 MAX_BODY = 1_048_576
 MAX_TURN_BODY = 15 * 1024 * 1024
@@ -84,10 +91,11 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     return None
 
 
-def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key: str = "") -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with httpx.AsyncClient(base_url=UPSTREAM, transport=transport, trust_env=False,
+        async with httpx.AsyncClient(base_url=_upstream(), transport=transport, trust_env=False,
+                                     headers={"Authorization": f"Bearer {gateway_key}"} if gateway_key else {},
                                      follow_redirects=False, timeout=35) as client:
             app.state.client = client
             yield
