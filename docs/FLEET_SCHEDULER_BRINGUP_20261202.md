@@ -235,3 +235,11 @@ Use the same local account and SSH host arguments throughout. The control direct
 ### Sampling short jobs
 
 The default three-second runtime interval can yield only one sample per board on a short batch. With a private or shared SSH pool, add `--temp-poll-seconds 1` for more frequent readings. Valid intervals are 0.5 through 3 seconds. The runner reports the requested interval, fresh sample peaks, probe counts and transitions. This remains a sampled admission policy. It can miss spikes between readings, during setup or during shutdown. Retain the independent monitor.
+
+### Inventory and validation on December 13
+
+For matched runs, add `--check-hostnames --expect-link-mbps 1000 --require-all-nodes` to `tools/diagnose_cpu_fleet.py`. Read the JSON even on exit 1. Hostname and link checks report per-node warnings. The all-nodes option flags incomplete discovery. Link checks use the fastest positive reported speed and do not prove route selection or physical topology. The live check correctly flagged workers 12 and 14 at 100 Mb/s and worker 10 as unreachable. Both lower-rate boards still contributed verified CPU work. Worker 15 remains excluded pending independent sensor validation.
+
+On six healthy candidates with open SSH connections the 14-shard guarded median including merge was 3.62 s versus 10.13 s on one board and about 1.12 s for the controller's local serial control. For 56 shards, 6,374 files and 79,451,891 source bytes, 15 verified batches ran in 944.317 s including cooldown and validation. All 840 first-attempt shard claims and artifact digests matched. Median dispatch plus merge took 49.72 s. With one-second sampling, 322 drains and 280 reentries, throughput was 1.26 MB/s across the phase. The independent monitor peaked at 88.54 °C. Keep one slot per board. Avoid inferring an eight-board rate.
+
+The authoritative brief and receipts are on the Pi under `~/big-bertha/project/04-fleet.md` and `results/fleet/20261213-{warm,full,sustained,transfer}`. No service or board restart was required.
