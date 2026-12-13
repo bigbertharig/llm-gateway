@@ -184,3 +184,9 @@ in 14 attempts at 65 °C. The 18,504-fact output matched the serial SHA-256.
 ### Resume with a different set of admitted workers
 
 On resubmission with a placement filter, Gateway validates the job kind and payload before moving an unclaimed assignment off an excluded node. It queues that job if eligible slots are full. A running claim keeps its token. Unrelated assignments stay in place. Use a dedicated database per campaign and check live claims before resuming. Startup admission does not monitor temperature after dispatch begins.
+
+### Live controller restart, 2026-12-13
+
+Gateway `52230d6` passed a guarded 14-shard language-facts restart. A private test runner exited with status 73 after the first completion on worker 12, leaving one assigned shard and twelve queued. Restarting the ordinary CLI on worker 17 with the same database, manifest and output paths, one slot and `--max-start-temp-c 65` completed all remaining work. The first receipt survived. All 14 jobs took one attempt each. The merged 18,504 facts matched serial SHA-256 `81d6bf277aeead746f3df2c5128968c35dbb1f39a77bd1adc0c9e8ca8a9867e7`.
+
+The harness explicitly changed the worker list between claims. It did not exercise loss of an active lease or trigger a real thermal exclusion. No board or service restart was required. The Pi holds the harness, state snapshots, controller timings and sensor traces in `~/big-bertha/project/results/fleet/20261213-live-resume/`. Use controller time for cross-board comparisons because worker wall clocks differ.
