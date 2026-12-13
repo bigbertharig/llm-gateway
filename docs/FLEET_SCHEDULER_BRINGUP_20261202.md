@@ -190,3 +190,11 @@ On resubmission with a placement filter, Gateway validates the job kind and payl
 Gateway `52230d6` passed a guarded 14-shard language-facts restart. A private test runner exited with status 73 after the first completion on worker 12, leaving one assigned shard and twelve queued. Restarting the ordinary CLI on worker 17 with the same database, manifest and output paths, one slot and `--max-start-temp-c 65` completed all remaining work. The first receipt survived. All 14 jobs took one attempt each. The merged 18,504 facts matched serial SHA-256 `81d6bf277aeead746f3df2c5128968c35dbb1f39a77bd1adc0c9e8ca8a9867e7`.
 
 The harness explicitly changed the worker list between claims. It did not exercise loss of an active lease or trigger a real thermal exclusion. No board or service restart was required. The Pi holds the harness, state snapshots, controller timings and sensor traces in `~/big-bertha/project/results/fleet/20261213-live-resume/`. Use controller time for cross-board comparisons because worker wall clocks differ.
+
+### Opt-in temperature checks during dispatch
+
+Use `--max-start-temp-c 65 --max-run-temp-c 80` with one slot per worker and an isolated run database. The second threshold must exceed the first. A worker excluded at startup stays out for that invocation. Runtime checks are independent of slot discovery.
+
+A separate pool probes admitted hosts every three seconds. Freshness uses the controller's monotonic probe start time. Missing, failed, negative, nonfinite, over-limit or eight-second-old readings block new work. The scheduler releases this manifest's unclaimed assignments for redistribution. Running jobs finish under their existing leases. Two consecutive fresh samples at or below the startup limit restore eligibility. If every remaining worker is blocked and no shard is running, dispatch waits at most 60 seconds for recovery before failing with resumable database state.
+
+Transitions go to stderr. The successful JSON summary includes per-node probe counts and transitions under `thermal_guard`. Keep the independent campaign monitor and hard thermal stop active. This feature gates assignments and cannot interrupt an already running long task. Disabling the runtime option preserves startup-only behavior.

@@ -145,6 +145,18 @@ class FleetScheduler:
                        (job_id, kind, encoded, "assigned" if node else "queued", node, self.clock()))
             return self._job(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
 
+    def restrict_placement(self, allowed, job_ids):
+        """Release only this run's unclaimed assignments on draining workers."""
+        self.placement_nodes = frozenset(allowed)
+        selected = set(job_ids)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            release = [(row["id"],) for row in db.execute(
+                "SELECT id,node FROM jobs WHERE state='assigned'"
+            ) if row["id"] in selected and row["node"] not in self.placement_nodes]
+            db.executemany("UPDATE jobs SET state='queued',node=NULL WHERE id=?", release)
+            return len(release)
+
     def _reconcile(self, db):
         now = self.clock()
         for row in db.execute("SELECT * FROM jobs WHERE state IN ('assigned','running')").fetchall():

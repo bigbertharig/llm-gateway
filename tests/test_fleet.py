@@ -276,3 +276,21 @@ def test_filtered_resubmit_queues_without_capacity_and_preserves_claim(tmp_path)
     assert resumed["id"] == "waiting" and resumed["attempts"] == 1
     fleet.complete("cold", "waiting", resumed["claim"], {})
     fleet.complete("hot", "active", lease["claim"], {})
+
+
+def test_drain_does_not_move_foreign_assignments_or_running_leases(tmp_path):
+    fleet = FleetScheduler(tmp_path / "drain.sqlite")
+    fleet.register("warm", ["facts"], 3)
+    fleet.submit("busy", "facts", {})
+    active = fleet.claim("warm")
+    fleet.submit("ours", "facts", {})
+    fleet.submit("foreign", "facts", {})
+    fleet.register("cool", ["facts"], 1)
+    assert fleet.restrict_placement({"cool"}, ["busy", "ours"]) == 1
+    assert fleet.get("foreign")["node"] == "warm"
+    assert fleet.get("busy")["claim"] == active["claim"]
+    moved = fleet.claim("cool")
+    assert moved["id"] == "ours" and moved["attempts"] == 1
+    fleet.complete("warm", "busy", active["claim"], {})
+    fleet.complete("cool", "ours", moved["claim"], {})
+    assert fleet.get("ours")["state"] == "completed"

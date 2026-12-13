@@ -15,6 +15,7 @@ import select
 import shlex
 import subprocess
 import sys
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from pathlib import Path
@@ -92,6 +93,68 @@ def temperature_check(host: str, maximum: float) -> dict:
         "temperature_c": temperature,
         "reason": "within_limit" if admitted else "above_limit",
     }
+
+
+class ThermalGuard:
+    """Gate new work using controller time. Never interrupt an existing claim."""
+
+    interval = 3.0
+    freshness = 8.0
+    cooldown_timeout = 60.0
+
+    def __init__(self, maximum, resume):
+        self.maximum = maximum
+        self.resume = resume
+        self.samples = {}
+        self.cool = {}
+        self.blocked = set()
+        self.probes = {}
+        self.started = time.monotonic()
+        self.counts = {}
+        self.events = []
+
+    def transition(self, node, blocked, reason, temperature, now):
+        if blocked == (node in self.blocked):
+            return
+        if blocked:
+            self.blocked.add(node)
+        else:
+            self.blocked.remove(node)
+        event = {"node": node, "blocked": blocked, "reason": reason,
+                 "temperature_c": temperature, "seconds": round(now - self.started, 3)}
+        self.events.append(event)
+        print(json.dumps({"thermal_transition": event}), file=sys.stderr, flush=True)
+
+    def observe(self, node, result, started, now):
+        self.counts[node] = self.counts.get(node, 0) + 1
+        self.samples[node] = started
+        temp = result["temperature_c"]
+        stale = now - started >= self.freshness
+        if stale or not result["admitted"]:
+            self.cool[node] = 0
+            self.transition(node, True, "stale" if stale else result["reason"], temp, now)
+        elif node in self.blocked:
+            self.cool[node] = self.cool.get(node, 0) + 1 if temp <= self.resume else 0
+            if self.cool[node] >= 2:
+                self.transition(node, False, "cooled", temp, now)
+
+    def poll(self, pool, nodes):
+        now = time.monotonic()
+        ready = set()
+        for node, host in nodes.items():
+            last = self.samples.get(node)
+            if last is not None and now - last >= self.freshness:
+                self.cool[node] = 0
+                self.transition(node, True, "stale", None, now)
+            if node in self.probes and self.probes[node][1].done():
+                started, future = self.probes.pop(node)
+                self.observe(node, future.result(), started, now)
+            last = self.samples.get(node)
+            if node not in self.probes and (last is None or now - last >= self.interval):
+                self.probes[node] = (now, pool.submit(temperature_check, host, self.maximum))
+            if last is not None and node not in self.blocked:
+                ready.add(node)
+        return frozenset(ready)
 
 
 def discover_worker(
@@ -234,6 +297,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--db", required=True, type=Path)
     result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
+    result.add_argument("--max-run-temp-c", type=float,
+                        help="poll CPU temperatures during dispatch and drain hot workers")
     result.add_argument("--timeout", type=int, default=300)
     result.add_argument("--max-attempts", type=int, default=3)
     result.add_argument(
@@ -298,6 +363,12 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("memory MiB per slot must be 0..1048576")
     if args.run_id and not HOST_PATTERN.fullmatch(args.run_id):
         raise ValueError("run id uses only letters, digits, dot, dash, underscore")
+    guard = None
+    if args.max_run_temp_c is not None:
+        if (args.max_start_temp_c is None or not math.isfinite(args.max_run_temp_c)
+                or not args.max_run_temp_c > args.max_start_temp_c):
+            raise ValueError("runtime temperature must exceed the required startup limit")
+        guard = ThermalGuard(args.max_run_temp_c, args.max_start_temp_c)
     checks = {}
     if args.max_start_temp_c is not None:
         if not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0:
@@ -383,10 +454,19 @@ def main(argv: list[str] | None = None) -> int:
 
         pending = {}
         busy = set()
+        cooling_since = None
+        if guard:
+            probes = cleanup.enter_context(ThreadPoolExecutor(max_workers=len(nodes)))
         while True:
             for node, node_sessions in sessions.items():
                 scheduler.register(node, [args.kind], len(node_sessions))
+            if guard:
+                ready = guard.poll(probes, {node: nodes[node] for node in sessions})
+                if ready != scheduler.placement_nodes:
+                    scheduler.restrict_placement(ready, job_ids)
             for node, node_sessions in sessions.items():
+                if guard and node not in ready:
+                    continue
                 for slot, session in node_sessions.items():
                     if (node, slot) in busy:
                         continue
@@ -402,9 +482,18 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 if not sessions:
                     raise RuntimeError("all fleet workers became unavailable")
+                if guard and not ready:
+                    now = time.monotonic()
+                    if cooling_since is None:
+                        cooling_since = now
+                    if now - cooling_since >= guard.cooldown_timeout:
+                        raise RuntimeError("no healthy workers after thermal cooldown")
+                    time.sleep(0.2)
+                    continue
                 raise RuntimeError("fleet made no progress: no worker could claim queued work")
 
-            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            cooling_since = None
+            completed, _ = wait(pending, timeout=0.2 if guard else None, return_when=FIRST_COMPLETED)
             for future in completed:
                 node, slot, claim = pending.pop(future)
                 busy.remove((node, slot))
@@ -452,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
         "slots_by_node": node_slots,
         "admissions": admissions,
         **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
+        **({"thermal_guard": {"max_run_temp_c": guard.maximum, "samples": guard.counts,
+                              "transitions": guard.events}} if guard else {}),
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))

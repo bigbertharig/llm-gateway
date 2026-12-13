@@ -329,3 +329,109 @@ def test_resume_rehomes_only_this_manifest_unclaimed_work(monkeypatch, tmp_path)
     db.complete("cpu-11", "running", lease["claim"], {})
     assert db.get("test-manifest-1-slow")["node"] == "cpu-12"
     assert db.get("test-manifest-1-slow")["attempts"] == 1
+
+
+@pytest.mark.parametrize("reason,temp,age", [
+    ("above_limit", 86, 0), ("invalid_reading", -1, 0),
+    ("probe_failed", None, 0), ("stale", 52, 8),
+])
+def test_thermal_guard_requires_two_consecutive_fresh_cool_samples(reason, temp, age):
+    guard = RUNNER.ThermalGuard(80, 65)
+    start = guard.started
+    guard.observe("a", {"admitted": reason == "stale", "temperature_c": temp,
+                        "reason": reason}, start, start + age)
+    assert guard.blocked == {"a"} and guard.events[-1]["reason"] == reason
+    for index, value in enumerate([61, 67, 65, 60]):
+        stamp = start + age + (index + 1) * 3
+        guard.observe("a", {"admitted": True, "temperature_c": value}, stamp, stamp)
+        assert ("a" in guard.blocked) == (index < 3)
+    assert guard.events[-1]["reason"] == "cooled"
+
+
+def test_guard_expires_last_sample_while_probe_is_pending(monkeypatch):
+    from concurrent.futures import Future
+
+    guard = RUNNER.ThermalGuard(80, 65)
+    guard.samples["a"] = guard.started
+    guard.probes["a"] = (guard.started + 3, Future())
+    monkeypatch.setattr(RUNNER.time, "monotonic", lambda: guard.started + 8)
+    assert not guard.poll(None, {"a": "host"})
+    assert guard.events[-1]["reason"] == "stale"
+
+
+@pytest.mark.parametrize("args", [
+    ["--max-run-temp-c", "80"],
+    ["--max-run-temp-c", "nan", "--max-start-temp-c", "65"],
+    ["--max-run-temp-c", "65", "--max-start-temp-c", "65"],
+])
+def test_runtime_limit_requires_lower_start_limit(tmp_path, args):
+    with pytest.raises(ValueError, match="runtime temperature"):
+        RUNNER.main(swarm_args(tmp_path) + args)
+    assert not (tmp_path / "fleet.sqlite").exists()
+
+
+def test_all_workers_blocked_fails_without_starting_a_job(tmp_path, monkeypatch):
+    values = iter([61, 84])
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", lambda host: next(values))
+    monkeypatch.setattr(RUNNER.ThermalGuard, "cooldown_timeout", 0.3)
+    class Session:
+        def __init__(self, *args):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", Session)
+    with pytest.raises(RuntimeError, match="thermal cooldown"):
+        RUNNER.main(swarm_args(tmp_path) + ["--max-start-temp-c", "65", "--max-run-temp-c", "80"])
+    db = RUNNER.FleetScheduler(tmp_path / "fleet.sqlite")
+    assert db.get("test-manifest-1-slow")["attempts"] == 0
+    assert not (tmp_path / "receipts.json").exists()
+
+
+def test_runtime_guard_drains_active_slot_then_readmits(monkeypatch, tmp_path, capsys):
+    # A hot sample arrives while the first shard is running. Only the second
+    # consecutive cool sample can admit the next shard.
+    active = Event()
+    drained = Event()
+    readings = []
+    starts = []
+    original = RUNNER.ThermalGuard.transition
+
+    def transition(self, node, blocked, reason, temperature, now):
+        original(self, node, blocked, reason, temperature, now)
+        if blocked:
+            drained.set()
+
+    def probe(host):
+        if not active.is_set():
+            return 55
+        value = 88 if not readings else 60
+        readings.append(value)
+        return value
+
+    class Session:
+        def __init__(self, *args):
+            pass
+
+        def execute(self, claim, timeout):
+            starts.append(len(readings))
+            active.set()
+            assert drained.wait(3)
+            return {"shard_id": claim["payload"]["shard"]}, None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", Session)
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", probe)
+    monkeypatch.setattr(RUNNER.ThermalGuard, "transition", transition)
+    monkeypatch.setattr(RUNNER.ThermalGuard, "interval", 0.1)
+    args = swarm_args(tmp_path) + ["--slots-per-node", "1", "--max-start-temp-c", "65",
+                                   "--max-run-temp-c", "80"]
+    assert RUNNER.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["attempts"] == report["jobs"] == 3
+    events = report["thermal_guard"]["transitions"]
+    assert [event["reason"] for event in events] == ["above_limit", "cooled"]
+    assert starts[0] == 0 and min(starts[1:]) >= 3
