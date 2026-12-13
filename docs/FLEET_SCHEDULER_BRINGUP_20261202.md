@@ -210,3 +210,9 @@ The runner restricts claims and reconciliation to its manifest's job IDs. A late
 For matched scaling tests, add `--require-all-nodes` to abort before assignment on partial temperature or capability admission. This checks the starting set. A board may still drain during dispatch. Preserve actual participants and completed shard counts separately from requested nodes.
 
 Read the named CPU zones using a fixed shell loop over sysfs. Validate every reading on the controller and use the maximum. This avoids repeatedly starting a Python interpreter on the monitored board. SSH setup still has a cost. Keep independent thermal traces when measuring the effect.
+
+### Cooperating runner reservations on the Pi
+
+Use `--reserve-workers` with the actual board hostname as each node ID. Before admission the runner locks every declared name on the Pi's shared ext4 volume under `.gateway-worker-reservations`, verifies the remote hostname over SSH and rejects duplicate host arguments. The whole requested set stays reserved through cleanup. Conflicts fail immediately and release partially acquired locks. Empty lock files remain so all contenders lock the same inode. The kernel releases ownership on process exit.
+
+This opt-in agreement is limited to runners sharing the same lock directory and filesystem semantics. It cannot exclude an unrelated process or fence an orphaned remote worker. Check active workers and leases before recovery. Hostname checks help catch misrouting and depend on the existing SSH trust configuration.

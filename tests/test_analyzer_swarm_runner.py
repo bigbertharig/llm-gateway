@@ -543,3 +543,39 @@ def test_required_cohort_aborts_before_assignment(monkeypatch, tmp_path, discove
     assert not (tmp_path / "receipts.json").exists()
     if not discovery:
         assert not (tmp_path / "fleet.sqlite").exists()
+
+
+@pytest.mark.skipif(RUNNER.sys.platform != "linux", reason="Pi advisory locks")
+def test_reservation_rolls_back_partial_acquisition_and_survives_reuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(RUNNER, "verify_worker_identity", lambda node, host: None)
+    a = {"worker-11": "host1"}
+    b = {"worker-12": "host2"}
+    with RUNNER.reserve_workers(tmp_path, b):
+        with pytest.raises(RuntimeError, match="already reserved"):
+            with RUNNER.reserve_workers(tmp_path, {**a, **b}):
+                pytest.fail("overlapping pod was admitted")
+        with RUNNER.reserve_workers(tmp_path, a):
+            pass
+    with RUNNER.reserve_workers(tmp_path, {**a, **b}):
+        pass
+
+
+@pytest.mark.skipif(RUNNER.sys.platform != "linux", reason="Pi advisory locks")
+def test_reservation_refuses_wrong_board_before_work(tmp_path, monkeypatch):
+    args = swarm_args(tmp_path) + ["--reserve-workers"]
+    def ssh(*a, **k):
+        return subprocess.CompletedProcess([], 0, "different-host\n", "")
+    monkeypatch.setattr(subprocess, "run", ssh)
+    with pytest.raises(RuntimeError, match="identity check"):
+        RUNNER.main(args)
+    assert not (tmp_path / "fleet.sqlite").exists()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
+                        subprocess.CompletedProcess([], 0, "cpu-11\n", ""))
+    monkeypatch.setattr(RUNNER, "WorkerSession", ReceiptSession)
+    assert RUNNER.main(args) == 0
+
+
+@pytest.mark.skipif(RUNNER.sys.platform != "linux", reason="Pi advisory locks")
+def test_reservation_rejects_alias_for_the_same_worker(tmp_path):
+    with pytest.raises(ValueError, match="duplicate worker host"):
+        RUNNER.main(swarm_args(tmp_path) + ["--node", "another=fake-cpu", "--reserve-workers"])

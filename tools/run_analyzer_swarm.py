@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import select
 import shlex
@@ -17,7 +18,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from llm_gateway.fleet import FleetError, FleetScheduler
@@ -55,6 +56,44 @@ def shared_path(value: str | Path, root: Path) -> Path:
     except ValueError as exc:
         raise ValueError(f"fleet artifact must be under shared root {root}: {path}") from exc
     return path
+
+
+def verify_worker_identity(node, host):
+    result = subprocess.run(
+        ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host,
+         "cat /proc/sys/kernel/hostname"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if result.returncode or result.stdout.strip() != node:
+        raise RuntimeError(f"worker identity check failed for {node}")
+
+
+@contextmanager
+def reserve_workers(root, nodes):
+    """Cooperating runners share advisory locks on the Pi's ext4 volume."""
+    import fcntl
+
+    if len(set(nodes.values())) != len(nodes):
+        raise ValueError("duplicate worker host")
+    directory = shared_path(root / ".gateway-worker-reservations", root)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with ExitStack() as owners:
+        for node in sorted(nodes):
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", node):
+                raise ValueError("invalid reservation identity")
+            # Keep the inode across owners. Unlinking a locked file can split ownership.
+            descriptor = os.open(directory / (node + ".lock"),
+                                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            owners.callback(os.close, descriptor)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError(f"worker already reserved: {node}") from exc
+        with ThreadPoolExecutor() as pool:
+            checks = [pool.submit(verify_worker_identity, node, host) for node, host in nodes.items()]
+            for check in checks:
+                check.result()
+        yield
 
 
 def read_cpu_temperature(host: str) -> float:
@@ -300,6 +339,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--db", required=True, type=Path)
     result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
+    result.add_argument("--reserve-workers", action="store_true",
+                        help="lock declared board names and verify their SSH hostnames on Linux")
     result.add_argument("--require-all-nodes", action="store_true",
                         help="abort before assignment if startup checks exclude any requested node")
     result.add_argument("--max-run-temp-c", type=float,
@@ -344,6 +385,11 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    with ExitStack() as reservations:
+        return dispatch(args, reservations)
+
+
+def dispatch(args, reservations):
     root = args.shared_root.resolve()
     manifest_path = shared_path(args.manifest, root)
     deployment = shared_path(args.deployment, root)
@@ -378,10 +424,14 @@ def main(argv: list[str] | None = None) -> int:
                 or not args.max_run_temp_c > args.max_start_temp_c):
             raise ValueError("runtime temperature must exceed the required startup limit")
         guard = ThermalGuard(args.max_run_temp_c, args.max_start_temp_c)
+    if args.max_start_temp_c is not None and (
+        not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0
+    ):
+        raise ValueError("maximum start temperature must be finite and positive")
+    if args.reserve_workers:
+        reservations.enter_context(reserve_workers(root, nodes))
     checks = {}
     if args.max_start_temp_c is not None:
-        if not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0:
-            raise ValueError("maximum start temperature must be finite and positive")
         with ThreadPoolExecutor() as pool:
             pending_checks = {
                 node: pool.submit(temperature_check, host, args.max_start_temp_c)
@@ -577,6 +627,7 @@ def main(argv: list[str] | None = None) -> int:
         "nodes": sorted({job["node"] for job in final}),
         "slot_policy": args.slot_policy,
         "slots_by_node": node_slots,
+        "reserved_workers": sorted(dict(args.node)) if args.reserve_workers else [],
         "admissions": admissions,
         **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
         **({"thermal_guard": {"max_run_temp_c": guard.maximum, "samples": guard.counts,
