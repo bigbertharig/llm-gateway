@@ -198,3 +198,9 @@ Use `--max-start-temp-c 65 --max-run-temp-c 80` with one slot per worker and an 
 A separate pool probes admitted hosts every three seconds. Freshness uses the controller's monotonic probe start time. Missing, failed, negative, nonfinite, over-limit or eight-second-old readings block new work. The scheduler releases this manifest's unclaimed assignments for redistribution. Running jobs finish under their existing leases. Two consecutive fresh samples at or below the startup limit restore eligibility. If every remaining worker is blocked and no shard is running, dispatch waits at most 60 seconds for recovery before failing with resumable database state.
 
 Transitions go to stderr. The successful JSON summary includes per-node probe counts and transitions under `thermal_guard`. Keep the independent campaign monitor and hard thermal stop active. This feature gates assignments and cannot interrupt an already running long task. Disabling the runtime option preserves startup-only behavior.
+
+### Surviving leases and cancellation
+
+After an unexpected controller exit, reuse its manifest, database, run ID and output paths. Pass `--resume-wait-seconds 90` to allow an idle runner to wait up to 90 seconds per idle period for old claims to finish or expire. The default is zero. Allow for the original timeout plus 30 seconds when choosing the budget. The summary reports cumulative idle sleep. A timeout preserves valid old claims and emits no new accepted manifest.
+
+The runner restricts claims and reconciliation to its manifest's job IDs. A late result rejected with HTTP 409 cannot overwrite a cancelled or reassigned job. A cancelled shard makes the batch incomplete even if the rest finish. Continue using dedicated databases, as node capacity and heartbeats are shared within a database.

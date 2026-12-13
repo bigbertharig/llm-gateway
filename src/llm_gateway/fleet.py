@@ -25,6 +25,7 @@ class FleetScheduler:
     def __init__(self, path: str | Path, *, clock=time.time, node_ttl=30, lease_ttl=120):
         self.path = str(path)
         self.placement_nodes: frozenset[str] | None = None
+        self.job_scope: frozenset[str] | None = None
         self.clock = clock
         self.node_ttl = node_ttl
         self.lease_ttl = lease_ttl
@@ -157,9 +158,21 @@ class FleetScheduler:
             db.executemany("UPDATE jobs SET state='queued',node=NULL WHERE id=?", release)
             return len(release)
 
+    def scoped_states(self):
+        """Read all states for this controller with one reconciliation transaction."""
+        if self.job_scope is None:
+            raise ValueError("job scope required")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._reconcile(db)
+            return {row["id"]: row["state"] for row in db.execute("SELECT id,state FROM jobs")
+                    if row["id"] in self.job_scope}
+
     def _reconcile(self, db):
         now = self.clock()
         for row in db.execute("SELECT * FROM jobs WHERE state IN ('assigned','running')").fetchall():
+            if self.job_scope is not None and row["id"] not in self.job_scope:
+                continue
             node = db.execute("SELECT seen FROM nodes WHERE id=?", (row["node"],)).fetchone()
             lost = node is None or node["seen"] < now - self.node_ttl
             expired = row["state"] == "running" and row["expires"] is not None and row["expires"] < now
@@ -172,6 +185,8 @@ class FleetScheduler:
             db.execute("UPDATE jobs SET state=?,node=?,claim=NULL,expires=NULL WHERE id=?",
                        ("assigned" if replacement else "queued", replacement, row["id"]))
         for row in db.execute("SELECT * FROM jobs WHERE state='queued'").fetchall():
+            if self.job_scope is not None and row["id"] not in self.job_scope:
+                continue
             node = self._place(db, row["kind"])
             if node:
                 db.execute("UPDATE jobs SET state='assigned',node=? WHERE id=?", (node, row["id"]))
@@ -183,8 +198,12 @@ class FleetScheduler:
             if node is None or node["seen"] < self.clock() - self.node_ttl:
                 raise FleetError(409, "node heartbeat required")
             self._reconcile(db)
-            row = db.execute("SELECT * FROM jobs WHERE node=? AND state='assigned' ORDER BY created,id LIMIT 1",
-                             (node_id,)).fetchone()
+            candidates = db.execute(
+                "SELECT * FROM jobs WHERE node=? AND state='assigned' ORDER BY created,id", (node_id,)
+            )
+            row = next((item for item in candidates
+                        if self.job_scope is None or item["id"] in self.job_scope), None)
+            candidates.close()
             if not row:
                 return None
             claim = uuid.uuid4().hex

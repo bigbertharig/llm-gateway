@@ -20,7 +20,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from pathlib import Path
 
-from llm_gateway.fleet import FleetScheduler
+from llm_gateway.fleet import FleetError, FleetScheduler
 
 
 KINDS = {"repo_index_shard", "repo_language_facts_shard"}
@@ -299,6 +299,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--node", action="append", required=True, type=parse_node)
     result.add_argument("--max-run-temp-c", type=float,
                         help="poll CPU temperatures during dispatch and drain hot workers")
+    result.add_argument("--resume-wait-seconds", type=float, default=0,
+                        help="maximum idle wait for surviving leases on controller restart")
     result.add_argument("--timeout", type=int, default=300)
     result.add_argument("--max-attempts", type=int, default=3)
     result.add_argument(
@@ -363,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("memory MiB per slot must be 0..1048576")
     if args.run_id and not HOST_PATTERN.fullmatch(args.run_id):
         raise ValueError("run id uses only letters, digits, dot, dash, underscore")
+    if not math.isfinite(args.resume_wait_seconds) or args.resume_wait_seconds < 0:
+        raise ValueError("resume wait must be finite and nonnegative")
     guard = None
     if args.max_run_temp_c is not None:
         if (args.max_start_temp_c is None or not math.isfinite(args.max_run_temp_c)
@@ -422,18 +426,18 @@ def main(argv: list[str] | None = None) -> int:
             node_slots = {node: admission["slots"] for node, admission in admissions.items()}
         else:
             node_slots = {node: capability["recommended_slots"] for node, capability in capabilities.items()}
-    if checks:
-        # Historical databases can retain a heartbeat for a worker excluded this run.
-        scheduler.placement_nodes = frozenset(nodes)
+    # Historical databases can retain heartbeats for nodes outside this run.
+    scheduler.placement_nodes = frozenset(nodes)
     for node in nodes:
         scheduler.register(node, [args.kind], node_slots[node])
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     if args.run_id:
         prefix = f"{args.run_id}-{prefix}"
-    job_ids = []
-    for shard in shards:
-        job_id = f"{prefix}-{shard['id']}"
-        job_ids.append(job_id)
+    job_ids = [f"{prefix}-{shard['id']}" for shard in shards]
+    scheduler.job_scope = frozenset(job_ids)
+    if len(scheduler.job_scope) != len(job_ids):
+        raise ValueError("duplicate shard id")
+    for job_id, shard in zip(job_ids, shards):
         scheduler.submit(
             job_id,
             args.kind,
@@ -443,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
                 "results_dir": str(results_dir),
             },
         )
+    resume_started = None
+    waited = 0.0
+    stale_results = 0
     terminal = {"completed", "failed", "cancelled"}
     with ThreadPoolExecutor(max_workers=sum(node_slots.values())) as pool, ExitStack() as cleanup:
         sessions: dict[str, dict[int, WorkerSession]] = {}
@@ -478,7 +485,8 @@ def main(argv: list[str] | None = None) -> int:
                     busy.add((node, slot))
 
             if not pending:
-                if all(scheduler.get(job_id)["state"] in terminal for job_id in job_ids):
+                states = scheduler.scoped_states()
+                if len(states) == len(job_ids) and all(state in terminal for state in states.values()):
                     break
                 if not sessions:
                     raise RuntimeError("all fleet workers became unavailable")
@@ -490,8 +498,22 @@ def main(argv: list[str] | None = None) -> int:
                         raise RuntimeError("no healthy workers after thermal cooldown")
                     time.sleep(0.2)
                     continue
+                # A lease can expire during this reconciliation pass.
+                if "assigned" in states.values():
+                    continue
+                if "running" in states.values() and args.resume_wait_seconds:
+                    now = time.monotonic()
+                    if resume_started is None:
+                        resume_started = now
+                    idle = now - resume_started
+                    if idle >= args.resume_wait_seconds:
+                        raise RuntimeError("resume wait exceeded with active leases")
+                    time.sleep(min(0.25, args.resume_wait_seconds - idle))
+                    waited += time.monotonic() - now
+                    continue
                 raise RuntimeError("fleet made no progress: no worker could claim queued work")
 
+            resume_started = None
             cooling_since = None
             completed, _ = wait(pending, timeout=0.2 if guard else None, return_when=FIRST_COMPLETED)
             for future in completed:
@@ -506,14 +528,21 @@ def main(argv: list[str] | None = None) -> int:
                         receipt,
                         telemetry=telemetry,
                     )
-                except Exception as exc:  # failure becomes explicit scheduler state
-                    scheduler.fail(
-                        node,
-                        claim["id"],
-                        claim["claim"],
-                        str(exc),
-                        retryable=claim["attempts"] < args.max_attempts,
-                    )
+                except Exception as exc:
+                    # A cancellation or expired claim can race a late worker response.
+                    # Never invalidate its replacement or retire a healthy session.
+                    if isinstance(exc, FleetError) and exc.status == 409:
+                        stale_results += 1
+                        continue
+                    try:
+                        scheduler.fail(
+                            node, claim["id"], claim["claim"], str(exc)[:2000] or type(exc).__name__,
+                            retryable=claim["attempts"] < args.max_attempts,
+                        )
+                    except FleetError as conflict:
+                        if conflict.status != 409:
+                            raise
+                        stale_results += 1
                     sessions[node][slot].close()
                     del sessions[node][slot]
                     remaining = len(sessions[node])
@@ -543,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
         **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
         **({"thermal_guard": {"max_run_temp_c": guard.maximum, "samples": guard.counts,
                               "transitions": guard.events}} if guard else {}),
+        "resume_idle_seconds": round(waited, 3),
+        "stale_results": stale_results,
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))

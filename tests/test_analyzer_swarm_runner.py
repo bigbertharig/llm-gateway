@@ -435,3 +435,79 @@ def test_runtime_guard_drains_active_slot_then_readmits(monkeypatch, tmp_path, c
     events = report["thermal_guard"]["transitions"]
     assert [event["reason"] for event in events] == ["above_limit", "cooled"]
     assert starts[0] == 0 and min(starts[1:]) >= 3
+
+
+def prepare_surviving_lease(tmp_path, ttl):
+    db = RUNNER.FleetScheduler(tmp_path / "fleet.sqlite", lease_ttl=ttl)
+    db.register("other", ["repo_index_shard"], 1)
+    db.submit("test-manifest-1-slow", "repo_index_shard", {
+        "manifest": str(tmp_path / "manifest.json"),
+        "shard": "1-slow", "results_dir": str(tmp_path / "results"),
+    })
+    return db, db.claim("other")
+
+
+class ReceiptSession:
+    def __init__(self, *args):
+        pass
+
+    def execute(self, claim, timeout):
+        return {"shard_id": claim["payload"]["shard"]}, None
+
+    def close(self):
+        pass
+
+
+def test_resume_waits_for_lease_expiry_then_rejects_old_result(tmp_path, monkeypatch, capsys):
+    args = swarm_args(tmp_path)
+    db, old = prepare_surviving_lease(tmp_path, 0.45)
+    monkeypatch.setattr(RUNNER, "WorkerSession", ReceiptSession)
+    assert RUNNER.main(args + ["--resume-wait-seconds", "3"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["attempts"] == 4 and summary["resume_idle_seconds"] > 0
+    assert db.get(old["id"])["node"] == "cpu-11"
+    with pytest.raises(RUNNER.FleetError, match="late or foreign"):
+        db.complete("other", old["id"], old["claim"], {})
+
+
+def test_resume_timeout_keeps_previous_claim_valid(tmp_path, monkeypatch):
+    args = swarm_args(tmp_path)
+    db, old = prepare_surviving_lease(tmp_path, 60)
+    monkeypatch.setattr(RUNNER, "WorkerSession", ReceiptSession)
+    with pytest.raises(RuntimeError, match="resume wait exceeded"):
+        RUNNER.main(args + ["--resume-wait-seconds", "0.1"])
+    db.complete("other", old["id"], old["claim"], {})
+    assert not (tmp_path / "receipts.json").exists()
+
+
+def test_runner_never_claims_foreign_jobs_on_reused_db(tmp_path, monkeypatch):
+    args = swarm_args(tmp_path)
+    db = RUNNER.FleetScheduler(tmp_path / "fleet.sqlite")
+    db.register("cpu-11", ["repo_index_shard"], 2)
+    db.submit("foreign", "repo_index_shard", {})
+    monkeypatch.setattr(RUNNER, "WorkerSession", ReceiptSession)
+    assert RUNNER.main(args) == 0
+    assert db.get("foreign")["attempts"] == 0
+
+
+def test_cancellation_while_processing_keeps_remaining_session_healthy(tmp_path, monkeypatch):
+    args = swarm_args(tmp_path) + ["--slots-per-node", "1"]
+    db = RUNNER.FleetScheduler(tmp_path / "fleet.sqlite")
+
+    class CancelFirst(ReceiptSession):
+        def execute(self, claim, timeout):
+            if claim["id"].endswith("1-slow"):
+                db.cancel(claim["id"])
+            return super().execute(claim, timeout)
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", CancelFirst)
+    assert RUNNER.main(args) == 1
+    assert db.get("test-manifest-1-slow")["state"] == "cancelled"
+    assert db.get("test-manifest-3-next")["state"] == "completed"
+    assert not (tmp_path / "receipts.json").exists()
+
+
+@pytest.mark.parametrize("value", ["nan", "-1", "inf"])
+def test_bad_resume_budget_is_rejected(tmp_path, value):
+    with pytest.raises(ValueError, match="resume wait"):
+        RUNNER.main(swarm_args(tmp_path) + ["--resume-wait-seconds", value])
