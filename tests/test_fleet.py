@@ -212,3 +212,67 @@ def test_admission_uses_resource_class_memory_and_historical_curves(tmp_path):
     adaptive = fleet.admit_slots("worker-11", "facts", recommendations, "unknown")
     assert adaptive["slots"] == 2
     assert adaptive["reason"] == "historical_curve"
+
+
+
+def test_memory_admission_excludes_historical_curves_above_cap(tmp_path):
+    fleet = FleetScheduler(tmp_path / "memory-admission.sqlite")
+    recommendations = {"safe": 1, "balanced": 3, "saturate": 4}
+    memory = {
+        "available_memory_bytes": 1536 * 1024 * 1024,
+        "memory_bytes_per_slot": 512 * 1024 * 1024,
+    }
+    unmeasured = fleet.admit_slots("worker-11", "facts", recommendations, "memory", **memory)
+    assert unmeasured["slots"] == 2
+
+    for slots, elapsed in ((1, 1.0), (2, 3.0), (4, 0.5)):
+        fleet.register("worker-11", ["facts"], slots)
+        for index in range(2):
+            fleet.submit(f"job-{slots}-{index}", "facts", {})
+            claim = fleet.claim("worker-11")
+            fleet.complete(
+                "worker-11",
+                claim["id"],
+                claim["claim"],
+                {"elapsed_seconds": elapsed, "source_bytes": 100},
+            )
+
+    cpu_admission = fleet.admit_slots("worker-11", "facts", recommendations, "cpu")
+    assert cpu_admission["slots"] == 4
+    memory_admission = fleet.admit_slots("worker-11", "facts", recommendations, "memory", **memory)
+    assert memory_admission["slots"] == 1
+
+
+def test_placement_filter_preserves_existing_lease_and_skips_cached_hot_node(tmp_path):
+    db = tmp_path / "fleet.sqlite"
+    previous = FleetScheduler(db)
+    previous.register("hot", ["digest"], 2)
+    previous.submit("running", "digest", {})
+    lease = previous.claim("hot")
+    current = FleetScheduler(db)
+    current.placement_nodes = frozenset({"ready"})
+    current.register("ready", ["digest"], 1)
+    assert current.submit("one", "digest", {})["node"] == "ready"
+    assert current.submit("two", "digest", {})["state"] == "queued"
+    claim = current.claim("ready")
+    current.complete("ready", claim["id"], claim["claim"], {})
+    assert current.claim("ready")["id"] == "two"
+    assert previous.get("running")["claim"] == lease["claim"]
+    previous.complete("hot", "running", lease["claim"], {})
+
+
+def test_filtered_resubmit_queues_without_capacity_and_preserves_claim(tmp_path):
+    fleet = FleetScheduler(tmp_path / "resume.sqlite")
+    fleet.register("hot", ["facts"], 2)
+    fleet.submit("active", "facts", {})
+    lease = fleet.claim("hot")
+    fleet.submit("waiting", "facts", {})
+    fleet.placement_nodes = frozenset({"cold"})
+    assert fleet.submit("active", "facts", {})["claim"] == lease["claim"]
+    queued = fleet.submit("waiting", "facts", {})
+    assert queued["state"] == "queued" and queued["node"] is None
+    fleet.register("cold", ["facts"], 1)
+    resumed = fleet.claim("cold")
+    assert resumed["id"] == "waiting" and resumed["attempts"] == 1
+    fleet.complete("cold", "waiting", resumed["claim"], {})
+    fleet.complete("hot", "active", lease["claim"], {})

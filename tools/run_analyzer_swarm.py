@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import select
 import shlex
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from pathlib import Path
 
 from llm_gateway.fleet import FleetScheduler
@@ -35,6 +37,16 @@ def parse_node(value: str) -> tuple[str, str]:
     return node, host
 
 
+def parse_node_slots(value: str) -> tuple[str, int]:
+    node, separator, count = value.partition("=")
+    if not separator or not HOST_PATTERN.fullmatch(node) or not re.fullmatch(r"[0-9]{1,2}", count):
+        raise argparse.ArgumentTypeError("node slots must be NODE_ID=COUNT with COUNT from 1 to 64")
+    slots = int(count)
+    if not 1 <= slots <= 64:
+        raise argparse.ArgumentTypeError("node slots must be from 1 to 64")
+    return node, slots
+
+
 def shared_path(value: str | Path, root: Path) -> Path:
     path = Path(value).resolve()
     try:
@@ -42,6 +54,44 @@ def shared_path(value: str | Path, root: Path) -> Path:
     except ValueError as exc:
         raise ValueError(f"fleet artifact must be under shared root {root}: {path}") from exc
     return path
+
+
+def read_cpu_temperature(host: str) -> float:
+    """Read the hottest named CPU zone in degrees Celsius over one bounded SSH call."""
+    probe = """
+from pathlib import Path
+
+values = []
+for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+    if (zone / "type").read_text().strip() == "cpu-thermal":
+        values.append(int((zone / "temp").read_text()))
+if not values or min(values) < 0:
+    raise SystemExit(1)
+print(max(values))
+"""
+    result = subprocess.run(
+        ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host,
+         shlex.join(["python3", "-B", "-c", probe])],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError("CPU temperature probe failed")
+    return int(result.stdout.strip()) / 1000
+
+
+def temperature_check(host: str, maximum: float) -> dict:
+    try:
+        temperature = read_cpu_temperature(host)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        return {"admitted": False, "temperature_c": None, "reason": "probe_failed"}
+    if not math.isfinite(temperature) or temperature < 0:
+        return {"admitted": False, "temperature_c": None, "reason": "invalid_reading"}
+    admitted = temperature <= maximum
+    return {
+        "admitted": admitted,
+        "temperature_c": temperature,
+        "reason": "within_limit" if admitted else "above_limit",
+    }
 
 
 def discover_worker(
@@ -150,7 +200,7 @@ class WorkerSession:
         return receipt, telemetry
 
     def close(self) -> None:
-        if self.process.stdin:
+        if self.process.stdin and not self.process.stdin.closed:
             self.process.stdin.close()
         try:
             self.process.wait(timeout=5)
@@ -160,6 +210,19 @@ class WorkerSession:
                 self.process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                self.process.wait()
+
+
+def close_worker_sessions(sessions: dict[str, dict[int, WorkerSession]]) -> None:
+    # Every session can finish its SSH EOF handshake while the others exit.
+    with ThreadPoolExecutor() as pool:
+        closing = [
+            pool.submit(session.close)
+            for node_sessions in sessions.values()
+            for session in node_sessions.values()
+        ]
+        for future in closing:
+            future.result()
 
 
 def parser() -> argparse.ArgumentParser:
@@ -174,10 +237,21 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--timeout", type=int, default=300)
     result.add_argument("--max-attempts", type=int, default=3)
     result.add_argument(
+        "--max-start-temp-c", type=float,
+        help="only start workers reporting a valid CPU temperature at or below this Celsius limit",
+    )
+    result.add_argument(
         "--slots-per-node",
         type=int,
         default=1,
         help="persistent worker processes to run on each physical node (1..64)",
+    )
+    result.add_argument(
+        "--node-slots",
+        action="append",
+        type=parse_node_slots,
+        default=[],
+        help="fixed policy override for one declared NODE_ID=COUNT",
     )
     result.add_argument(
         "--slot-policy",
@@ -213,15 +287,36 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("duplicate worker node")
     if not 1 <= args.slots_per_node <= 64:
         raise ValueError("slots per node must be 1..64")
+    slot_overrides = dict(args.node_slots)
+    if len(slot_overrides) != len(args.node_slots):
+        raise ValueError("duplicate node slot override")
+    if slot_overrides.keys() - nodes.keys():
+        raise ValueError("node slot overrides must reference a declared worker node")
+    if slot_overrides and args.slot_policy != "fixed":
+        raise ValueError("node slot overrides require fixed slot policy")
     if not 0 <= args.memory_mib_per_slot <= 1_048_576:
         raise ValueError("memory MiB per slot must be 0..1048576")
     if args.run_id and not HOST_PATTERN.fullmatch(args.run_id):
         raise ValueError("run id uses only letters, digits, dot, dash, underscore")
+    checks = {}
+    if args.max_start_temp_c is not None:
+        if not math.isfinite(args.max_start_temp_c) or args.max_start_temp_c <= 0:
+            raise ValueError("maximum start temperature must be finite and positive")
+        with ThreadPoolExecutor() as pool:
+            pending_checks = {
+                node: pool.submit(temperature_check, host, args.max_start_temp_c)
+                for node, host in nodes.items()
+            }
+            checks = {node: future.result() for node, future in pending_checks.items()}
+        nodes = {node: host for node, host in nodes.items() if checks[node]["admitted"]}
+        if not nodes:
+            print(json.dumps({"temperature_checks": checks}, sort_keys=True), file=sys.stderr)
+            raise RuntimeError("no fleet workers passed temperature admission")
     scheduler = FleetScheduler(db_path, node_ttl=max(30, args.timeout + 30), lease_ttl=args.timeout + 30)
     capabilities = {}
     admissions = {}
     if args.slot_policy == "fixed":
-        node_slots = {node: args.slots_per_node for node in nodes}
+        node_slots = {node: slot_overrides.get(node, args.slots_per_node) for node in nodes}
     else:
         with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
             futures = {
@@ -256,8 +351,10 @@ def main(argv: list[str] | None = None) -> int:
             node_slots = {node: admission["slots"] for node, admission in admissions.items()}
         else:
             node_slots = {node: capability["recommended_slots"] for node, capability in capabilities.items()}
-    active_nodes = dict(nodes)
-    for node in active_nodes:
+    if checks:
+        # Historical databases can retain a heartbeat for a worker excluded this run.
+        scheduler.placement_nodes = frozenset(nodes)
+    for node in nodes:
         scheduler.register(node, [args.kind], node_slots[node])
     prefix = str(manifest.get("manifest_sha256", ""))[:16]
     if args.run_id:
@@ -275,37 +372,42 @@ def main(argv: list[str] | None = None) -> int:
                 "results_dir": str(results_dir),
             },
         )
-    sessions = {
-        node: {
-            slot: WorkerSession(host, deployment, root)
-            for slot in range(node_slots[node])
-        }
-        for node, host in active_nodes.items()
-    }
+    terminal = {"completed", "failed", "cancelled"}
+    with ThreadPoolExecutor(max_workers=sum(node_slots.values())) as pool, ExitStack() as cleanup:
+        sessions: dict[str, dict[int, WorkerSession]] = {}
+        cleanup.callback(close_worker_sessions, sessions)
+        for node, host in nodes.items():
+            sessions[node] = {}
+            for slot in range(node_slots[node]):
+                sessions[node][slot] = WorkerSession(host, deployment, root)
 
-    while True:
-        jobs = [scheduler.get(job_id) for job_id in job_ids]
-        terminal = {job["state"] for job in jobs}
-        if terminal <= {"completed", "failed", "cancelled"}:
-            break
-        claims = []
-        for node in active_nodes:
-            scheduler.register(node, [args.kind], len(sessions[node]))
-            for slot in sessions[node]:
-                claim = scheduler.claim(node)
-                if claim:
-                    claims.append((node, slot, claim))
-        if not claims:
-            failed = [job for job in jobs if job["state"] == "failed"]
-            if failed:
-                break
-            raise RuntimeError("fleet made no progress: no worker could claim queued work")
-        with ThreadPoolExecutor(max_workers=len(claims)) as pool:
-            futures = {
-                pool.submit(sessions[node][slot].execute, claim, args.timeout): (node, slot, claim)
-                for node, slot, claim in claims
-            }
-            for future, (node, slot, claim) in futures.items():
+        pending = {}
+        busy = set()
+        while True:
+            for node, node_sessions in sessions.items():
+                scheduler.register(node, [args.kind], len(node_sessions))
+            for node, node_sessions in sessions.items():
+                for slot, session in node_sessions.items():
+                    if (node, slot) in busy:
+                        continue
+                    claim = scheduler.claim(node)
+                    if claim is None:
+                        break
+                    future = pool.submit(session.execute, claim, args.timeout)
+                    pending[future] = (node, slot, claim)
+                    busy.add((node, slot))
+
+            if not pending:
+                if all(scheduler.get(job_id)["state"] in terminal for job_id in job_ids):
+                    break
+                if not sessions:
+                    raise RuntimeError("all fleet workers became unavailable")
+                raise RuntimeError("fleet made no progress: no worker could claim queued work")
+
+            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in completed:
+                node, slot, claim = pending.pop(future)
+                busy.remove((node, slot))
                 try:
                     receipt, telemetry = future.result()
                     scheduler.complete(
@@ -323,23 +425,14 @@ def main(argv: list[str] | None = None) -> int:
                         str(exc),
                         retryable=claim["attempts"] < args.max_attempts,
                     )
-                    sessions[node].pop(slot).close()
+                    sessions[node][slot].close()
+                    del sessions[node][slot]
                     remaining = len(sessions[node])
                     if remaining:
                         scheduler.register(node, [args.kind], remaining)
                     else:
                         scheduler.unregister(node)
-                        active_nodes.pop(node, None)
                         sessions.pop(node)
-        if not active_nodes and any(
-            scheduler.get(job_id)["state"] not in {"completed", "failed", "cancelled"}
-            for job_id in job_ids
-        ):
-            raise RuntimeError("all fleet workers became unavailable")
-
-    for node_sessions in sessions.values():
-        for session in node_sessions.values():
-            session.close()
 
     final = [scheduler.get(job_id) for job_id in job_ids]
     failed = [job for job in final if job["state"] != "completed"]
@@ -358,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         "slot_policy": args.slot_policy,
         "slots_by_node": node_slots,
         "admissions": admissions,
+        **({"temperature_checks": checks, "max_start_temp_c": args.max_start_temp_c} if checks else {}),
         "attempts": sum(job["attempts"] for job in final),
         "receipts": str(receipts_path),
     }, sort_keys=True))

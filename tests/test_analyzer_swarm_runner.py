@@ -1,7 +1,9 @@
 import json
 import importlib.util
 import subprocess
+from collections import Counter
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -40,3 +42,290 @@ def test_discover_worker_rejects_unbounded_capacity(monkeypatch, tmp_path: Path)
         discover_worker(
             "worker-11", tmp_path / "deployment", tmp_path, "repo_index_shard", "saturate"
         )
+
+
+def swarm_args(tmp_path: Path) -> list[str]:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({
+            "manifest_sha256": "test-manifest",
+            "shards": [{"id": shard} for shard in ("1-slow", "2-fast", "3-next")],
+        }),
+        encoding="utf-8",
+    )
+    return [
+        "--manifest", str(manifest),
+        "--deployment", str(tmp_path / "deployment"),
+        "--results-dir", str(tmp_path / "results"),
+        "--receipts", str(tmp_path / "receipts.json"),
+        "--db", str(tmp_path / "fleet.sqlite"),
+        "--shared-root", str(tmp_path),
+        "--node", "cpu-11=fake-cpu",
+        "--slots-per-node", "2",
+    ]
+
+
+def test_main_dispatches_on_a_free_slot_while_another_is_busy(monkeypatch, tmp_path: Path):
+    next_started = Event()
+    next_started_before_slow_finished = Event()
+    sessions = []
+
+    class FakeWorkerSession:
+        def __init__(self, host, deployment, shared_root):
+            self.close_count = 0
+            sessions.append(self)
+
+        def execute(self, claim, timeout):
+            shard = claim["payload"]["shard"]
+            if shard == "1-slow" and next_started.wait(3):
+                next_started_before_slow_finished.set()
+            if shard == "3-next":
+                next_started.set()
+            return {"shard_id": shard}, {"schema": "cpu-worker-telemetry-interval/1"}
+
+        def close(self):
+            self.close_count += 1
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", FakeWorkerSession)
+
+    assert RUNNER.main(swarm_args(tmp_path)) == 0
+    receipts = json.loads((tmp_path / "receipts.json").read_text(encoding="utf-8"))
+    assert [receipt["shard_id"] for receipt in receipts] == ["1-slow", "2-fast", "3-next"]
+    assert next_started_before_slow_finished.is_set(), "third shard waited for the slow shard"
+    assert [session.close_count for session in sessions] == [1, 1]
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_main_closes_started_sessions_when_startup_fails(monkeypatch, tmp_path: Path, failure):
+    started = []
+    closed = []
+
+    class FakeWorkerSession:
+        def __init__(self, host, deployment, shared_root):
+            if started:
+                raise failure("second worker session failed to start")
+            started.append(self)
+
+        def close(self):
+            closed.append(self)
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", FakeWorkerSession)
+
+    with pytest.raises(failure, match="second worker session failed to start"):
+        RUNNER.main(swarm_args(tmp_path))
+    assert len(started) == 1
+    assert closed == started
+
+
+
+def test_main_closes_worker_sessions_concurrently(monkeypatch, tmp_path: Path):
+    first_close_started = Event()
+    second_close_started = Event()
+    closes_overlapped = Event()
+    sessions = []
+
+    class FakeWorkerSession:
+        def __init__(self, host, deployment, shared_root):
+            self.slot = len(sessions)
+            self.close_count = 0
+            sessions.append(self)
+
+        def execute(self, claim, timeout):
+            shard = claim["payload"]["shard"]
+            return {"shard_id": shard}, {"schema": "cpu-worker-telemetry-interval/1"}
+
+        def close(self):
+            self.close_count += 1
+            if self.slot == 0:
+                first_close_started.set()
+                if second_close_started.wait(3):
+                    closes_overlapped.set()
+            elif first_close_started.wait(3):
+                second_close_started.set()
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", FakeWorkerSession)
+
+    assert RUNNER.main(swarm_args(tmp_path)) == 0
+    assert [session.close_count for session in sessions] == [1, 1]
+    assert closes_overlapped.is_set(), "worker sessions closed serially"
+
+
+
+def test_main_uses_independent_fixed_slot_counts(monkeypatch, tmp_path: Path, capsys):
+    sessions_by_host = Counter()
+
+    class FakeWorkerSession:
+        def __init__(self, host, deployment, shared_root):
+            sessions_by_host[host] += 1
+
+        def execute(self, claim, timeout):
+            shard = claim["payload"]["shard"]
+            return {"shard_id": shard}, {"schema": "cpu-worker-telemetry-interval/1"}
+
+        def close(self):
+            pass
+
+    def unexpected_temperature_probe(*args, **kwargs):
+        pytest.fail("temperature probe ran without --max-start-temp-c")
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", FakeWorkerSession)
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", unexpected_temperature_probe)
+    args = swarm_args(tmp_path) + [
+        "--node", "cpu-12=fake-cpu-12",
+        "--node", "cpu-13=fake-cpu-13",
+        "--node-slots", "cpu-11=1",
+        "--node-slots", "cpu-13=3",
+    ]
+
+    assert RUNNER.main(args) == 0
+    assert sessions_by_host == {"fake-cpu": 1, "fake-cpu-12": 2, "fake-cpu-13": 3}
+    assert json.loads(capsys.readouterr().out)["slots_by_node"] == {
+        "cpu-11": 1, "cpu-12": 2, "cpu-13": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (["--node-slots", "cpu-11=1", "--node-slots", "cpu-11=2"], "duplicate"),
+        (["--node-slots", "cpu-12=1"], "declared worker node"),
+        (["--node-slots", "cpu-11=1", "--slot-policy", "adaptive"], "fixed"),
+    ],
+)
+def test_main_rejects_incompatible_node_slot_overrides(monkeypatch, tmp_path: Path, overrides, message):
+    def unexpected_worker(*args, **kwargs):
+        pytest.fail("invalid node slot overrides started a worker")
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", unexpected_worker)
+    monkeypatch.setattr(RUNNER, "discover_worker", unexpected_worker)
+
+    with pytest.raises(ValueError, match=message):
+        RUNNER.main(swarm_args(tmp_path) + overrides)
+
+
+@pytest.mark.parametrize("count", ["0", "-1", "65", "1.5"])
+def test_parser_rejects_invalid_node_slot_counts(tmp_path: Path, capsys, count):
+    with pytest.raises(SystemExit) as error:
+        RUNNER.parser().parse_args(swarm_args(tmp_path) + ["--node-slots", f"cpu-11={count}"])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "argument --node-slots:" in message
+
+
+def test_start_temperature_admits_only_eligible_workers(monkeypatch, tmp_path: Path, capsys):
+    readings = {
+        "fake-cpu": 70.0,
+        "fake-hot": 71.0,
+        "fake-negative": -1.0,
+        "fake-nonfinite": float("nan"),
+        "fake-missing": RuntimeError("CPU thermal sensor missing"),
+    }
+    probed = []
+    started = []
+
+    def probe(host):
+        probed.append(host)
+        value = readings[host]
+        if isinstance(value, RuntimeError):
+            raise value
+        return value
+
+    class FakeWorkerSession:
+        def __init__(self, host, deployment, shared_root):
+            assert set(probed) == set(readings)
+            started.append(host)
+
+        def execute(self, claim, timeout):
+            shard = claim["payload"]["shard"]
+            return {"shard_id": shard}, {"schema": "cpu-worker-telemetry-interval/1"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", probe)
+    monkeypatch.setattr(RUNNER, "WorkerSession", FakeWorkerSession)
+    args = swarm_args(tmp_path) + [
+        "--node", "cpu-12=fake-hot",
+        "--node", "cpu-13=fake-negative",
+        "--node", "cpu-14=fake-nonfinite",
+        "--node", "cpu-15=fake-missing",
+        "--max-start-temp-c", "70.0",
+    ]
+
+    assert RUNNER.main(args) == 0
+    assert Counter(probed) == dict.fromkeys(readings, 1)
+    assert started == ["fake-cpu", "fake-cpu"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["slots_by_node"] == {"cpu-11": 2}
+    assert result["jobs"] == 3
+    assert all(type(reading["admitted"]) is bool for reading in result["temperature_checks"].values())
+    checks = {
+        node: (reading["admitted"], reading["temperature_c"])
+        for node, reading in result["temperature_checks"].items()
+    }
+    assert checks == {
+        "cpu-11": (True, 70.0),
+        "cpu-12": (False, 71.0),
+        "cpu-13": (False, None),
+        "cpu-14": (False, None),
+        "cpu-15": (False, None),
+    }
+
+
+def test_start_temperature_rejection_precedes_scheduler_and_discovery(monkeypatch, tmp_path: Path):
+    probed = []
+
+    def probe(host):
+        probed.append(host)
+        return 71.0
+
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("rejected workers reached setup")
+
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", probe)
+    monkeypatch.setattr(RUNNER, "FleetScheduler", unexpected_start)
+    monkeypatch.setattr(RUNNER, "discover_worker", unexpected_start)
+    monkeypatch.setattr(RUNNER, "WorkerSession", unexpected_start)
+    args = swarm_args(tmp_path) + [
+        "--node", "cpu-12=fake-hot",
+        "--slot-policy", "balanced",
+        "--max-start-temp-c", "70",
+    ]
+    with pytest.raises(RuntimeError):
+        RUNNER.main(args)
+    assert Counter(probed) == {"fake-cpu": 1, "fake-hot": 1}
+
+
+def test_resume_rehomes_only_this_manifest_unclaimed_work(monkeypatch, tmp_path):
+    args = swarm_args(tmp_path) + [
+        "--node", "cpu-12=cool", "--max-start-temp-c", "65",
+    ]
+    db = RUNNER.FleetScheduler(tmp_path / "fleet.sqlite")
+    db.register("cpu-11", ["repo_index_shard"], 4)
+    db.submit("running", "repo_index_shard", {})
+    lease = db.claim("cpu-11")
+    db.submit("other", "repo_index_shard", {})
+    db.submit("test-manifest-1-slow", "repo_index_shard", {
+        "manifest": str(tmp_path / "manifest.json"),
+        "shard": "1-slow",
+        "results_dir": str(tmp_path / "results"),
+    })
+
+    class Session:
+        def __init__(self, host, deployment, root):
+            assert host == "cool"
+
+        def execute(self, claim, timeout):
+            return {"id": claim["id"]}, None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(RUNNER, "WorkerSession", Session)
+    monkeypatch.setattr(RUNNER, "read_cpu_temperature", lambda host: 61 if host == "cool" else 72)
+    assert RUNNER.main(args) == 0
+    assert db.get("other")["node"] == "cpu-11"
+    assert db.get("running")["claim"] == lease["claim"]
+    db.complete("cpu-11", "running", lease["claim"], {})
+    assert db.get("test-manifest-1-slow")["node"] == "cpu-12"
+    assert db.get("test-manifest-1-slow")["attempts"] == 1

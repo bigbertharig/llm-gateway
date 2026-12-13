@@ -24,6 +24,7 @@ class FleetError(Exception):
 class FleetScheduler:
     def __init__(self, path: str | Path, *, clock=time.time, node_ttl=30, lease_ttl=120):
         self.path = str(path)
+        self.placement_nodes: frozenset[str] | None = None
         self.clock = clock
         self.node_ttl = node_ttl
         self.lease_ttl = lease_ttl
@@ -70,6 +71,8 @@ class FleetScheduler:
         now = self.clock()
         candidates = []
         for node in db.execute("SELECT * FROM nodes WHERE seen >= ?", (now - self.node_ttl,)):
+            if self.placement_nodes is not None and node["id"] not in self.placement_nodes:
+                continue
             if node["id"] in excluded or kind not in json.loads(node["kinds"]):
                 continue
             used = db.execute("SELECT COUNT(*) FROM jobs WHERE node=? AND state IN ('assigned','running')",
@@ -128,6 +131,14 @@ class FleetScheduler:
             if existing:
                 if existing["kind"] != kind or existing["payload"] != encoded:
                     raise FleetError(409, "job id already belongs to different work")
+                # A resumed manifest can still have unclaimed assignments on a
+                # freshly excluded worker. Only move this validated job, never a lease.
+                if (existing["state"] == "assigned" and self.placement_nodes is not None
+                        and existing["node"] not in self.placement_nodes):
+                    node = self._place(db, kind)
+                    db.execute("UPDATE jobs SET state=?,node=? WHERE id=?",
+                               ("assigned" if node else "queued", node, job_id))
+                    existing = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
                 return self._job(existing)
             node = self._place(db, kind)
             db.execute("INSERT INTO jobs(id,kind,payload,state,node,created) VALUES (?,?,?,?,?,?)",
@@ -294,12 +305,14 @@ class FleetScheduler:
             raise FleetError(400, "invalid slot recommendations")
         policy = "saturate" if resource_class == "cpu" else "balanced"
         selected = recommendations[policy]
+        slot_ceiling = recommendations["saturate"]
         reason = f"{resource_class}:{policy}"
         if resource_class == "memory":
             per_slot = memory_bytes_per_slot or 512 * 1024 * 1024
             reserve = min(512 * 1024 * 1024, max(0, available_memory_bytes // 4))
             memory_cap = max(1, (max(0, available_memory_bytes - reserve)) // per_slot)
             selected = min(selected, memory_cap)
+            slot_ceiling = min(slot_ceiling, memory_cap)
             reason += f":memory_cap={memory_cap}"
 
         curves = {}
@@ -326,7 +339,7 @@ class FleetScheduler:
                         sum(item[0] for item in samples) / elapsed * slots, 3
                     ),
                 }
-        eligible = {slots: curve for slots, curve in curves.items() if slots <= recommendations["saturate"]}
+        eligible = {slots: curve for slots, curve in curves.items() if slots <= slot_ceiling}
         if len(eligible) >= 2:
             selected = max(
                 eligible,

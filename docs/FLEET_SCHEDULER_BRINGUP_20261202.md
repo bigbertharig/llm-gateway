@@ -81,6 +81,74 @@ root-owned default chat directory. All fleet requests completed; future
 temporary servers should set `CHAT_DATA_ROOT` inside their private test
 directory. The disposable server and SQLite test directory were removed.
 
+## December 13 Orange Pi throughput and claim recovery
+
+The analyzer CLI now refills individual slots when they finish. It closes its
+worker SSH sessions concurrently and reaps each process on exit. The Gateway
+fleet, analyzer runner, and Gateway smoke suite passed 41 tests.
+
+A pinned 14-shard, 1,306,849-byte language-fact fixture produced 18,504 facts
+and the same merged SHA-256 as the serial Orange Pi control in every timed run.
+Across three passes per case, final dispatch medians at two slots per board were
+7.83 s on one board, 5.28 s on two, 4.12 s on four, and 3.82 s on seven. One
+board with one slot took 10.88 s. These are controller wall times before merge.
+The seven-board median with sequential SSH shutdown was 6.97 s. A separate
+profile put seven-board shutdown at 3.64 s before and 0.43 s after the change.
+These are brief runs. One worker reached 92.9 °C and reported active thermal
+cooling. The eighth configured worker was unreachable.
+
+A two-board run interrupted worker 11's transport after it wrote a shard and
+before completion. The scheduler accepted all 14 shards across 15 attempts.
+Worker 12 completed the replacement claim, and the stale claim returned 409.
+The merged file matched the serial control. The operator evidence contains the
+pinned inputs, command exits, board samples, and SQLite claim records.
+
+
+## Larger workload follow-up
+
+Memory-sensitive adaptive admission now applies the current memory ceiling to
+historical performance curves as well as the initial slot recommendation. A
+regression covers the case where an ineligible four-slot curve outranks both
+eligible curves. The fleet, analyzer runner, and Gateway tests passed 42 cases.
+
+The December 13 pilot used the Codex snapshot at revision
+`7389eebf45df47895b386334bc1c5b9809eb9605` with 56 shards and 79,451,891
+source bytes. Four boards at one slot each dispatched in 47.34 s. The merged
+346,796 facts matched a fresh Pi 5 serial control byte for byte. The same
+snapshot has a verified 28-shard layout for controlled comparison.
+
+The detached 28- and 56-shard campaign finished on December 13. It verified 42
+full trials against the serial hash with 7 active thermal or telemetry guard stops.
+Controller exit status was 0. The operator evidence records sustained wall
+throughput, guard stops, and board-level samples. Live adaptive calibration
+stayed pending because no homogeneous two-slot phase completed a batch.
+
+The fixed policy also accepts repeatable `--node-slots NODE_ID=COUNT`
+overrides for declared workers. The default `--slots-per-node` still applies to
+each worker without an override. Tests cover mixed slot counts and rejection of
+unknown nodes, duplicate overrides, and combinations with non-fixed admission.
+The Gateway, fleet, and analyzer runner suite passed 50 tests with this option.
+
+The overnight follow-up verified 93 language-fact batches across the pilot,
+matrix, mixed-slot control, paced windows, and staged-source comparison. In
+15-minute paced windows with seven one-slot boards, the 28- and 56-shard
+layouts sustained 1.72 and 1.67 source MB/s including cooldown and merge.
+Worker 15 reported intermittent negative CPU readings during the paced and
+staging follow-ups. This limits its thermal record, and subsequent tests
+excluded it. Both mixed-slot windows stopped on worker 16's thermal guard
+before completing a batch.
+
+A matched three-board staging block reduced median dispatch from 56.86 s
+with shared reads to 48.41 s with worker-local ext4 reads. Initial transfers and
+verification took 52.67 s across the three boards. A thermal stop cut the
+second block short, leaving two verified trials per condition.
+
+The independent index workload verified six corpora against the exact serial
+SQLite and semantic digests. The Pi 5 indexed 3,947 paths in 2.32 s. Median
+dispatch was 10.37 s on three boards and 7.67 s on six, followed by about
+1.27 s of merge. The wall times favor the Pi 5 for single-request latency on
+this fixture.
+
 ## Next integration
 
 1. Define versioned model offers from each Orchestration node: model/profile,
@@ -92,3 +160,27 @@ directory. The disposable server and SQLite test directory were removed.
    reconnect, stale offers, concurrent sessions, and owner-scoped release.
    The CPU probe verifies the scheduler's network and claim behavior; it does
    not validate model loading or cross-node chat routing.
+
+## Optional worker temperature check before dispatch
+
+Pass `--max-start-temp-c 65` to `tools/run_analyzer_swarm.py` to sample each
+declared host over SSH before slot selection. The runner uses the hottest
+Linux `cpu-thermal` zone. A missing, negative, malformed, timed-out or
+over-limit reading excludes the worker. The summary records the limit and
+per-node `temperature_checks`. If every candidate fails, stderr includes the
+checks and the run stops before scheduler creation. A run using historical
+telemetry restricts new placements to admitted workers while preserving
+existing leases. Use a private database per independent dispatch.
+
+This option checks startup only. Sustained experiments need continuous
+monitoring, a cooldown policy and interruption handling. Keep a worker with
+intermittent faulty readings out of the candidate list until requalified.
+Omitting the option skips the probe.
+
+December 13 verification passed 53 tests. A two-board hardware check rejected
+both candidates at an intentionally low 1 °C ceiling and completed 14 shards
+in 14 attempts at 65 °C. The 18,504-fact output matched the serial SHA-256.
+
+### Resume with a different set of admitted workers
+
+On resubmission with a placement filter, Gateway validates the job kind and payload before moving an unclaimed assignment off an excluded node. It queues that job if eligible slots are full. A running claim keeps its token. Unrelated assignments stay in place. Use a dedicated database per campaign and check live claims before resuming. Startup admission does not monitor temperature after dispatch begins.
