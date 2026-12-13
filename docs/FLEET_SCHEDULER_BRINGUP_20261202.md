@@ -189,7 +189,7 @@ On resubmission with a placement filter, Gateway validates the job kind and payl
 
 Gateway `52230d6` passed a guarded 14-shard language-facts restart. A private test runner exited with status 73 after the first completion on worker 12, leaving one assigned shard and twelve queued. Restarting the ordinary CLI on worker 17 with the same database, manifest and output paths, one slot and `--max-start-temp-c 65` completed all remaining work. The first receipt survived. All 14 jobs took one attempt each. The merged 18,504 facts matched serial SHA-256 `81d6bf277aeead746f3df2c5128968c35dbb1f39a77bd1adc0c9e8ca8a9867e7`.
 
-The harness explicitly changed the worker list between claims. It did not exercise loss of an active lease or trigger a real thermal exclusion. No board or service restart was required. The Pi holds the harness, state snapshots, controller timings and sensor traces in `~/big-bertha/project/results/fleet/20261213-live-resume/`. Use controller time for cross-board comparisons because worker wall clocks differ.
+The harness explicitly changed the worker list between claims. It did not exercise loss of an active lease or trigger a real thermal exclusion. No board or service restart was required. The Pi holds the harness, state snapshots, controller timings and sensor traces in `~/benchmarking/results/local/20261213/project/results/fleet/20261213-live-resume/`. Use controller time for cross-board comparisons because worker wall clocks differ.
 
 ### Opt-in temperature checks during dispatch
 
@@ -242,13 +242,13 @@ For matched runs, add `--check-hostnames --expect-link-mbps 1000 --require-all-n
 
 On six healthy candidates with open SSH connections the 14-shard guarded median including merge was 3.62 s versus 10.13 s on one board and about 1.12 s for the controller's local serial control. For 56 shards, 6,374 files and 79,451,891 source bytes, 15 verified batches ran in 944.317 s including cooldown and validation. All 840 first-attempt shard claims and artifact digests matched. Median dispatch plus merge took 49.72 s. With one-second sampling, 322 drains and 280 reentries, throughput was 1.26 MB/s across the phase. The independent monitor peaked at 88.54 °C. Keep one slot per board. Avoid inferring an eight-board rate.
 
-The authoritative brief and receipts are on the Pi under `~/big-bertha/project/04-fleet.md` and `results/fleet/20261213-{warm,full,sustained,transfer}`. No service or board restart was required.
+The authoritative brief and receipts are on the Pi under `~/llm-gateway/docs/CPU_FLEET.md` and `~/benchmarking/results/local/20261213/project/results/fleet/20261213-{warm,full,sustained,transfer}`. No service or board restart was required.
 
 ### Preserve the first thermal violation
 
 The 28-shard follow-up completed all work but failed thermal validation. The first independent reading on worker 17 before batch 14 was 90.568 °C. A newer, cooler sample replaced it before the old preflight checked the latest reading. The command exit code alone cannot certify thermal compliance.
 
-Use `llm_gateway.fleet_monitor.TraceGuard` in the independent sensor reader. Record every line, including invalid samples, before publishing the latest value. Keep the same guard and stream alive across cooldowns, batches, merge and cleanup. Fail on any nonempty status failure and never reset a tripped guard in place. This is separate from the runner's recoverable 80 °C admission limit. Replaying 186 individual traces against their monotonic timestamps caught the exact first-sample violation. The Pi campaign harness is in `~/big-bertha/project/results/fleet/20261213-continuous/`.
+Use `llm_gateway.fleet_monitor.TraceGuard` in the independent sensor reader. Record every line, including invalid samples, before publishing the latest value. Keep the same guard and stream alive across cooldowns, batches, merge and cleanup. Fail on any nonempty status failure and never reset a tripped guard in place. This is separate from the runner's recoverable 80 °C admission limit. Replaying 186 individual traces against their monotonic timestamps caught the exact first-sample violation. The Pi campaign harness is in `~/benchmarking/results/local/20261213/project/results/fleet/20261213-continuous/`.
 
 ### Matched sustained results with continuous monitoring
 
@@ -261,10 +261,10 @@ Use 28 shards as the starting layout for the 6,374-file language-facts fixture o
 
 Each merged result matched the 346,796-fact serial reference. The 22,285 independent readings had no recorded gap above 0.506 seconds. Phase throughput includes cooldown and verification. The 28-shard phase ran first and achieved 8.6% higher throughput. This is one comparison on one workload. Repeat in reverse order before applying it to other workloads. Physical switch mapping, energy, eight-board throughput and pod-wide fencing remain unverified.
 
-See `~/big-bertha/project/results/fleet/20261213-continuous/comparison.json` and the adjacent `20261213-continuous-56` report on the Pi. Retain the invalidated `20261213-sustained-28` thermal audit separately.
+See `~/benchmarking/results/local/20261213/project/results/fleet/20261213-continuous/comparison.json` and the adjacent `20261213-continuous-56` report on the Pi. Retain the invalidated `20261213-sustained-28` thermal audit separately.
 
 ### Worker software audit and spare cards
 
 Run `tools/audit_cpu_workers.py` from the controller with `PYTHONPATH=src`, one `--node worker-N=address` per enrolled board and `--out` pointing to a private JSON receipt. It compares against the first responding node in lexical order. Exit 1 indicates a failed probe, differences, missing shared configuration, failed services, mismatched hostnames or duplicated identities. Matching workers can still share an undesirable configuration. The report compares selected software and service fields only.
 
-The December 13 post-cycle cohort of workers 11–17 matched all 305 package versions and 33 enabled units on Armbian Community 26.2.0-trunk.385. Machine IDs and host fingerprints differed as expected. Worker 10 remains excluded pending independent host-key confirmation. The controller's `~/big-bertha/campaigns/worker-image/` holds an unmodified signed Debian 13 Minimal Orange Pi Prime image and a separate console setup script. Version 26.11.0-trunk.137 has a newer kernel. Validate it on a spare card before changing any existing installation. See the controller's `~/big-bertha/project/results/fleet/20261213-worker-image/README.md` for the audit and the setup guide.
+The December 13 post-cycle cohort of workers 11–17 matched all 305 package versions and 33 enabled units on Armbian Community 26.2.0-trunk.385. Machine IDs and host fingerprints differed as expected. Worker 10 remains excluded pending independent host-key confirmation. The controller's `~/benchmarking/results/local/20261213/campaigns/worker-image/` holds an unmodified signed Debian 13 Minimal Orange Pi Prime image and a separate console setup script. Version 26.11.0-trunk.137 has a newer kernel. Validate it on a spare card before changing any existing installation. See the controller's `~/benchmarking/results/local/20261213/project/results/fleet/20261213-worker-image/README.md` for the audit and the setup guide.

@@ -1,5 +1,7 @@
 # Gateway installation boundaries
 
+[Node routing](NODE_ROUTING.md) ? [Desktop and mobile access](DESKTOP_ACCESS.md) ? [CPU fleet operations](CPU_FLEET.md)
+
 > Runtime ownership updated November 25: Orchestration owns local model decisions and its controller. Gateway is a request client. Earlier controller-design discussion below is historical; current setup and migration are in [local runtime requests](MANAGER.md).
 
 Gateway owns its dashboard, conversations, authenticated remote ingress, cloud accounts,
