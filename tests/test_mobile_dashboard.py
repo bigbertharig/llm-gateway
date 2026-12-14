@@ -70,6 +70,8 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert 'data-permissions="continue,observe,workspace-read"' in page.text
         assert "/mobile/assets/dashboard-core.js" in page.text
         assert "/dashboard/assets/" not in page.text
+        assert "script-src 'self'" in page.headers["content-security-policy"]
+        assert "style-src 'self' 'unsafe-inline'" in page.headers["content-security-policy"]
         asset = client.get("/mobile/assets/dashboard-core.js", headers=identity)
         assert asset.status_code == 200
         assert "dashboardApiBase" in asset.text and "hasDashboardPermission" in asset.text
