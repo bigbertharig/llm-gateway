@@ -1,5 +1,7 @@
 # Orange Pi compute fleet
 
+**December 14 fleet update.** Leave 15 out pending sensor checks and 16 out pending storage checks. A fresh 14B chat stopped before inference on a local shard read error on 16. Its kernel logged repeated MMC read failures. Earlier scores below include 16 and describe historical runs. Do not reuse the default seven-worker roster while 16 is under investigation. The replacement four-board order is 10, 12, 14, 11. Verify identity, storage, temperatures and reservations before use.
+
 **Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
 
 ## Project 4 ? Two distinct CPU workloads
