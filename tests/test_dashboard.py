@@ -32,7 +32,8 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert all("/dashboard/assets/" + name in page.text for name in assets)
     assert c.get("/dashboard/assets/not-allowed.js").status_code == 404
     source = page.text + "\n" + "\n".join(response.text for response in assets.values())
-    assert "/dashboard/api/" in source
+    assert 'data-api-base="/dashboard/api"' in source
+    assert "dashboardApiUrl" in source
     for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
         route = c.get("/dashboard/" + view)
         assert route.status_code == 200 and route.text == page.text
@@ -129,15 +130,13 @@ def test_retired_queue_routes_are_absent(menv):  # noqa: F811
     assert client.post("/dashboard/api/orchestration/kill_plan", json={}).status_code == 404
 
 
-def test_saved_activity_uses_surviving_event_time_on_desktop_and_mobile():
+def test_saved_activity_uses_surviving_event_time_in_shared_dashboard():
     """A completed tool belongs after progress emitted while it was running."""
     from pathlib import Path
     import subprocess
     static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
     desktop = (static / "dashboard-chat.js").read_text()
-    mobile = (static / "mobile.html").read_text()
     activity = desktop[desktop.index("function renderChatActivity("):desktop.index("function codexActivityLine(")]
-    timeline = mobile[mobile.index("const timeline=(events,"):mobile.index("  const historical=", mobile.index("const timeline=(events,"))]
     events = [
         {"method": "item/started", "received_at": "2026-11-24T12:00:01Z",
          "item": {"id": "tool-1", "type": "commandExecution", "command": "read file"}},
@@ -156,14 +155,7 @@ const target = element();
 """ + activity + "\nconst events = " + json.dumps(events) + ";\n" + """
 renderChatActivity(target, events);
 const desktopOrder = JSON.parse(target.dataset.signature).map(event => event.item.id);
-const mobileOrder = [];
-const activityText = event => event.item.id;
-const add = text => mobileOrder.push(text);
-const addTool = text => mobileOrder.push(text);
-const addCompaction = () => mobileOrder.push('compacted');
-""" + timeline + "\ntimeline(events); console.log(JSON.stringify({desktopOrder, mobileOrder}));"
+console.log(JSON.stringify({desktopOrder}));
+"""
     result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
-    assert json.loads(result.stdout) == {
-        "desktopOrder": ["progress-1", "tool-1"],
-        "mobileOrder": ["progress-1", "tool-1"],
-    }
+    assert json.loads(result.stdout) == {"desktopOrder": ["progress-1", "tool-1"]}

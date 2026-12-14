@@ -2,10 +2,13 @@
 
 **Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
 
-## Project 3 ? Prepared, activation deferred
+## Project 3 · Shared dashboard implemented, desktop activation deferred
 
 Commit 8350c34 added the per-user launcher, configuration checks and optional
-authenticated mobile routing. Keep the existing Pi dashboard available.
+authenticated remote routing. The local and Tailscale front doors now serve the
+same responsive dashboard assets. The remote proxy supplies its API base and
+permissions to that shared application and continues to enforce every allowed
+operation server-side. Keep the existing Pi dashboard available.
 The GPU experiments exercised the Pi route only. They did not validate an
 independent desktop deployment or enable a second Tailscale address.
 
@@ -53,6 +56,10 @@ processes to apply edits. There is no live reload.
 - `[mobile]` defaults to disabled, port 18844, and only `observe`.
   Optional permissions are create, continue, interrupt, approve, workspace-read,
   transfer-read and transfer-write. Start with observe alone.
+
+The configuration section retains the `mobile` name for the restricted
+Tailscale front door. It serves the same dashboard application as local access;
+viewport size changes layout while this permission list changes authority.
 
 ### Local acceptance and activation
 

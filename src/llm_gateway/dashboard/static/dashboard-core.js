@@ -1,4 +1,10 @@
 const $ = (s) => document.querySelector(s);
+const dashboardSurface = document.body?.dataset?.surface || "local";
+const dashboardApiBase = document.body?.dataset?.apiBase || "/dashboard/api";
+const dashboardPageBase = document.body?.dataset?.pageBase || "/dashboard";
+const dashboardPermissions = new Set((document.body?.dataset?.permissions || "").split(",").filter(Boolean));
+const dashboardApiUrl = (path) => dashboardApiBase + "/" + String(path).replace(/^\//, "");
+const hasDashboardPermission = (permission) => dashboardSurface === "local" || dashboardPermissions.has(permission);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 function appendChatInline(parent, text) {
   const pattern = /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\n]+)\)|(https?:\/\/[^\s<]+)|\*\*[^*\n]+\*\*)/g;
@@ -98,7 +104,7 @@ function toast(text, cls = "") {
 }
 async function api(path, body) {
   const opt = body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
-  const res = await fetch("/dashboard/api/" + path, opt);
+  const res = await fetch(dashboardApiUrl(path), opt);
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
   if (!res.ok) { const error = new Error((data.error && data.error.message) || `${res.status} ${res.statusText}`);
@@ -106,6 +112,7 @@ async function api(path, body) {
   return data;
 }
 async function managerApi(path, body) {
+  if (dashboardSurface === "remote") throw new Error("Manager controls are unavailable through remote access");
   const opt = body === undefined ? {cache: "no-store"} :
     {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
   const res = await fetch("/v1/manager/" + path, opt);
@@ -125,7 +132,7 @@ async function act(label, path, body, confirmText) {
 async function cloudRequest(path, method = "GET", body) {
   const options = {method, cache: "no-store", headers: {"Content-Type": "application/json"}};
   if (body !== undefined) options.body = JSON.stringify(body);
-  const response = await fetch("/dashboard/api/cloud/" + path, options);
+  const response = await fetch(dashboardApiUrl("cloud/" + path), options);
   let data = {};
   try { data = await response.json(); } catch (e) { /* handled below */ }
   if (!response.ok) throw new Error(data.error?.message || `${response.status} ${response.statusText}`);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import hashlib
 import json
 import shlex
@@ -21,6 +22,7 @@ DASHBOARD_ASSETS = frozenset({
     "dashboard.css", "dashboard-core.js", "dashboard-rig.js", "dashboard-models.js",
     "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js",
 })
+VALID_VIEWS = frozenset({"rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"})
 
 
 def _asset_version() -> str:
@@ -29,6 +31,25 @@ def _asset_version() -> str:
         digest.update(name.encode())
         digest.update((STATIC / name).read_bytes())
     return digest.hexdigest()[:16]
+
+
+def dashboard_html(*, asset_base: str = "/dashboard/assets",
+                   api_base: str = "/dashboard/api",
+                   page_base: str = "/dashboard",
+                   runtime_enabled: bool = True,
+                   surface: str = "local",
+                   permissions: set[str] | frozenset[str] = frozenset()) -> str:
+    """Render the shared dashboard shell for a trusted local or restricted remote ingress."""
+    attrs = {"runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
+             "api-base": api_base, "page-base": page_base,
+             "permissions": ",".join(sorted(permissions))}
+    body = (
+        "<body " + " ".join(
+            f'data-{name}="{html.escape(value, quote=True)}"' for name, value in attrs.items()) + ">"
+    )
+    return (STATIC / "index.html").read_text(encoding="utf-8").replace(
+        "/dashboard/assets/", asset_base.rstrip("/") + "/").replace(
+        "__ASSET_VERSION__", _asset_version()).replace("<body>", body)
 
 
 
@@ -75,11 +96,9 @@ def router(manager: Manager) -> APIRouter:
     @r.get("/", response_class=HTMLResponse)
     @r.get("/{view}", response_class=HTMLResponse)
     async def page(view: str | None = None):
-        if view is not None and view not in {"rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"}:
+        if view is not None and view not in VALID_VIEWS:
             raise HTTPException(status_code=404)
-        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8").replace(
-                                "__ASSET_VERSION__", _asset_version()).replace(
-                                "<body>", '<body data-runtime-enabled="' + ("true" if manager is not None else "false") + '">'),
+        return HTMLResponse(dashboard_html(runtime_enabled=manager is not None),
                             headers={"Cache-Control": "no-store"})
 
     @r.get("/assets/{name}", include_in_schema=False)

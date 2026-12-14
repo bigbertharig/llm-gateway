@@ -22,6 +22,7 @@
       "tests/test_dashboard.py",
       "tests/test_lan_dashboard.py",
       "tests/test_mobile_dashboard.py",
+      "tests/test_profile.py",
       "tests/test_coding_workspace.py",
       "tests/test_transfers.py",
       "tests/test_site_settings.py"
@@ -65,6 +66,16 @@
     "purpose": "Shared local inference normalization through Orchestration replies",
     "tests": [
       "tests/test_shared_chat.py"
+    ]
+  },
+  "cpu_fleet": {
+    "purpose": "Orange Pi worker images, SSH transport, monitoring, and fleet diagnostics",
+    "tests": [
+      "tests/test_fleet_diagnostics.py",
+      "tests/test_fleet_monitor.py",
+      "tests/test_fleet_ssh.py",
+      "tests/test_orange_image.py",
+      "tests/test_worker_image.py"
     ]
   }
 }

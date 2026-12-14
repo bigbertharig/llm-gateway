@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------- rig
 function renderRig(s, health = {}) {
+  const canControl = hasDashboardPermission("rig-control");
   const g = s.guard || {}, c = s.controller || {}, act_ = c.active || {};
   const gpus = s.gpus || [];
   const shared = s.shared_model_service?.status === "ready" ? s.shared_model_service : null;
@@ -57,7 +58,7 @@ function renderRig(s, health = {}) {
       <div class="stats"><span>VRAM <b>${fmt((o.used_mb || 0) / 1024, 1)}</b>/${fmt((x.vram_mb || 0) / 1024, 1)} GiB</span><span><b>${vram}%</b></span></div>
       <div class="meter" role="meter" aria-label="GPU ${x.gpu} temperature" aria-valuenow="${fmt(t, 0)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${tp}%;background:${heat(t)}"></i></div>
       <div class="stats"><span><b>${fmt(t, 0)} °C</b> · ${fmt(o.power_w, 0)} W</span><span>util <b>${fmt(o.util_pct, 0)}%</b></span></div>
-      <details class="rig-actions"><summary>Card actions</summary><button class="act danger" data-kill="${x.gpu}">Stop workloads</button></details>
+      ${canControl ? `<details class="rig-actions"><summary>Card actions</summary><button class="act danger" data-kill="${x.gpu}">Stop workloads</button></details>` : ""}
     </div>`;
   }).join("") || '<div class="line">No GPUs reported by the manager.</div>';
   board.querySelectorAll("[data-kill]").forEach((b) => b.onclick = () => act(`Kill card ${b.dataset.kill}`, "rig/kill",
@@ -72,7 +73,7 @@ function renderRig(s, health = {}) {
     `</div></div>` : "";
   $("#profiles").innerHTML = sharedProfile + (profs.length ? profs.map(([pid, p]) =>
     `<div class="rig-profile"><div><strong>${esc(p.model || pid)}</strong><small>${esc(pid)} · ${esc(p.state || "unknown")} · ${esc((p.gpus || []).join(", "))} GPU · ${esc(p.ctx_size || "?")} context</small></div>` +
-    `<button class="act" data-unload="${esc(pid)}">Unload</button></div>`).join("") :
+    `${canControl ? `<button class="act" data-unload="${esc(pid)}">Unload</button>` : ""}</div>`).join("") :
     shared ? '<div class="line">No additional manager profiles loaded.</div>' : '<div class="line">No loaded models reported.</div>');
   $("#profiles").querySelectorAll("[data-unload]").forEach((b) => b.onclick = () => act(`Unload ${b.dataset.unload}`, "rig/unload", {profile: b.dataset.unload}));
   const activeItems = ((s.plan || {}).items || []).filter((i) => ["queued", "running"].includes(i.state));
@@ -89,7 +90,7 @@ function renderRig(s, health = {}) {
       return `<div class="rig-profile"><div><strong>${esc(claim.model || claim.name)}</strong>` +
         `<small>${esc(claim.purpose || "reservation")} target · ${esc(claim.name)} · GPUs ${esc((claim.gpu_ids || []).join(", "))} · by ${esc(claim.by || claim.owner || "unknown")}</small>` +
         (memory ? `<small>${esc(memory)}; process not identified by manager</small>` : "") +
-        `</div><button class="act" data-unclaim="${esc(claim.name)}">Release</button></div>`;
+        `</div>${canControl ? `<button class="act" data-unclaim="${esc(claim.name)}">Release</button>` : ""}</div>`;
     }).join("");
   $("#rig-active").querySelectorAll("[data-unclaim]").forEach((b) => b.onclick = () => act(`Unclaim ${b.dataset.unclaim}`, "rig/unclaim",
     {name: b.dataset.unclaim}, `Remove claim ${b.dataset.unclaim}? Its cards go back to the shared pool.`));
@@ -98,16 +99,16 @@ function renderRig(s, health = {}) {
   $("#plan").innerHTML = items.length ? `<table><tr><th>Item</th><th>State</th><th>Kind</th><th>Profile</th><th>Cards</th><th></th></tr>` +
     items.map((i) => `<tr><td class="mono">${esc(i.id)}</td><td>${esc(i.state)}</td><td>${esc(i.kind)}</td><td class="mono">${esc((i.args || {}).profile || "")}</td>
       <td class="num">${esc(((i.args || {}).gpus || []).join(","))}</td>
-      <td>${["queued", "running"].includes(i.state) ? `<button class="act" data-cancel="${esc(i.id)}">Cancel</button>` : ""}</td></tr>`).join("") + "</table>" : '<div class="line">The plan is empty.</div>';
+      <td>${canControl && ["queued", "running"].includes(i.state) ? `<button class="act" data-cancel="${esc(i.id)}">Cancel</button>` : ""}</td></tr>`).join("") + "</table>" : '<div class="line">The plan is empty.</div>';
   $("#plan").querySelectorAll("[data-cancel]").forEach((b) => b.onclick = () => act(`Cancel ${b.dataset.cancel}`, "rig/cancel", {item: b.dataset.cancel}));
 
   const runs = ((s.plan || {}).runs || []).slice().reverse();
   $("#runs").innerHTML = runs.length ? `<table><tr><th>Run</th><th>State</th><th>Attempts</th><th>Started</th><th>Result</th><th></th></tr>` +
     runs.map((r) => `<tr><td class="mono">${esc(r.run)}</td><td>${esc(r.state)}</td><td class="num">${esc(r.attempts || 1)}</td>
       <td class="mono">${esc(r.started_at || "")}</td><td>${esc(r.result || "")}</td>
-      <td>${["interrupted", "failed", "stopped"].includes(r.state) ? `<button class="act" data-recover="${esc(r.run)}">Resume</button>` : ""}
-          ${r.state === "running" ? `<button class="act" data-stoprun="${esc(r.run)}">Stop</button>` : ""}
-          ${["interrupted", "failed", "stopped", "finished"].includes(r.state) ? `<button class="act" data-dismiss="${esc(r.run)}">Dismiss</button>` : ""}</td></tr>`).join("") +
+      <td>${canControl && ["interrupted", "failed", "stopped"].includes(r.state) ? `<button class="act" data-recover="${esc(r.run)}">Resume</button>` : ""}
+          ${canControl && r.state === "running" ? `<button class="act" data-stoprun="${esc(r.run)}">Stop</button>` : ""}
+          ${canControl && ["interrupted", "failed", "stopped", "finished"].includes(r.state) ? `<button class="act" data-dismiss="${esc(r.run)}">Dismiss</button>` : ""}</td></tr>`).join("") +
     "</table>" : '<div class="line">No manager runs.</div>';
   $("#runs").querySelectorAll("[data-recover]").forEach((b) => b.onclick = () => act(`Resume ${b.dataset.recover}`, "rig/run/recover", {run: b.dataset.recover}));
   $("#runs").querySelectorAll("[data-dismiss]").forEach((b) => b.onclick = () => act(`Dismiss ${b.dataset.dismiss}`, "rig/run/dismiss", {run: b.dataset.dismiss}, `Dismiss ${b.dataset.dismiss}? It will not be resumed, and what it still holds is cleaned up.`));

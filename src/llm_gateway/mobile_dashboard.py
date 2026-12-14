@@ -11,11 +11,13 @@ import os
 import re
 import json
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+
+from .dashboard.routes import (DASHBOARD_ASSETS, STATIC as DASHBOARD_STATIC,
+                               VALID_VIEWS, _asset_version, dashboard_html)
 
 
 def _upstream() -> str:
@@ -26,7 +28,6 @@ def _upstream() -> str:
     return f"http://127.0.0.1:{port}"
 
 
-STATIC = Path(__file__).parent / "dashboard" / "static" / "mobile.html"
 MAX_BODY = 1_048_576
 MAX_TURN_BODY = 15 * 1024 * 1024
 MAX_TRANSFER_BODY = 12 * 1024 * 1024
@@ -42,6 +43,13 @@ HEADERS = {
 }
 
 
+def mobile_permissions() -> set[str]:
+    return {item.strip() for item in os.getenv(
+        "MOBILE_PERMISSIONS",
+        "observe,create,continue,interrupt,approve,workspace-read,transfer-read,transfer-write",
+    ).split(",") if item.strip()}
+
+
 def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
     if method == "POST" and path == "/mobile/api/conversations":
@@ -54,13 +62,18 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         static = {
             "/mobile/api/rig": ("observe", "/dashboard/api/rig"),
             "/mobile/api/models": ("observe", "/dashboard/api/models"),
+            "/mobile/api/benchmarks": ("observe", "/dashboard/api/benchmarks"),
             "/mobile/api/conversations": ("observe", "/dashboard/api/chat/conversations"),
             "/mobile/api/options": ("observe", "/dashboard/api/chat/options"),
             "/mobile/api/workspaces": ("workspace-read", "/dashboard/api/chat/codex/account"),
+            "/mobile/api/chat/conversations": ("observe", "/dashboard/api/chat/conversations"),
+            "/mobile/api/chat/options": ("observe", "/dashboard/api/chat/options"),
+            "/mobile/api/chat/codex/account": ("workspace-read", "/dashboard/api/chat/codex/account"),
+            "/mobile/api/chat/codex/models": ("observe", "/dashboard/api/chat/codex/models"),
         }
         if path in static:
             return static[path]
-    match = re.fullmatch(r"/mobile/api/conversations/([0-9a-f]{32})(?:/(.*))?", path)
+    match = re.fullmatch(r"/mobile/api/(?:chat/)?conversations/([0-9a-f]{32})(?:/(.*))?", path)
     if match:
         cid, suffix = match.groups()
         base = f"/dashboard/api/chat/conversations/{cid}"
@@ -81,6 +94,11 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             return "approve", base + "/" + suffix
         if method == "POST" and suffix == "workspace/file":
             return "workspace-write", base + "/" + suffix
+    if method == "POST" and path == "/mobile/api/chat/conversations":
+        return "create", "/dashboard/api/chat/conversations"
+    if method == "POST" and path in ("/mobile/api/chat/loaded-model/reset",
+                                      "/mobile/api/chat/loaded-model/unload"):
+        return "model-control", path.replace("/mobile/api", "/dashboard/api", 1)
     if method == "POST":
         controls = {f"/mobile/api/rig/{name}": ("rig-control", f"/dashboard/api/rig/{name}")
                     for name in ("kill", "unload", "unclaim", "cancel", "load")}
@@ -116,18 +134,34 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
         if request.headers.get("host", "").lower() != host:
             return JSONResponse({"error": "invalid host"}, status_code=400, headers=HEADERS)
         route = request.url.path
-        if route in ("/mobile", "/mobile/") and request.method in ("GET", "HEAD"):
-            return HTMLResponse(STATIC.read_text(encoding="utf-8"), headers=HEADERS)
+        page_match = re.fullmatch(r"/mobile(?:/([a-z]+))?/?", route)
+        if page_match and request.method in ("GET", "HEAD"):
+            view = page_match.group(1)
+            if view is not None and view not in VALID_VIEWS:
+                return JSONResponse({"error": "not found"}, status_code=404, headers=HEADERS)
+            page = dashboard_html(
+                asset_base="/mobile/assets", api_base="/mobile/api", page_base="/mobile",
+                runtime_enabled=os.getenv("GATEWAY_MODE", "integrated") != "cloud",
+                surface="remote", permissions=mobile_permissions())
+            return HTMLResponse(page, headers=HEADERS)
+        asset_match = re.fullmatch(r"/mobile/assets/([a-z0-9.-]+)", route)
+        if asset_match and request.method in ("GET", "HEAD"):
+            name = asset_match.group(1)
+            if name not in DASHBOARD_ASSETS:
+                return JSONResponse({"error": "not found"}, status_code=404, headers=HEADERS)
+            media_type = "text/css" if name.endswith(".css") else "text/javascript"
+            headers = dict(HEADERS)
+            headers["Cache-Control"] = "private, max-age=31536000, immutable"
+            return Response((DASHBOARD_STATIC / name).read_bytes() if request.method == "GET" else b"",
+                            media_type=media_type, headers=headers)
         if route == "/mobile/api/capabilities" and request.method == "GET":
-            enabled = sorted({item.strip() for item in os.getenv(
-            "MOBILE_PERMISSIONS", "observe,create,continue,interrupt,approve,workspace-read,transfer-read,transfer-write").split(",") if item.strip()})
-            return JSONResponse({"permissions": enabled}, headers=HEADERS)
+            return JSONResponse({"permissions": sorted(mobile_permissions()),
+                                 "surface": "remote", "asset_version": _asset_version()}, headers=HEADERS)
         selected = operation(request.method, route)
         if selected is None:
             return JSONResponse({"error": "not found"}, status_code=404, headers=HEADERS)
         permission, upstream = selected
-        enabled = {item.strip() for item in os.getenv(
-            "MOBILE_PERMISSIONS", "observe,create,continue,interrupt,approve,workspace-read,transfer-read,transfer-write").split(",")}
+        enabled = mobile_permissions()
         if permission not in enabled:
             return JSONResponse({"error": "mobile permission denied", "permission": permission},
                                 status_code=403, headers=HEADERS)

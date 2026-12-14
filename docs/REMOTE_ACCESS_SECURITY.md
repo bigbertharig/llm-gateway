@@ -1,12 +1,12 @@
-# Mobile access security model
+# Remote dashboard security model
 
 This guide describes the trust boundaries and reusable security rules for remote phone access. Keep deployment-specific identities, device IDs, addresses, certificates, and recovery details in private operations notes. Follow the [rollout runbook](MOBILE_DASHBOARD.md) to configure the phone path; see [local dashboard access](LOCAL_DASHBOARD_ACCESS.md) for the separate LAN path and the synthetic [443 grant](../deploy/tailscale-policy.hujson.template) policy. Begin with an empty grant and ACL list, as described below.
 
 ## Traffic and authority
 
 ```text
-approved phone -- Tailscale identity + 443 grant --> Pi Tailscale Serve (HTTPS)
-  --> loopback mobile dashboard (exact user, host, origin, route and permission checks)
+approved device -- Tailscale identity + 443 grant --> Pi Tailscale Serve (HTTPS)
+  --> loopback remote dashboard (exact user, host, origin, route and permission checks)
   --> loopback gateway (private service token, mobile request context)
   --> saved conversations / admitted tools / isolated rig manager
 
@@ -17,9 +17,9 @@ Only the Pi joins the tailnet as a service node. The phone joins as an approved 
 
 Tailscale membership is the first gate. Start with no broad ACLs and no grant, validate denials, then add only the operator-to-Pi-tag TCP 443 grant. Review the complete effective policy before either step: a second broad ACL or grant can defeat a narrow-looking example. Enable device approval, enroll the Pi and phone separately, and test loss/revocation of a phone. A MagicDNS/Serve URL is a route, not an authorization secret.
 
-The mobile process binds to loopback and trusts identity headers only when reached through local Tailscale Serve. It rejects a missing or different Tailscale login and the wrong Host. Mutations require the configured HTTPS Origin, same-origin fetch metadata, and JSON with a route-specific size cap. It maps only named `/mobile/api/...` operations to gateway routes; the browser cannot supply an arbitrary upstream or upload destination path. The bounded `transfer-write` permission admits supported files to the generated Pi inbox, while `transfer-read` lists and downloads them; mobile deletion is not exposed. The loopback gateway requires an independent random mobile proxy token from a protected Pi-local environment file, so access to a broader gateway route cannot be obtained merely by changing a browser URL. A local process with access to that token remains inside the Pi trust boundary; this is not protection against a compromised Pi.
+The remote process binds to loopback and trusts identity headers only when reached through local Tailscale Serve. It rejects a missing or different Tailscale login and the wrong Host. Mutations require the configured HTTPS Origin, same-origin fetch metadata, and JSON with a route-specific size cap. Local and remote access load the same responsive dashboard assets. The remote process supplies a restricted API base and capability set, and maps only named `/mobile/api/...` operations to gateway routes; the browser cannot supply an arbitrary upstream or upload destination path. The bounded `transfer-write` permission admits supported files to the generated Pi inbox, while `transfer-read` lists and downloads them; remote deletion is not exposed. The loopback gateway requires an independent random mobile proxy token from a protected Pi-local environment file, so access to a broader gateway route cannot be obtained merely by changing a browser URL. A local process with access to that token remains inside the Pi trust boundary; this is not protection against a compromised Pi.
 
-The LAN dashboard and the mobile dashboard have separate ingress and policy. The LAN browser certificate authorizes the full local operator surface. Mobile HTTP permissions (`MOBILE_PERMISSIONS`) and model-tool grants (`MOBILE_TOOL_SERVERS`) are configured separately. Local-model turns use the mobile tool list instead of inheriting the saved conversation's LAN tool grants. Mobile Codex turns force workspace permission and human approval. New privileged mobile operations need their own server-side authorization and action-specific approval; adding a UI button or broadening the route allowlist alone is insufficient. The phone and LAN browser read the same durable conversation store, so a turn can be continued across devices without copying session data to the phone.
+The LAN and Tailscale front doors have separate ingress and policy while sharing presentation code. The LAN browser certificate authorizes the full local operator surface. Remote HTTP permissions (`MOBILE_PERMISSIONS`) and model-tool grants (`MOBILE_TOOL_SERVERS`) are configured separately. Local-model turns use the remote tool list instead of inheriting the saved conversation's LAN tool grants. Remote Codex turns force workspace permission and human approval. New privileged remote operations need their own server-side authorization and action-specific approval; adding a UI button or broadening the route allowlist alone is insufficient. Both front doors read the same durable conversation store, so a turn can be continued across devices without copying session data to the client.
 
 ## Adapt this deployment
 

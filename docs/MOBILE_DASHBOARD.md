@@ -1,8 +1,9 @@
-# Mobile dashboard and Tailscale rollout
+# Remote dashboard and Tailscale rollout
 
-This runbook configures a restricted phone view through tailnet-only Tailscale
+This runbook configures the restricted dashboard through tailnet-only Tailscale
 Serve. It assumes the gateway and LAN certificate dashboard are already working;
-the phone path has its own listener, identity checks, and permissions. Start with
+the remote path has its own listener, identity checks, and permissions. Both
+front doors serve the same responsive dashboard application. Start with
 the [security model](REMOTE_ACCESS_SECURITY.md), then follow the staged setup
 below. Keep deployment-specific identities and recovery details in private
 operations notes.
@@ -25,8 +26,11 @@ retested in this change.
 - `pi-lan-dashboard-app.service` remains the home-network certificate route to
   the full local dashboard.
 - `pi-mobile-dashboard.service` binds `127.0.0.1:8844`. Tailscale Serve may proxy
-  only this listener. It has its own `/mobile/` UI and exact `/mobile/api/...`
-  operations; it never proxies a browser-supplied gateway path.
+  only this listener. It serves the shared dashboard at `/mobile/` with exact
+  `/mobile/api/...` operations; it never proxies a browser-supplied gateway path.
+- The shared frontend reads its API base, page base and permissions from the
+  authenticated front door. Responsive CSS controls phone, laptop and desktop
+  layout. The remote proxy remains the authority for every operation.
 - Both views refer to the same saved gateway conversations. A turn started locally
   can be opened and continued from the phone. The mobile front door forwards a
   private server-to-server token, and the gateway marks the turn as `mobile`.

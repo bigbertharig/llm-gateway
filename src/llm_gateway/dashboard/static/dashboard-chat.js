@@ -104,7 +104,7 @@ function watchCodexEvents(id) {
   if (codexEventSource) codexEventSource.close();
   codexEventSource = null; codexEventChat = "";
   if (!id) return;
-  const source = new EventSource("/dashboard/api/chat/conversations/" + encodeURIComponent(id) + "/agent/events");
+  const source = new EventSource(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/agent/events"));
   codexEventSource = source; codexEventChat = id;
   source.onmessage = () => {
     if (chatId === id && isCodexChoice(chatBoundModel)) refreshCodexApprovals(id);
@@ -190,8 +190,9 @@ function renderLoadedChatModels() {
         m.available_chat_slots : m.free_gpu_count) === 0) details.push("no safe placement for another attached chat");
     if (!details.length) details.push("Loaded; no active chat");
     return `<div class="chat-loaded-item"><b>${esc(m.model)}</b><small>${esc(details.join(" · "))}</small>` +
-      `<button class="act" type="button" data-unload-chat-model="${esc(m.id)}"` +
-      ` data-instance="${esc(m.service_instance_id || "")}">Unload model</button></div>`;
+      (hasDashboardPermission("model-control") ?
+        `<button class="act" type="button" data-unload-chat-model="${esc(m.id)}"` +
+        ` data-instance="${esc(m.service_instance_id || "")}">Unload model</button>` : "") + `</div>`;
   }).join("");
   const hot = chatOptions.hot_chats || [];
   slots.innerHTML = loaded.filter((m) => m.kind === "shared").map((m) => {
@@ -207,7 +208,7 @@ function renderLoadedChatModels() {
         `<small>GPU ${esc(c.gpu_ids.join(", "))} · ${c.working === null ? "status unknown" : working ?
           "working" : c.chat_id === "main" ? "idle · main slot pinned" : "idle"} · ` +
           `${esc(c.context_cap || "?")} tokens reserved · ${esc(c.used_tokens || 0)} occupied</small>` +
-        (c.parkable && !working ? `<button class="act" type="button" data-park-chat="${esc(c.conversation_id)}"` +
+        (hasDashboardPermission("model-control") && c.parkable && !working ? `<button class="act" type="button" data-park-chat="${esc(c.conversation_id)}"` +
           ` data-instance="${esc(c.instance_id)}" data-runtime-chat="${esc(c.chat_id)}">Park chat</button>` : "") +
         `</div>`;
     }).join("");
@@ -258,8 +259,8 @@ function renderAgentCapacity(data) {
       `<div class="chat-slot"><b>${esc(r.chat_id)}</b><small>GPU ${esc((r.placement?.gpus || []).join(", "))}` +
       ` · ${esc(r.context_capacity)} tokens reserved · ${esc(r.occupied_tokens || 0)} occupied` +
       ` · ${esc(r.reserved_mib || "?")} MiB</small>` +
-      `<button class="act" type="button" data-release-agent="${esc(r.route)}"` +
-      ` data-instance="${esc(r.service_instance_id)}" data-reservation="${esc(r.reservation_id)}">Release agent</button></div>`).join("");
+      (hasDashboardPermission("model-control") ? `<button class="act" type="button" data-release-agent="${esc(r.route)}"` +
+      ` data-instance="${esc(r.service_instance_id)}" data-reservation="${esc(r.reservation_id)}">Release agent</button>` : "") + `</div>`).join("");
   box.querySelectorAll("[data-release-agent]").forEach((button) => button.onclick = async () => {
     if (!confirm("Release this agent context? Any task using it will stop.")) return;
     button.disabled = true;
@@ -304,7 +305,7 @@ function renderModelAvailability() {
 }
 function updateChatSwitchUI() {
   const selected = $("#chat-model").value;
-  const changing = !!chatId && !!selected && selected !== chatBoundModel &&
+  const changing = hasDashboardPermission("model-control") && !!chatId && !!selected && selected !== chatBoundModel &&
     !isCodexChoice(selected) && !isCodexChoice(chatBoundModel);
   $("#chat-switch").hidden = !changing;
   const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== selected);
@@ -312,7 +313,7 @@ function updateChatSwitchUI() {
   const foreign = loaded.some((m) => !chatLoadInfo.has(m.id));
   const saved = chatSavedConversations.filter((c) => c.model === chatBoundModel).length;
   const warning = $("#chat-switch-warning");
-  const needsRestore = !!chatId && chatBoundModel && !isCodexChoice(chatBoundModel) &&
+  const needsRestore = hasDashboardPermission("model-control") && !!chatId && chatBoundModel && !isCodexChoice(chatBoundModel) &&
     (!chatLoadInfo.get(chatBoundModel)?.ready ||
      (chatBoundModel.startsWith("shared-") && !chatPlacement(currentChatSnapshot)));
   $("#chat-restore").hidden = !needsRestore;
@@ -798,6 +799,11 @@ function attachUploadedFile(file) {
 }
 
 async function loadUploads() {
+  if (!hasDashboardPermission("transfer-read")) {
+    uploadedFiles = [];
+    if ($("#upload-list")) $("#upload-list").textContent = "Remote file access is disabled.";
+    return;
+  }
   const result = await api("transfers");
   uploadedFiles = result.transfers || [];
   const select = $("#chat-transfer-select");
@@ -819,16 +825,18 @@ async function loadUploads() {
     copy.onclick = async () => { await navigator.clipboard.writeText(file.path); toast("Copied: " + file.path, "good"); };
     detail.append(name, meta, location);
     const download = document.createElement("a"); download.className = "act";
-    download.href = "/dashboard/api/transfers/" + encodeURIComponent(file.id); download.textContent = "Download";
+    download.href = dashboardApiUrl("transfers/" + encodeURIComponent(file.id)); download.textContent = "Download";
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "act danger"; remove.textContent = "Delete";
     remove.onclick = async () => {
       if (!confirm(`Delete uploaded file ${file.name}? Existing conversation copies remain available.`)) return;
-      const response = await fetch("/dashboard/api/transfers/" + encodeURIComponent(file.id), {
+      const response = await fetch(dashboardApiUrl("transfers/" + encodeURIComponent(file.id)), {
         method: "DELETE", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: "{}"});
       if (!response.ok) { const data = await response.json(); throw new Error(data.error?.message || "Delete failed"); }
       chatFiles = chatFiles.filter((item) => item.id !== file.id); renderPendingChatImages(); await loadUploads();
     };
-    row.append(detail, copy, download, remove); list.append(row);
+    row.append(detail, copy, download);
+    if (dashboardSurface === "local") row.append(remove);
+    list.append(row);
   }
   if (!uploadedFiles.length) list.textContent = "No uploaded files yet.";
 }
@@ -1222,13 +1230,13 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     (c.provider === "codex" && !codexConnected);
   $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
-  $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy);
+  $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
   $("#chat-model").disabled = chatBusy;
   $("#chat-title").textContent = c.title;
   const placement = placementLabel(c);
   $("#chat-placement").textContent = placement;
   $("#chat-placement").hidden = !placement;
-  $("#chat-delete").hidden = false;
+  $("#chat-delete").hidden = dashboardSurface === "remote";
   $("#chat-toggle-tools").hidden = false;
   const box = $("#chat-messages");
   const live = $("#chat-live");
@@ -1509,7 +1517,7 @@ $("#chat-new").onclick = async () => {
       if (tab === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
       const c = await api("chat/conversations", {model: "Codex",
         cwd: tab === "coding" ? cwd : undefined, mode: tab === "coding" ? "coding" : "chat"});
-      await saveCodexSettings(c.id);
+      if (dashboardSurface === "local") await saveCodexSettings(c.id);
       await openChat(c.id); $("#chat-input").focus(); return;
     }
     if (!$("#chat-model").value) { toast("Choose a chat model first.", "bad"); return; }
@@ -1534,13 +1542,14 @@ $("#chat-new").onclick = async () => {
     if (sharedSlotsFull(selected)) {
       $("#chat-status").textContent = "Saved as a cold chat. Park an idle attached chat to free a GPU slot, then activate this chat.";
       toast("Cold chat saved. Park an idle hot chat to activate it.", "good");
-    } else prepareChat(c.id, c.model);
+    } else if (hasDashboardPermission("model-control")) prepareChat(c.id, c.model);
+    else $("#chat-status").textContent = "Conversation saved. Its first message will request the selected model.";
   } catch (e) { toast(e.message, "bad"); }
 };
 $("#chat-delete").onclick = async () => {
   if (!chatId || busyChats.has(chatId) || !confirm("Delete this saved conversation?")) return;
   try {
-    const response = await fetch("/dashboard/api/chat/conversations/" + encodeURIComponent(chatId),
+    const response = await fetch(dashboardApiUrl("chat/conversations/" + encodeURIComponent(chatId)),
       {method: "DELETE", headers: {"Content-Type": "application/json"}, body: "{}"});
     if (!response.ok) throw new Error("delete failed: " + response.status);
     openChatTabs = openChatTabs.filter((id) => id !== chatId); saveChatTabs(); chatId = "";
@@ -1550,7 +1559,7 @@ $("#chat-delete").onclick = async () => {
   } catch (e) { toast(e.message, "bad"); }
 };
 async function streamChatTurn(id, body, onDelta, onProgress) {
-  const response = await fetch("/dashboard/api/chat/conversations/" + encodeURIComponent(id) + "/turn", {
+  const response = await fetch(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/turn"), {
     method: "POST", headers: {"Content-Type": "application/json", "Accept": "text/event-stream"},
     body: JSON.stringify({...body, stream: true})});
   if (!response.ok || !response.body) {
@@ -1848,7 +1857,7 @@ async function refreshCodexApprovals(id) {
       }
     }
     chatBusy = busyChats.has(id);
-    $("#chat-stop").hidden = !chatBusy;
+    $("#chat-stop").hidden = !chatBusy || !hasDashboardPermission("interrupt");
     $("#chat-send").disabled = !codexConnected;
     $("#chat-send").title = chatBusy ? "Steer active turn" : "Send message";
     $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
@@ -1875,7 +1884,7 @@ async function refreshCodexApprovals(id) {
         ((approval.preview && approval.preview.changes) ? "\n" +
           approval.preview.changes.map((change) => change.path + "\n" + (change.diff || "")).join("\n").slice(0, 20000) : "");
       box.append(detail);
-      for (const decision of ["accept", "decline"]) {
+      for (const decision of hasDashboardPermission("approve") ? ["accept", "decline"] : []) {
         const button = document.createElement("button"); button.className = "act"; button.type = "button";
         button.textContent = decision === "accept" ? "Approve once" : "Decline";
         button.onclick = async () => { try { await api("chat/conversations/" + encodeURIComponent(id) +
@@ -2048,8 +2057,8 @@ function activateCodingDocument(doc) {
   $("#coding-image-preview").hidden = true;
   if (doc.kind === "image") {
     const image = $("#coding-image"); image.alt = doc.path;
-    image.src = "/dashboard/api/chat/conversations/" + encodeURIComponent(chatId) +
-      "/workspace/image?path=" + encodeURIComponent(doc.path);
+    image.src = dashboardApiUrl("chat/conversations/" + encodeURIComponent(chatId) +
+      "/workspace/image?path=" + encodeURIComponent(doc.path));
     image.onerror = () => toast("Could not display " + doc.path, "bad");
     $("#coding-image-preview").hidden = false;
     $("#coding-edit").hidden = true; $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
@@ -2060,7 +2069,7 @@ function activateCodingDocument(doc) {
   } else {
     renderCodingPreview(doc.content, doc.kind === "text");
     $("#coding-file-content").hidden = false;
-    $("#coding-edit").hidden = doc.kind !== "text" || doc.truncated;
+    $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.kind !== "text" || doc.truncated;
     $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
   }
 }

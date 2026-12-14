@@ -1,6 +1,17 @@
 // ---------------------------------------------------------------- tabs, forms, refresh
 const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
-const dashboardBase = location.pathname.startsWith("/gpurig") ? "/gpurig" : "/dashboard";
+if (dashboardSurface === "remote") {
+  dashboardTabs.delete("cloud");
+  if (!hasDashboardPermission("transfer-read") && !hasDashboardPermission("transfer-write"))
+    dashboardTabs.delete("upload");
+  const access = $("#access-surface");
+  access.hidden = false;
+  access.textContent = "Remote access · restricted controls";
+  document.body.classList.add("remote-dashboard");
+}
+for (const button of document.querySelectorAll("nav button[data-tab]"))
+  if (!dashboardTabs.has(button.dataset.tab)) button.hidden = true;
+const dashboardBase = location.pathname.startsWith("/gpurig") ? "/gpurig" : dashboardPageBase;
 function tabFromPath() {
   const path = location.pathname.replace(/\/$/, "");
   const name = path.startsWith(dashboardBase + "/") ? path.slice(dashboardBase.length + 1) : "";
@@ -9,8 +20,9 @@ function tabFromPath() {
 let tab = (() => {
   const pathTab = tabFromPath();
   if (pathTab) return pathTab;
-  try { const saved = localStorage.getItem("dash-tab"); return dashboardTabs.has(saved) ? saved : "rig"; }
-  catch (e) { return "rig"; }
+  try { const saved = localStorage.getItem("dash-tab"); return dashboardTabs.has(saved) ? saved :
+    (dashboardTabs.has("rig") ? "rig" : "chat"); }
+  catch (e) { return dashboardTabs.has("rig") ? "rig" : "chat"; }
 })();
 let shownTab = null;
 let forceChatScrollBottom = false;
@@ -20,7 +32,7 @@ function scrollActiveChatToBottom() {
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
 }
 function show(name, navigation = "push") {
-  if (!dashboardTabs.has(name)) return;
+  if (!dashboardTabs.has(name)) name = dashboardTabs.has("rig") ? "rig" : "chat";
   if (document.body?.dataset?.runtimeEnabled === "false" && ["rig", "models", "benchmarks"].includes(name)) name = "cloud";
   if (navigation !== "none") {
     const target = dashboardBase + "/" + name;
@@ -133,6 +145,34 @@ if (document.body?.dataset?.runtimeEnabled === "false") {
     if (button) button.hidden = true;
   }
   if (["rig", "models", "benchmarks"].includes(tab)) tab = "cloud";
+}
+if (dashboardSurface === "remote") {
+  $("#chat-delete").hidden = true;
+  $("#chat-local-access-picker").hidden = true;
+  $("#chat-access-picker").hidden = true;
+  $("#chat-permission-picker").hidden = true;
+  if (!hasDashboardPermission("create")) $("#chat-new").hidden = true;
+  if (!hasDashboardPermission("continue")) $("#chat-form").hidden = true;
+  if (!hasDashboardPermission("transfer-write")) {
+    $("#upload-choose").hidden = true;
+    $("#chat-attach-file").hidden = true;
+    $("#upload-status").textContent = "Remote uploads are disabled.";
+  }
+  if (!hasDashboardPermission("transfer-read")) {
+    $("#chat-transfer-select").hidden = true;
+    $("#chat-use-transfer").hidden = true;
+  }
+  if (!hasDashboardPermission("model-control")) {
+    $("#chat-restore").hidden = true;
+    $("#chat-switch").hidden = true;
+  }
+  if (!hasDashboardPermission("workspace-write")) {
+    $("#coding-edit").hidden = true;
+    $("#coding-save").hidden = true;
+    $("#coding-discard").hidden = true;
+  }
+  if (!hasDashboardPermission("agent-command")) $("#coding-diff").hidden = true;
+  if (!hasDashboardPermission("rig-control")) $("#load-form").hidden = true;
 }
 show(tab, "replace");
 setInterval(() => { if (!document.hidden) refresh(false); }, 2500);
