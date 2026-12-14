@@ -20,10 +20,12 @@ enabled = false
 port = 18844
 tailscale_host = ""
 tailscale_user = ""
-permissions = ["observe"]
+permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
 """
 GRANTS = {"observe", "create", "continue", "interrupt", "approve",
-          "workspace-read", "transfer-read", "transfer-write"}
+          "workspace-read", "workspace-write", "transfer-read", "transfer-write",
+          "transfer-delete", "conversation-delete", "settings", "agent-command",
+          "model-control", "rig-control"}
 
 
 def default_path():
@@ -82,23 +84,33 @@ def configure(cfg):
         DASHBOARD_TRANSFER_ROOT=str(root / "transfers"), GATEWAY_FLEET_DB="",
         GATEWAY_RESTART_ENABLED="0", MOBILE_GATEWAY_PORT=str(cfg["gateway_port"]),
         MOBILE_TAILSCALE_HOST=m["tailscale_host"], MOBILE_TAILSCALE_USER=m["tailscale_user"],
-        MOBILE_PERMISSIONS=",".join(m["permissions"]), MOBILE_TOOL_SERVERS="",
+        MOBILE_PERMISSIONS=",".join(m["permissions"]),
+        REMOTE_GATEWAY_PORT=str(cfg["gateway_port"]),
+        REMOTE_ALLOWED_HOST=m["tailscale_host"], REMOTE_ALLOWED_USER=m["tailscale_user"],
+        REMOTE_IDENTITY_HEADER="Tailscale-User-Login",
+        REMOTE_PERMISSIONS=",".join(m["permissions"]),
+        MOBILE_TOOL_SERVERS=("github_public,google_workspace,local_agents,local_control,"
+                             "private_control,rig_info,rig_search,workspace_git,workspace_read"),
+        REMOTE_TOOL_SERVERS=("github_public,google_workspace,local_agents,local_control,"
+                             "private_control,rig_info,rig_search,workspace_git,workspace_read"),
     )
     if not m["enabled"]:
         os.environ.pop("MOBILE_PROXY_TOKEN", None)
+        os.environ.pop("REMOTE_PROXY_TOKEN", None)
     else:
         try:
-            os.environ["MOBILE_PROXY_TOKEN"] = cfg["mobile_proxy_token_file"].read_text(
-                encoding="ascii").strip()
+            token = cfg["mobile_proxy_token_file"].read_text(encoding="ascii").strip()
+            os.environ["MOBILE_PROXY_TOKEN"] = token
+            os.environ["REMOTE_PROXY_TOKEN"] = token
         except OSError as exc:
             raise ValueError("Cannot read mobile_proxy_token_file") from exc
-    if m["enabled"] and not re.fullmatch(r"[!-~]{32,}", os.getenv("MOBILE_PROXY_TOKEN", "")):
+    if m["enabled"] and not re.fullmatch(r"[!-~]{32,}", os.getenv("REMOTE_PROXY_TOKEN", "")):
         raise ValueError("Provide a random mobile proxy token of at least 32 ASCII characters")
     settings = Settings.from_env()
     settings.validate()
     if not settings.api_keys or any(not re.fullmatch(r"[!-~]{32,}", k) for k in settings.api_keys):
         raise ValueError("Provide a private API key file with random keys of at least 32 ASCII characters")
-    if os.getenv("MOBILE_PROXY_TOKEN") in settings.api_keys:
+    if os.getenv("REMOTE_PROXY_TOKEN") in settings.api_keys:
         raise ValueError("Use distinct API and mobile credentials")
     return settings
 

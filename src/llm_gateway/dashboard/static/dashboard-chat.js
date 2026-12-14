@@ -852,7 +852,7 @@ async function loadUploads() {
       chatFiles = chatFiles.filter((item) => item.id !== file.id); renderPendingChatImages(); await loadUploads();
     };
     row.append(detail, copy, download);
-    if (dashboardSurface === "local") row.append(remove);
+    if (hasDashboardPermission("transfer-delete")) row.append(remove);
     list.append(row);
   }
   if (!uploadedFiles.length) list.textContent = "No uploaded files yet.";
@@ -1254,7 +1254,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   const placement = placementLabel(c);
   $("#chat-placement").textContent = placement;
   $("#chat-placement").hidden = !placement;
-  $("#chat-delete").hidden = dashboardSurface === "remote";
+  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
   $("#chat-toggle-tools").hidden = false;
   const box = $("#chat-messages");
   const live = $("#chat-live");

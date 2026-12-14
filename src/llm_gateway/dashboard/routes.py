@@ -39,7 +39,7 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
                    runtime_enabled: bool = True,
                    surface: str = "local",
                    permissions: set[str] | frozenset[str] = frozenset()) -> str:
-    """Render the shared dashboard shell for a trusted local or restricted remote ingress."""
+    """Render the shared dashboard shell behind an authenticated operator ingress."""
     attrs = {"runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
              "api-base": api_base, "page-base": page_base,
              "permissions": ",".join(sorted(permissions))}

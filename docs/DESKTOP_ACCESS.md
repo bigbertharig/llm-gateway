@@ -7,8 +7,8 @@ installation and Tailscale commands.
 ## What a second Gateway is
 
 ```text
-Pi URL      -> Pi restricted front door      -> Pi Gateway      -> Pi conversations
-Desktop URL -> Desktop restricted front door -> Desktop Gateway -> Desktop conversations
+Pi URL      -> Pi Tailscale operator front door      -> Pi Gateway      -> Pi conversations
+Desktop URL -> Desktop Tailscale operator front door -> Desktop Gateway -> Desktop conversations
 ```
 
 Both machines may join the same tailnet and use the same responsive dashboard.
@@ -71,31 +71,33 @@ enabled = false
 port = 18844
 tailscale_host = ""
 tailscale_user = ""
-permissions = ["observe"]
+permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
 ```
 
 Choose ports not used by another service. `data_dir` owns this installation's
 chat database, transfers and cloud settings. Restart both processes after an
 edit; profiles do not live-reload.
 
-Remote HTTP permissions are explicit. Available values are `observe`, `create`,
-`continue`, `interrupt`, `approve`, `workspace-read`, `transfer-read` and
-`transfer-write`. Start with the smallest useful set. These permissions do not
-silently grant downstream host-control tools.
+Remote HTTP permissions are explicit even though the generated profile enables
+the routine trusted-operator set. Available values are `observe`, `create`,
+`continue`, `interrupt`, `approve`, `workspace-read`, `workspace-write`,
+`transfer-read`, `transfer-write`, `transfer-delete`, `conversation-delete`,
+`settings`, `agent-command`, `model-control`, and `rig-control`. An installation
+with a different threat model can remove entries without changing the LAN surface.
 
 ## Process and ingress boundaries
 
 `profile dashboard` starts the core on `127.0.0.1:gateway_port`.
-`profile mobile` starts the restricted front door on
+`profile mobile` starts the Tailscale operator front door on
 `127.0.0.1:mobile.port`. Both use the same profile and storage. The backend key
 and mobile proxy token are never sent to the browser.
 
-Publish only the restricted port with Tailscale Serve. It verifies the exact
+Publish only the operator port with Tailscale Serve. It verifies the exact
 Host and Tailscale login, applies route-specific permissions, and forwards a
 private authenticated request to the core. Do not Serve the core port, bind
 either process to a LAN address, enable Funnel or use the URL as a secret.
 
-The `mobile` name describes the restricted ingress, not a separate phone app.
+The `mobile` name is retained for compatibility; it is not a separate phone app.
 Phone, laptop and desktop browsers receive the same dashboard assets; viewport
 size changes layout while the profile changes authority.
 
@@ -110,7 +112,7 @@ flow before adding automatic startup.
    reachable. Create the desktop profile and run `check`.
 2. Start `dashboard`; verify `/health`, loopback-only binding, and rejection of
    an unauthenticated backend dashboard request.
-3. Enable the restricted profile with a unique desktop MagicDNS host and exact
+3. Enable the operator profile with a unique desktop MagicDNS host and exact
    operator login. Start `mobile`; publish only its port with Serve.
 4. Open the desktop URL from the desktop and a second approved device. Create a
    synthetic conversation, continue it on the other device, restart both

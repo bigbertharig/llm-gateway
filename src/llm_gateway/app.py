@@ -201,12 +201,19 @@ def create_app(
     @app.middleware("http")
     async def _auth(request: Request, call_next):
         """Bearer keys, when configured. /health stays open for liveness checks."""
+        remote_token = request.headers.get("x-remote-proxy-token")
         mobile_token = request.headers.get("x-mobile-proxy-token")
-        if mobile_token is not None:
-            expected = os.getenv("MOBILE_PROXY_TOKEN", "")
-            if len(expected) < 32 or not hmac.compare_digest(mobile_token, expected):
+        proxy_token = remote_token if remote_token is not None else mobile_token
+        if proxy_token is not None:
+            expected = os.getenv("REMOTE_PROXY_TOKEN", os.getenv("MOBILE_PROXY_TOKEN", ""))
+            if len(expected) < 32 or not hmac.compare_digest(proxy_token, expected):
                 return error_response(403, "invalid mobile proxy identity", "forbidden")
-            if not request.url.path.startswith("/dashboard/api/"):
+            mobile_manager_paths = {
+                "/v1/manager/local-agent-capabilities",
+                "/v1/manager/agent-routes/release",
+            }
+            if (not request.url.path.startswith("/dashboard/api/") and
+                    request.url.path not in mobile_manager_paths):
                 return error_response(403, "mobile proxy cannot use this API", "forbidden")
             request.state.surface = "mobile"
         else:

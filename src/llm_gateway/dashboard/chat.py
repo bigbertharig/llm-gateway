@@ -2334,10 +2334,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             if handoff:
                 messages[-1]["content"] = handoff + current
         tool_parent_route = f"gpu-rig/{prepared['route']}" if model in SHARED_PROFILES else f"gpu-rig/{model}"
-        control = ({"local_control"} if surface == "local" and conversation["local_access"] in ("local", "full")
-                   else set())
-        if surface == "local" and conversation["local_access"] == "full":
-            control.add("private_control")
+        control = dashboard_mcp_servers.surface_control_servers(
+            surface, conversation["local_access"])
         try:
             if conversation['mode'] == 'coding':
                 tools, dispatch = await asyncio.to_thread(

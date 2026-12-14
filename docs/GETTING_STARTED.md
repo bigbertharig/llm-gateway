@@ -43,7 +43,7 @@ py -3.11 -m venv .venv
 
 - `%LOCALAPPDATA%\llm-gateway\desktop.toml` — non-secret settings;
 - `desktop.keys` — the private key used between front doors and Gateway;
-- `mobile-proxy.key` — a distinct private token for the restricted front door.
+- `mobile-proxy.key` — a distinct private token for the Tailscale front door.
 
 Existing files are never overwritten. Relative paths in the TOML file resolve
 beside it. The default profile is cloud-only, stores its state under
@@ -69,6 +69,11 @@ path; the Pi's certificate-authenticated LAN proxy is a separate site example.
 
 ## Add the private Tailscale dashboard
 
+Tailscale is the supported remote-ingress adapter. The application boundary is
+transport-neutral; see [Remote operator ingress](REMOTE_INGRESS.md) and the
+not-yet-developed [WireGuard adapter](REMOTE_INGRESS_WIREGUARD.md) before
+designing another deployment.
+
 Install Tailscale on the desktop, join the intended tailnet, approve the device
 and confirm its unique MagicDNS name. Keep Funnel, subnet routing, exit-node
 advertising and Tailscale SSH off unless a separate design explicitly needs
@@ -80,11 +85,11 @@ enabled = true
 port = 18844
 tailscale_host = "your-desktop.your-tailnet.ts.net"
 tailscale_user = "your-login@example.com"
-permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read"]
+permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
 ```
 
 The host has no scheme, port or path. The login must exactly match the identity
-Tailscale Serve supplies. Run `check` again. Then start the core and restricted
+Tailscale Serve supplies. Run `check` again. Then start the core and operator
 front door in separate PowerShell windows:
 
 ```powershell
@@ -92,7 +97,7 @@ front door in separate PowerShell windows:
 .\.venv\Scripts\python.exe -m llm_gateway.profile mobile
 ```
 
-Both bind to `127.0.0.1`. Publish only the restricted listener:
+Both bind to `127.0.0.1`. Publish only the operator listener:
 
 ```powershell
 tailscale serve --bg http://127.0.0.1:18844

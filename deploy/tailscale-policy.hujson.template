@@ -1,4 +1,4 @@
-// Second stage for the dedicated mobile tailnet, after the mobile listener works.
+// Second stage for the dedicated operator tailnet, after the loopback listener works.
 // Replace the synthetic identities. Review all existing grants and ACLs first.
 // A broad existing ACL still grants access even if these grants are narrow.
 {

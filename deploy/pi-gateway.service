@@ -33,7 +33,7 @@ Environment=CODEX_SEARCH_MCP_SCRIPT=/home/bryan/llm-harness/mcp_servers/rig_sear
 Environment=CODEX_SEARCH_MCP_ENDPOINT=http://127.0.0.1:8888
 Environment=CODEX_SEARCH_MCP_ENV_FILE=/home/bryan/llm-harness/.env
 Environment=RIG_SEARCH_ALLOW_DIRECT_EGRESS=1
-# Optional mobile proxy token and mobile tool policy. Local behavior is unchanged when absent.
+# Optional Tailscale front-door token and operator tool policy. Local behavior is unchanged when absent.
 EnvironmentFile=-/etc/llm-gateway/mobile/environment
 # Optional private connector settings. No OAuth token or API key is put in this unit.
 EnvironmentFile=-/etc/llm-gateway/cloud/environment

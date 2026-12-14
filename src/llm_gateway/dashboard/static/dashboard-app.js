@@ -6,7 +6,7 @@ if (dashboardSurface === "remote") {
     dashboardTabs.delete("upload");
   const access = $("#access-surface");
   access.hidden = false;
-  access.textContent = "Remote access · restricted controls";
+  access.textContent = "Remote operator access · Tailscale";
   document.body.classList.add("remote-dashboard");
 }
 for (const button of document.querySelectorAll("nav button[data-tab]"))
@@ -150,10 +150,10 @@ if (document.body?.dataset?.runtimeEnabled === "false") {
   if (["rig", "models", "benchmarks"].includes(tab)) tab = "cloud";
 }
 if (dashboardSurface === "remote") {
-  $("#chat-delete").hidden = true;
-  $("#chat-local-access-picker").hidden = true;
-  $("#chat-access-picker").hidden = true;
-  $("#chat-permission-picker").hidden = true;
+  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
+  $("#chat-local-access-picker").hidden = !hasDashboardPermission("settings");
+  $("#chat-access-picker").hidden = !hasDashboardPermission("settings");
+  $("#chat-permission-picker").hidden = !hasDashboardPermission("settings");
   if (!hasDashboardPermission("create")) $("#chat-new").hidden = true;
   if (!hasDashboardPermission("continue")) $("#chat-form").hidden = true;
   if (!hasDashboardPermission("transfer-write")) {
