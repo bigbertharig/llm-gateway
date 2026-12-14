@@ -2,7 +2,18 @@
 
 **Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
 
-> Start here. Prove an isolated cloud-only Gateway installation on the desktop, with a disposable registered workspace, saved conversation and restart. Record allowed and denied operations in the Benchmarking results mount. Keep the current Pi dashboard available throughout.
+## Project 3 ? Prepared, activation deferred
+
+Commit 8350c34 added the per-user launcher, configuration checks and optional
+authenticated mobile routing. Keep the existing Pi dashboard available.
+The GPU experiments exercised the Pi route only. They did not validate an
+independent desktop deployment or enable a second Tailscale address.
+
+Next run the local profile check below, then verify a cloud-only conversation
+survives restart with separate storage. Confirm isolation of workspaces,
+credentials and listener ports. Record successful and denied requests before
+opting into mobile access. Review [access security](REMOTE_ACCESS_SECURITY.md)
+and [activation checks](TAILSCALE_ACTIVATION_PREP.md) for each user and host.
 
 ## Per-user launch profile
 

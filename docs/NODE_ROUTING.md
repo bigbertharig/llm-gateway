@@ -2,7 +2,25 @@
 
 **Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
 
-> Start here. Inspect the current Pi node contracts and Gateway registry. Prove selection, expiration and recovery with two simulated control connections offering the same model. Save the fixtures and command receipts in the Benchmarking results mount before using live hardware.
+## Project 2 ? Current decision
+
+Cloud-parent delegation worked on one published 27B profile through Harness
+MCP. Both code fixes in the first live run were correct, but a successful
+transport receipt also contained a contradictory log answer. The follow-up
+returned a valid JSON configuration and Python expression. Check requested
+content independently of route success. The Qwen4 comparison ran on a
+benchmark endpoint. Do not advertise it as a qualified live child.
+
+Gateway imported Harness's optional tool-free `result_format` in ab21ba9.
+[Harness owns validation](https://github.com/bigbertharig/llm-harness/blob/main/docs/HARNESS_FRAMEWORK.md).
+[Benchmarking owns the comparisons](https://github.com/bigbertharig/benchmarking/tree/master/results/runtime_experiments/worker_contract_20261213).
+Keep routing defaults unchanged. Select only eligible offers. An incompatible
+rig mode is a capacity conflict and must not trigger forced eviction.
+
+Next use two simulated control connections offering the same model. Expire
+one offer during a request, replace an instance on the same port and verify
+affinity, cancellation, retry ownership and one final receipt. Repeat on
+the second physical node after identity and preflight checks.
 
 ## Baseline and boundaries
 

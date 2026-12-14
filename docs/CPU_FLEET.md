@@ -2,6 +2,28 @@
 
 **Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
 
+## Project 4 ? Two distinct CPU workloads
+
+For independent jobs use the scheduler and the measured fixture policy
+below. For cooperative inference, Benchmarking now has a
+[capacity probe](https://github.com/bigbertharig/benchmarking/tree/master/tools/opt07/fit),
+[Carillon collective experiment](https://github.com/bigbertharig/benchmarking/tree/master/tools/opt07/ring)
+and [Qwen2.5-Coder 14B layer pipeline](https://github.com/bigbertharig/benchmarking/tree/master/tools/opt07/pipeline).
+The pipeline supports a selected roster and multi-turn lab chat. Per-board
+memory remains separate. Neither summed RAM nor a successful residency
+probe guarantees decode speed or a production offer.
+
+The spare-card tooling now includes [image construction](../tools/build_orange_image.py),
+[simulation](../tools/orange_image/simulate.sh) and a routable IPv4 wait
+during link negotiation. Verify identity, link, reservations and fresh
+temperatures for every physical deployment. Historical rosters and exclusions
+below describe their own runs. Never infer current eligibility from them.
+
+Next compare pipeline, collective and single-host controls on matched work
+when hardware permits. Report actual CPU clocks, warm-up, memory, transfer
+time, decode rate and thermal exclusions. Keep the single-host memory domain
+distinct from distributed ranks.
+
 Work from the Pi Gateway checkout. This brief owns fleet operating decisions. Check [scheduler bring-up](FLEET_SCHEDULER_BRINGUP_20261202.md), active claims and board health. Benchmarking owns comparisons. Keep large evidence on the mounted drive and preserve unrelated leases. Worker images stay outside Git.
 
 ## Operating decision · December 13, 2026
