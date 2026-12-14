@@ -1,120 +1,143 @@
-# Standalone desktop Gateway and private mobile access
+# Independent desktop Gateway
 
-**Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
+This guide explains the isolation and acceptance requirements for a second
+Gateway. Follow [Getting started](GETTING_STARTED.md) for the copyable Windows
+installation and Tailscale commands.
 
-## Project 3 · Shared dashboard implemented, desktop activation deferred
+## What a second Gateway is
 
-Commit 8350c34 added the per-user launcher, configuration checks and optional
-authenticated remote routing. The local and Tailscale front doors now serve the
-same responsive dashboard assets. The remote proxy supplies its API base and
-permissions to that shared application and continues to enforce every allowed
-operation server-side. Keep the existing Pi dashboard available.
-The GPU experiments exercised the Pi route only. They did not validate an
-independent desktop deployment or enable a second Tailscale address.
+```text
+Pi URL      -> Pi restricted front door      -> Pi Gateway      -> Pi conversations
+Desktop URL -> Desktop restricted front door -> Desktop Gateway -> Desktop conversations
+```
 
-Next run the local profile check below, then verify a cloud-only conversation
-survives restart with separate storage. Confirm isolation of workspaces,
-credentials and listener ports. Record successful and denied requests before
-opting into mobile access. Review [access security](REMOTE_ACCESS_SECURITY.md)
-and [activation checks](TAILSCALE_ACTIVATION_PREP.md) for each user and host.
+Both machines may join the same tailnet and use the same responsive dashboard.
+They have different MagicDNS names and HTTPS URLs. They do not share profile
+files, API keys, proxy tokens, ports, databases, cloud credentials or saved
+conversation histories. A laptop or phone chooses which Gateway to open; a
+conversation remains continuous on every device opening its owning Gateway.
 
-## Per-user launch profile
+This is intentionally not an active/active cluster. Independent stores keep a
+failure, upgrade or credential problem on one host from breaking the other.
 
-Use a separate installation for each host. Existing Pi services keep their
-environment-based launchers. The profile launcher does not enroll devices,
-install services, alter grants or publish listeners.
+## Deployment choices
 
-### Prepare a profile
+The profile exposes two internal modes that cover three useful products:
 
-Use Python 3.11+ in the Gateway environment. In a Windows source checkout run
+| Desired desktop | Setting | Provider setup |
+|---|---|---|
+| Cloud chat/coding and remote workspace | `mode = "cloud"` | Add desired cloud accounts; no Orchestration settings |
+| Local-model control only | `mode = "integrated"` | Configure Orchestration; leave cloud accounts empty |
+| Local and cloud models together | `mode = "integrated"` | Configure Orchestration and cloud accounts |
+
+Cloud mode explicitly clears inherited Orchestration variables. Integrated mode
+does not embed a controller: it connects to one separately deployed
+Orchestration authority. An unavailable authority disables local routes without
+preventing configured cloud workflows.
+
+## Profile contents
+
+Run:
 
 ```powershell
-$env:PYTHONPATH = 'src'
 .\.venv\Scripts\python.exe -m llm_gateway.profile init
 .\.venv\Scripts\python.exe -m llm_gateway.profile check
 ```
 
-The first command creates a template once. The second verifies startup
-requirements without opening a socket. It will stop until keys are provisioned.
-On Windows the file is `%LOCALAPPDATA%\llm-gateway\desktop.toml`. On Linux it is
-`$XDG_CONFIG_HOME/llm-gateway/desktop.toml` or `~/.config/llm-gateway/desktop.toml`.
-Use `--config PATH` after any action to override `GATEWAY_PROFILE` and the default.
-Use a separate directory for each profile. Relative paths resolve beside the file.
-Assign unique ports and storage paths when running multiple instances. Restart both
-processes to apply edits. There is no live reload.
+On Windows the default directory is `%LOCALAPPDATA%\llm-gateway`; on Linux it is
+`$XDG_CONFIG_HOME/llm-gateway` or `~/.config/llm-gateway`. `init` creates:
 
-- `gateway_port` defaults to 18080, leaving 8080 free for a Pi tunnel.
-  `data_dir` holds chat, transfers and cloud settings. Choose a volume with space
-  before starting. Other installed tools may still use their own user directories.
-- `api_keys_file` points to a private file with one random bearer key per line
-  (32 or more printable non-space ASCII characters). Restrict access to the
-  service user. Keep all credentials out of TOML, shell history and Git.
-- `mode = "cloud"` clears inherited orchestration settings. For `integrated`
-  supply ORCHESTRATION_URL, ORCHESTRATION_CONTROL_TOKEN, ORCHESTRATION_NODE_ID
-  and GATEWAY_RUNTIME_NODES through the existing runtime configuration.
-  Profiles disable fleet DB integration, restart and mobile tool servers.
-- `[mobile]` defaults to disabled, port 18844, and only `observe`.
-  Optional permissions are create, continue, interrupt, approve, workspace-read,
-  transfer-read and transfer-write. Start with observe alone.
+- `desktop.toml`, containing non-secret mode, path, port and policy settings;
+- `desktop.keys`, containing a generated backend bearer key;
+- `mobile-proxy.key`, containing a distinct generated front-door token.
 
-The configuration section retains the `mobile` name for the restricted
-Tailscale front door. It serves the same dashboard application as local access;
-viewport size changes layout while this permission list changes authority.
+The directory and secret files are restricted where the operating system
+supports POSIX modes. Apply an appropriate user-only ACL on Windows and ensure
+the account running both processes can read them. Initialization fails rather
+than overwriting any existing file. Use `--config PATH` after an action for a
+non-default profile. Relative paths resolve beside the TOML file.
 
-### Local acceptance and activation
+The generated profile contains:
 
-1. Run `check`, then `dashboard` with the same profile. Both listeners bind only
-   to 127.0.0.1. Confirm /health and require a bearer key for /dashboard/.
-   Use a local authenticated client or a trusted local proxy that injects the
-   bearer header. A plain browser request without that header returns 401.
-2. For mobile, use a trusted single-user host. Local processes can supply identity
-   headers to the loopback listener. Set `enabled = true`, `tailscale_host` to
-   this device's exact DNS name without scheme or path, and `tailscale_user` to
-   one exact user login. Provide both processes the same fresh MOBILE_PROXY_TOKEN
-   through a protected environment, distinct from every bearer key and unique to
-   this installation (same minimum length). Restart dashboard, then run `mobile`
-   in a second process. The proxy uses the first key in the file and the proxy
-   token for its fixed loopback destination. Verify ownership of the selected
-   ports first. Stop mobile before stopping the core or changing ports.
-3. Review [security boundaries](REMOTE_ACCESS_SECURITY.md) and the
-   [rollout checks](TAILSCALE_ACTIVATION_PREP.md) independently for this node.
-   Use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
-   for the mobile port only. Keep Funnel off. Check grants, authorized phone
-   access at /mobile/, denial from a second identity, blocked writes and device
-   revocation. Keep the Pi dashboard and local administrative port separate.
-4. To roll back, remove this node's Serve mapping and grant, stop mobile,
-   disable it in TOML, remove its token and restart the dashboard.
+```toml
+mode = "cloud"
+gateway_port = 18080
+data_dir = "desktop-data"
+api_keys_file = "desktop.keys"
+mobile_proxy_token_file = "mobile-proxy.key"
 
-Native Windows coverage currently includes the authenticated conversation list
-and permission checks. Google Workspace and service restart require POSIX.
-Cloud credential writes and attachment handling still need Windows validation.
-Keep private host inventories, login details and recovery instructions outside Git.
+[mobile]
+enabled = false
+port = 18844
+tailscale_host = ""
+tailscale_user = ""
+permissions = ["observe"]
+```
 
-## Scope and starting evidence
+Choose ports not used by another service. `data_dir` owns this installation's
+chat database, transfers and cloud settings. Restart both processes after an
+edit; profiles do not live-reload.
 
-Gateway owns the desktop instance, accounts, private mobile listener, network policy and approvals. Harness is optional for tools and durable execution. No local Orchestration endpoint is required for this product. Desktop SSH to the Pi was recovered. Previous Pi dashboard tests establish a pattern. Independent desktop installation and cellular acceptance remain open. Keep the Pi dashboard available during verification. The GPU campaign (`campaigns/20261213-pool/README.md`) tested native clients only. Desktop reconnect and session recovery need separate evidence.
+Remote HTTP permissions are explicit. Available values are `observe`, `create`,
+`continue`, `interrupt`, `approve`, `workspace-read`, `transfer-read` and
+`transfer-write`. Start with the smallest useful set. These permissions do not
+silently grant downstream host-control tools.
 
-Read Gateway docs/STANDALONE.md, docs/MOBILE_DASHBOARD.md, docs/REMOTE_ACCESS_SECURITY.md and docs/DASHBOARD.md. Check Harness docs/REMOTE_SESSIONS_DESIGN.md for replay semantics. Use a separate profile and checkout from [routing](NODE_ROUTING.md). Inventory existing listeners and deployments before selecting local ports.
+## Process and ingress boundaries
 
-## Acceptance sequence
+`profile dashboard` starts the core on `127.0.0.1:gateway_port`.
+`profile mobile` starts the restricted front door on
+`127.0.0.1:mobile.port`. Both use the same profile and storage. The backend key
+and mobile proxy token are never sent to the browser.
 
-| ID | Test | Evidence to keep |
-|---|---|---|
-| D1 | Compare native Windows and WSL startup, path mapping and service lifetime. Install with GATEWAY_MODE=cloud and no rig dependency. | Record chosen runtime and why. Prove startup and ordinary cloud chat with Pi endpoint unavailable. Close terminals and reconnect. |
-| D2 | Add one supported provider and coding integration using separate protected credentials. Register only a scratch project. | A synthetic coding turn reads, edits and transfers allowed files. Outside paths, links escaping the workspace and disabled grants are refused. Confirm the exact content sent to providers. |
-| D3 | Configure a distinct desktop identity and private HTTPS address. Bind the restricted listener to loopback, with a fresh proxy token. | Private Tailscale Serve works from the intended phone. Wrong identity, host, origin, expired proxy proof and missing operation permission fail. Review effective access including broad grants. |
-| D4 | Run phone and desktop views together. Disconnect mid-turn, switch Wi-Fi to cellular, reconnect and steer an accepted task. | Exactly one saved reply. Transcript order and pending approvals survive reconnect. Verify separate grants for viewing, file transfer, writes, tools and host control. |
-| D5 | Restart desktop Gateway, sleep/wake and test a broken update in isolation. Simulate loss of each endpoint independently. | The other dashboard stays available. Recover saved sessions and pending decisions or report unavailable explicitly. Prove a local recovery and rollback path while physically present. |
+Publish only the restricted port with Tailscale Serve. It verifies the exact
+Host and Tailscale login, applies route-specific permissions, and forwards a
+private authenticated request to the core. Do not Serve the core port, bind
+either process to a LAN address, enable Funnel or use the URL as a secret.
 
-Keep public ingress, raw backend ports, subnet routing and broad drive grants outside this design. Reuse the Pi pattern with new instance credentials. Preserve an intentional local recovery path. Capture sanitized service versions, startup logs, operation matrix and rollback proof. Record unsupported or skipped checks. No secrets, real provider transcripts or personal files in receipts.
+The `mobile` name describes the restricted ingress, not a separate phone app.
+Phone, laptop and desktop browsers receive the same dashboard assets; viewport
+size changes layout while the profile changes authority.
 
-## Home cloud backlog
+The source-profile commands are suitable for foreground acceptance. A durable
+Windows deployment still needs an operator-owned service wrapper and protected
+account with an intentional update and rollback procedure. Prove the foreground
+flow before adding automatic startup.
 
-Measure before buying. These tasks can proceed independently of D1-D5.
+## Desktop acceptance sequence
 
-1. Inventory Pi USB storage, existing switches, VLAN boundaries, actual link speeds and model staging times. Compare local NVMe, existing shared reads and a candidate NAS with the same data and cold/warm cache. Separate same-switch transfers from routed and internet traffic. Use fleet storage evidence (`project/results/fleet/20261213-overnight/report/followups.md`).
-2. Trial independent NAS shares for hot staging, active projects and bulk archives. Verify permissions, database semantics, offline backup and an actual restore. Keep storage separate from job dispatch. Consider TrueNAS or Unraid after measuring requirements.
-3. Benchmark 1/2.5/10 GbE only where devices support it. Verify isolation between controllers, GPU/worker networks, household devices and permitted NAS access. Preserve the standardized CPU pod. Record rack, cooling and UPS needs separately from throughput.
-4. Pilot one application at a time with a restart and recovery drill. Candidates include private files, Jellyfin, Immich, Home Assistant, local cameras, MQTT, Zigbee/Thread coordination, Git and app hosting. Keep each application's data independently recoverable.
+1. Inventory occupied ports and confirm the Pi Gateway remains independently
+   reachable. Create the desktop profile and run `check`.
+2. Start `dashboard`; verify `/health`, loopback-only binding, and rejection of
+   an unauthenticated backend dashboard request.
+3. Enable the restricted profile with a unique desktop MagicDNS host and exact
+   operator login. Start `mobile`; publish only its port with Serve.
+4. Open the desktop URL from the desktop and a second approved device. Create a
+   synthetic conversation, continue it on the other device, restart both
+   processes and verify recovery.
+5. Prove denial for a second identity, direct backend ports, disabled operations
+   and a removed tailnet device. Verify the Pi URL and its conversations are
+   unchanged.
+6. Test sleep/wake, a failed update and local rollback before making the desktop
+   the only way to reach important work.
 
-For design comparisons, review OpenClaw remote access, Hermes memory, NanoClaw isolation and ZeroClaw deployment. Verify actual permissions and licenses before reuse. Desktop handoff (`project/sources/04_DESKTOP_GATEWAY_REMOTE_ACCESS.md`) / Home infrastructure (`project/sources/05_HOME_CLOUD_INFRASTRUCTURE.md`) / Reference catalog (`project/sources/07_EXTERNAL_PROJECT_REFERENCES.md`).
+For an integrated profile, add a separate acceptance pass: confirm exact
+Orchestration identity and runtime routing, exercise one load/inference/release,
+then take Orchestration offline and confirm local routes report unavailable
+while cloud conversations remain usable.
+
+Keep sanitized versions, operation results and rollback proof. Never store real
+tokens, provider transcripts, personal files, host inventories or recovery
+details in repository evidence.
+
+## Recovery
+
+If remote access behaves unexpectedly, remove the desktop's Serve mapping or
+tailnet grant first. Stop `mobile`, leaving the core data untouched. Restore the
+last reviewed profile or code, run `check`, and validate locally before
+republishing. A desktop rollback must not change the Pi's Serve mapping, grants,
+credentials or services.
+
+Continue with [Tailscale activation](TAILSCALE_ACTIVATION_PREP.md), the
+[remote security model](REMOTE_ACCESS_SECURITY.md), [standalone behavior](STANDALONE.md)
+and [local runtime requests](MANAGER.md).

@@ -38,13 +38,15 @@ its tool/engine implementation and run journal. The Planned
 defines ordered events and terminal receipts; Gateway is one consumer and keeps its own
 conversation projection. Generic engine substitution is not yet a deployed capability.
 
-## Standalone cloud coding (Planned)
+## Standalone cloud coding
 
-Cloud dashboard/conversations must start without Rig Manager, local model files or a sibling
-checkout. Today `app.py` mounts those routes only when Manager is enabled. Split the services,
-background tasks and UI capability state before calling standalone startup supported.
+Standalone startup is supported. A `mode = "cloud"` per-user profile clears
+inherited Orchestration settings and starts the dashboard, conversations, cloud
+accounts and coding/chat surfaces without Rig Manager, local model files or a
+sibling checkout. Runtime views report unavailable rather than preventing cloud
+use. Follow [Getting started](GETTING_STARTED.md).
 
-Acceptance uses a fake cloud provider and declared tool installation to exercise authenticated
-coding, streaming, cancellation, restart and unavailable optional integrations. Account login
-and live provider trials are separate deployment evidence. Track the remaining work in
-[implementation status](../README.md#implementation-status).
+Installed-package acceptance uses a fake cloud provider and declared tool
+installation to exercise authenticated coding, streaming, cancellation,
+restart, packaged assets and unavailable optional integrations. Live provider
+login and each host's Tailscale rollout remain separate deployment acceptance.

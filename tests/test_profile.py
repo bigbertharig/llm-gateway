@@ -20,18 +20,27 @@ def config(tmp_path, monkeypatch):
 
 
 def test_init_and_checks(config, capsys):
+    generated_key = (config.parent / "desktop.keys").read_text().strip()
+    generated_mobile_key = (config.parent / "mobile-proxy.key").read_text().strip()
+    assert len(generated_key) >= 32 and not any(c.isspace() for c in generated_key)
+    assert len(generated_mobile_key) >= 32 and generated_mobile_key != generated_key
+    profile.main(["check"])
     with pytest.raises(SystemExit):
         profile.main(["init"])
-    with pytest.raises(SystemExit):
-        profile.main(["check"])
-    (config.parent / "desktop.keys").write_text("k" * 48)
     os.environ.update(MOBILE_PROXY_TOKEN="x" * 48, ORCHESTRATION_URL="invalid")
     profile.main(["check"])
     assert "MOBILE_PROXY_TOKEN" not in os.environ
     assert "ORCHESTRATION_URL" not in os.environ
-    assert "k" * 48 not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert generated_key not in output and generated_mobile_key not in output
     with pytest.raises(SystemExit):
         profile.main(["mobile"])
+
+
+def test_profile_created_before_mobile_token_file_remains_readable(config):
+    config.write_text(profile.TEMPLATE.replace('mobile_proxy_token_file = "mobile-proxy.key"\n', ""))
+    cfg = profile.load_profile(config)
+    assert cfg["mobile_proxy_token_file"] == config.parent / "mobile-proxy.key"
 
 
 @pytest.mark.parametrize("old,new", [
@@ -54,10 +63,8 @@ def test_second_gateway(config):
     (config.parent / "desktop.keys").write_text("k" * 48)
     cfg = profile.load_profile(config)
     os.environ.pop("MOBILE_PROXY_TOKEN", None)
-    with pytest.raises(ValueError):
-        profile.configure(cfg)
-    os.environ["MOBILE_PROXY_TOKEN"] = "x" * 48
     settings = profile.configure(cfg)
+    assert os.environ["MOBILE_PROXY_TOKEN"] == (config.parent / "mobile-proxy.key").read_text().strip()
     assert settings.port == 19081 and settings.bind == "127.0.0.1"
     assert not settings.runtime_enabled
     assert cfg["data_dir"] == config.parent / "desktop-data"
@@ -71,6 +78,6 @@ def test_second_gateway(config):
             assert phone.get("/mobile/api/conversations").status_code == 403
             response = phone.get("/mobile/api/conversations", headers=identity)
             assert response.status_code == 200
-            assert "k" * 48 not in response.text and "x" * 48 not in response.text
+            assert "k" * 48 not in response.text
             denied = phone.post("/mobile/api/transfers", headers=identity, json={})
             assert denied.status_code == 403 and denied.json()["permission"] == "transfer-write"

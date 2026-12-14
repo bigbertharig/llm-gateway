@@ -1,6 +1,13 @@
 # Remote dashboard security model
 
-This guide describes the trust boundaries and reusable security rules for remote phone access. Keep deployment-specific identities, device IDs, addresses, certificates, and recovery details in private operations notes. Follow the [rollout runbook](MOBILE_DASHBOARD.md) to configure the phone path; see [local dashboard access](LOCAL_DASHBOARD_ACCESS.md) for the separate LAN path and the synthetic [443 grant](../deploy/tailscale-policy.hujson.template) policy. Begin with an empty grant and ACL list, as described below.
+This guide describes the reusable trust boundaries for restricted Tailscale
+access from a phone, laptop or desktop. Keep deployment-specific identities,
+device IDs, addresses, certificates, and recovery details in private operations
+notes. New installations should begin with [Getting started](GETTING_STARTED.md)
+and [Tailscale activation](TAILSCALE_ACTIVATION_PREP.md). The Pi's
+[local dashboard](LOCAL_DASHBOARD_ACCESS.md) and synthetic
+[443 grant](../deploy/tailscale-policy.hujson.template) are one site-specific
+example. Begin with an empty grant and ACL list.
 
 ## Traffic and authority
 
@@ -13,7 +20,14 @@ approved device -- Tailscale identity + 443 grant --> Pi Tailscale Serve (HTTPS)
 trusted LAN browser -- client certificate --> separate LAN proxy --> full local dashboard
 ```
 
-Only the Pi joins the tailnet as a service node. The phone joins as an approved user device. The GPU host and worker subnet stay off the tailnet. Serve makes the mobile listener available *inside* the tailnet; Funnel, router port forwarding, exit-node use, subnet routing, and Tailscale SSH are not part of this design. The Pi's host firewall retains its existing LAN and isolated-worker allowances, defaults to drop on forwarding, and has no Tailscale-to-rig transit rule. Preserve any pre-existing forwarding required by the local rig network; do not assume it can simply be disabled.
+Each Gateway host joins the tailnet as its own service node. Client phones and
+laptops join as approved user devices. In the Pi deployment, the GPU host and
+worker subnet stay off the tailnet. Serve makes each restricted listener
+available *inside* the tailnet; Funnel, router port forwarding, exit-node use,
+subnet routing, and Tailscale SSH are not part of this design. The Pi's host
+firewall retains its existing LAN and isolated-worker allowances, defaults to
+drop on forwarding, and has no Tailscale-to-rig transit rule. A standalone
+desktop has no reason to reproduce those Pi routes.
 
 Tailscale membership is the first gate. Start with no broad ACLs and no grant, validate denials, then add only the operator-to-Pi-tag TCP 443 grant. Review the complete effective policy before either step: a second broad ACL or grant can defeat a narrow-looking example. Enable device approval, enroll the Pi and phone separately, and test loss/revocation of a phone. A MagicDNS/Serve URL is a route, not an authorization secret.
 
@@ -26,7 +40,12 @@ The LAN and Tailscale front doors have separate ingress and policy while sharing
 1. Keep the existing LAN route healthy. Inspect its listener, certificate authentication, firewall, and SSH recovery path.
 2. Create a dedicated tailnet or audit every existing policy entry. Replace any default allow-all ACL with an initial deny policy and test both positive and negative assertions. Keep real account and tag owners in a private policy copy.
 3. Enroll only the Pi service node and the approved phone. Keep the GPU host and workers off the tailnet; confirm no advertised route, exit node, Tailscale SSH, or Funnel.
-4. Install the mobile service on loopback. In a protected host environment file, set `MOBILE_TAILSCALE_USER`, `MOBILE_TAILSCALE_HOST`, and a fresh `MOBILE_PROXY_TOKEN` of at least 32 random characters. Give the mobile service and gateway only the file access they need. Do not log or commit values.
+4. Install the restricted service on loopback. A per-user profile stores the
+   exact host/login in TOML and generates its proxy token in a separate private
+   file. A service-based deployment may instead provide
+   `MOBILE_TAILSCALE_USER`, `MOBILE_TAILSCALE_HOST`, and a fresh
+   `MOBILE_PROXY_TOKEN` through a protected environment. Give both processes
+   only the file access they need. Do not log or commit secret values.
 5. Configure Serve HTTPS 443 to the loopback mobile listener. Confirm its reported URL and tailnet-only mode. Apply the narrow 443 policy and validate that the phone can reach `/mobile/` over cellular.
 6. Verify that direct SSH, NFS, manager, gateway, and rig routes remain denied from the phone. Verify that the LAN certificate dashboard, local SSH, rig control, worker mounts, and heartbeats still work. Exercise wrong identity, Host, Origin, disabled permissions, and device removal. Confirm one phone turn appears in the same conversation locally and survives a disconnect.
 

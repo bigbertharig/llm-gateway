@@ -1,6 +1,10 @@
 # Standalone Gateway
 
-For an independent installation use [a local user profile](DESKTOP_ACCESS.md).
+For an independent installation begin with [Getting started](GETTING_STARTED.md)
+and use [a local user profile](DESKTOP_ACCESS.md). `cloud` mode provides the
+standalone cloud workspace. `integrated` mode can be local-model-only when no
+cloud account is configured, or combined local and cloud when accounts are
+configured.
 The Pi service units and rollout scripts describe an existing deployment
 with site-specific account, storage and networking assumptions. Keep those
 out of a fresh install. For managed routing set a unique local node ID and

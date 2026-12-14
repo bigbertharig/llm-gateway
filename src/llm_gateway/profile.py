@@ -2,6 +2,7 @@
 import argparse
 import os
 import re
+import secrets
 import tomllib
 from pathlib import Path
 
@@ -12,6 +13,7 @@ mode = "cloud"
 gateway_port = 18080
 data_dir = "desktop-data"
 api_keys_file = "desktop.keys"
+mobile_proxy_token_file = "mobile-proxy.key"
 
 [mobile]
 enabled = false
@@ -34,6 +36,8 @@ def default_path():
 def load_profile(path):
     with path.open("rb") as stream:
         cfg = tomllib.load(stream)
+    # Profiles created before the private token file was added remain readable.
+    cfg.setdefault("mobile_proxy_token_file", "mobile-proxy.key")
     defaults = tomllib.loads(TEMPLATE)
     mobile = cfg.get("mobile")
     if (cfg.keys() != defaults.keys() or not isinstance(mobile, dict)
@@ -44,7 +48,7 @@ def load_profile(path):
         raise ValueError("Choose distinct ports from 1 through 65535")
     if cfg["mode"] not in ("cloud", "integrated") or type(mobile["enabled"]) is not bool:
         raise ValueError("Expected cloud or integrated mode and boolean mobile.enabled")
-    for field in ("data_dir", "api_keys_file"):
+    for field in ("data_dir", "api_keys_file", "mobile_proxy_token_file"):
         value = cfg[field]
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Expected a path for " + field)
@@ -82,8 +86,14 @@ def configure(cfg):
     )
     if not m["enabled"]:
         os.environ.pop("MOBILE_PROXY_TOKEN", None)
-    elif not re.fullmatch(r"[!-~]{32,}", os.getenv("MOBILE_PROXY_TOKEN", "")):
-        raise ValueError("Set a separate random MOBILE_PROXY_TOKEN of at least 32 ASCII characters")
+    else:
+        try:
+            os.environ["MOBILE_PROXY_TOKEN"] = cfg["mobile_proxy_token_file"].read_text(
+                encoding="ascii").strip()
+        except OSError as exc:
+            raise ValueError("Cannot read mobile_proxy_token_file") from exc
+    if m["enabled"] and not re.fullmatch(r"[!-~]{32,}", os.getenv("MOBILE_PROXY_TOKEN", "")):
+        raise ValueError("Provide a random mobile proxy token of at least 32 ASCII characters")
     settings = Settings.from_env()
     settings.validate()
     if not settings.api_keys or any(not re.fullmatch(r"[!-~]{32,}", k) for k in settings.api_keys):
@@ -102,9 +112,23 @@ def main(argv=None):
     try:
         if args.action == "init":
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with path.open("x", encoding="utf-8") as stream:
-                stream.write(TEMPLATE)
-            print(path)
+            key_path = path.parent / "desktop.keys"
+            mobile_key_path = path.parent / "mobile-proxy.key"
+            created = []
+            try:
+                for target, value in (
+                        (path, TEMPLATE),
+                        (key_path, secrets.token_urlsafe(36) + "\n"),
+                        (mobile_key_path, secrets.token_urlsafe(36) + "\n")):
+                    with target.open("x", encoding="utf-8") as stream:
+                        stream.write(value)
+                    created.append(target)
+                    target.chmod(0o600)
+            except Exception:
+                for target in created:
+                    target.unlink(missing_ok=True)
+                raise
+            print(f"profile: {path}\nbackend key: {key_path}\nmobile proxy key: {mobile_key_path}")
             return
         cfg = load_profile(path)
         m = cfg["mobile"]

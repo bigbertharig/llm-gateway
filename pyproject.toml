@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "llm-gateway"
 version = "0.4.0"
-description = "OpenAI-compatible gateway that loads Big Bertha rig models on demand"
+description = "Private dashboard and API gateway for cloud and Orchestration-managed local models"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.142,<1",

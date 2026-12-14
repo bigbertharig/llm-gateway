@@ -1,12 +1,24 @@
 # llm-gateway
 
-Gateway provides the dashboard, saved conversations, cloud accounts and model connections,
-authenticated remote access, operator approvals, and connections to optional tools and services.
-It runs cloud coding and chat workflows without Orchestration or a local model catalog.
+Gateway is a private development dashboard, saved-conversation store and
+OpenAI-compatible API front door. It supports three common deployments:
 
-Orchestration decides how local models run. Gateway requests an outcome and presents the
-result. Profile selection, fit, placement, admission, leases, loading/unloading, shared-model
-context allocation and recovery all live in Orchestration. Gateway alone cannot run local models.
+1. a standalone cloud-model workspace and remote-access hub;
+2. a dashboard for local models controlled by Orchestration;
+3. one combined dashboard for cloud and Orchestration-managed local models.
+
+Gateway can run on a desktop, laptop, server or small controller. Each
+installation owns its credentials, storage and private URL, so two independent
+Gateways can coexist in one tailnet without sharing databases. Open the same
+Gateway from another device to continue its saved conversations.
+
+Gateway owns the interface, conversations, cloud accounts, authenticated remote
+access, approvals and optional tool connections. Orchestration decides how local
+models run. Profile selection, fit, placement, admission, leases,
+loading/unloading, context allocation and recovery all live in Orchestration;
+Gateway requests outcomes and presents them.
+
+**New installation:** start with [Getting started](docs/GETTING_STARTED.md).
 
 ## Install and run
 
@@ -16,9 +28,12 @@ python3 -m venv .venv
 .venv/bin/python -m llm_gateway
 ```
 
-The default is cloud-only when `ORCHESTRATION_URL` is absent. Configure cloud accounts in the
-dashboard. A non-loopback bind requires configured Gateway bearer keys. See
-[cloud connectors](docs/CLOUD_CONNECTORS.md) and [remote access](docs/REMOTE_ACCESS_SECURITY.md).
+The default is cloud-only when `ORCHESTRATION_URL` is absent. Configure cloud
+accounts in the dashboard. For a portable per-user installation, use
+`python -m llm_gateway.profile init`; it creates a loopback-only profile and
+separate private keys without overwriting existing files. A non-loopback bind
+requires configured Gateway bearer keys. See [cloud connectors](docs/CLOUD_CONNECTORS.md)
+and [remote access](docs/REMOTE_ACCESS_SECURITY.md).
 
 For local models, configure `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN` in the
 protected service environment. The owner must support `orchestration-control/1` and use the
@@ -49,10 +64,12 @@ not retry uncertain writes or take over controller ownership when a connection f
 
 ## Documentation
 
+- [Getting started and deployment choices](docs/GETTING_STARTED.md)
+- [Standalone desktop and second-Gateway setup](docs/DESKTOP_ACCESS.md)
 - [Standalone setup and validation](docs/STANDALONE.md)
 - [Architecture](ARCHITECTURE.md)
 - [Local runtime request facade](docs/MANAGER.md)
-- [Dashboard](docs/DASHBOARD.md), [LAN access](docs/LOCAL_DASHBOARD_ACCESS.md), [mobile access](docs/MOBILE_DASHBOARD.md)
+- [Dashboard](docs/DASHBOARD.md), [LAN access](docs/LOCAL_DASHBOARD_ACCESS.md), [private Tailscale access](docs/MOBILE_DASHBOARD.md)
 - [Cloud connectors](docs/CLOUD_CONNECTORS.md)
 - [Optional model evidence display](docs/MODEL_LIBRARY_HANDOFF.md)
 - [External runtime dependencies](EXTERNAL_REPOS.md)
