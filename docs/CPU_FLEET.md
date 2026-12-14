@@ -19,10 +19,15 @@ during link negotiation. Verify identity, link, reservations and fresh
 temperatures for every physical deployment. Historical rosters and exclusions
 below describe their own runs. Never infer current eligibility from them.
 
-Next compare pipeline, collective and single-host controls on matched work
-when hardware permits. Report actual CPU clocks, warm-up, memory, transfer
-time, decode rate and thermal exclusions. Keep the single-host memory domain
-distinct from distributed ranks.
+### Cooperative decode decisions · December 14
+
+Use the [measured rankings and reproducer](https://github.com/bigbertharig/benchmarking/blob/master/results/runtime_experiments/cpu_decode_20261213/README.md) in the Pi Benchmarking checkout at `~/benchmarking/results/runtime_experiments/cpu_decode_20261213/README.md`. Each Orange Pi Prime exposes four Cortex-A53 cores. All seven workers reached four active threads during the 14B control. A sequential stage can leave the other boards waiting. The four-way runner needs direct TCP connectivity on a trusted LAN in addition to controller SSH. Reserve the entire roster for the run. Keep worker 15 excluded pending sensor validation.
+
+- For 4B, two pairs at 816 MHz matched the reference output at 0.851 tok/s. Four-way reached 1.187 with different tokens and cooling pauses.
+- For 8B, try four-way at 648 MHz first. The same token history ran at 0.706 tok/s with zero pauses versus 0.404 and 29 pauses at 816 MHz.
+- For 14B, the tested 816 MHz hybrid used 17 alone, then 11/12/13/14 together, then 16/10 together. It reached 0.219 tok/s with no pauses in the short decode test. Keep the lab runner isolated from production scheduling.
+
+Recheck board health and link rates before every deployment. Next compare sustained prompts and single-host CPU controls. These short runs used temporary ceilings and did not measure frequency residency.
 
 Work from the Pi Gateway checkout. This brief owns fleet operating decisions. Check [scheduler bring-up](FLEET_SCHEDULER_BRINGUP_20261202.md), active claims and board health. Benchmarking owns comparisons. Keep large evidence on the mounted drive and preserve unrelated leases. Worker images stay outside Git.
 
