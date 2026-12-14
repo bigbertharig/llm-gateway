@@ -25,9 +25,11 @@ below describe their own runs. Never infer current eligibility from them.
 
 Use the [measured rankings and reproducer](https://github.com/bigbertharig/benchmarking/blob/master/results/runtime_experiments/cpu_decode_20261213/README.md) in the Pi Benchmarking checkout at `~/benchmarking/results/runtime_experiments/cpu_decode_20261213/README.md`. Each Orange Pi Prime exposes four Cortex-A53 cores. All seven workers reached four active threads during the 14B control. A sequential stage can leave the other boards waiting. The four-way runner needs direct TCP connectivity on a trusted LAN in addition to controller SSH. Reserve the entire roster for the run. Keep worker 15 excluded pending sensor validation.
 
-- For 4B, two pairs at 816 MHz matched the reference output at 0.851 tok/s. Four-way reached 1.187 with different tokens and cooling pauses.
+- For short 4B chat on 10/12/14/11 at 648 MHz, four threads per board for both phases gave a 3.15 s warm first token. Two prompt and four decode threads led decode at 1.123 tok/s.
+- For historical 4B comparisons, two pairs at 816 MHz matched the reference output at 0.851 tok/s. Four-way reached 1.187 with different tokens and cooling pauses.
 - For 8B, try four-way at 648 MHz first. The same token history ran at 0.706 tok/s with zero pauses versus 0.404 and 29 pauses at 816 MHz.
-- For 14B, the tested 816 MHz hybrid used 17 alone, then 11/12/13/14 together, then 16/10 together. It reached 0.219 tok/s with no pauses in the short decode test. Keep the lab runner isolated from production scheduling.
+- For current 14B use three pairs at 816 MHz with temporary disk shards. Workers 17/11, 10/12, 13/14 handled 15/19/14 layers. They reached 0.206 tok/s, answered 4 then 7 and had no pauses. The RAM attempt hit the swap guard. Direct shared reads caused long page waits.
+- The earlier seven-worker 816 MHz hybrid used 17 alone, then 11/12/13/14 together, then 16/10 together. It reached 0.219 tok/s with no pauses in the short decode test. Keep the lab runner isolated from production scheduling.
 
 Recheck board health and link rates before every deployment. Next compare sustained prompts and single-host CPU controls. These short runs used temporary ceilings and did not measure frequency residency.
 
