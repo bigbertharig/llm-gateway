@@ -22,15 +22,17 @@ grep -q '^root:!:' /etc/shadow
 grep -q '^OPENSSHD_REGENERATE_HOST_KEYS=false$' /etc/default/armbian-firstrun
 chmod u+w /etc/machine-id
 tr -d '-' </proc/sys/kernel/random/uuid > /etc/machine-id
+account=$(awk '$1=="AllowUsers" {print $2}' /etc/ssh/sshd_config.d/00-bertha.conf)
+[[ $account =~ ^[a-z][a-z0-9_]{0,30}$ && $account != root ]]
 # Single-UID namespace. Model account databases and skip chown, kernel
 # hostname and system sync. Only generate the Ed25519 key for these trials.
-groupadd() { echo 'bryan:x:1000:' >> /etc/group; }
+groupadd() { echo "${account}:x:1000:" >> /etc/group; }
 useradd() {
-  echo 'bryan:x:1000:1000::/home/bryan:/bin/bash' >> /etc/passwd
-  echo 'bryan:!:20000:0:99999:7:::' >> /etc/shadow
-  mkdir -p /home/bryan
+  echo "${account}:x:1000:1000::/home/${account}:/bin/bash" >> /etc/passwd
+  echo "${account}:!:20000:0:99999:7:::" >> /etc/shadow
+  mkdir -p /home/${account}
 }
-passwd() { [[ $* == '-l bryan' ]]; }
+passwd() { [[ $* == "-l ${account}" ]]; }
 install() {
   local opts=()
   while [[ $# -gt 0 ]]; do
@@ -54,12 +56,12 @@ ssh-keygen() {
 ( source /usr/local/sbin/bertha-bootstrap ) >/dev/null
 test -e /var/lib/bertha-enrolled
 ( source /usr/local/sbin/bertha-bootstrap ) >/dev/null
-cmp /etc/bertha-controller.pub /home/bryan/.ssh/authorized_keys
-test "$(stat -c %a /home/bryan/.ssh/authorized_keys)" = 600
+cmp /etc/bertha-controller.pub /home/${account}/.ssh/authorized_keys
+test "$(stat -c %a /home/${account}/.ssh/authorized_keys)" = 600
 test "$(cat /etc/hostname)" = "prime-$(cut -c1-12 /etc/machine-id)"
 sshd -t
 sshd -T >/tmp/effective
-for rule in 'passwordauthentication no' 'permitrootlogin no' 'authenticationmethods publickey' 'allowusers bryan' 'pubkeyauthentication yes'; do
+for rule in "passwordauthentication no" "permitrootlogin no" "authenticationmethods publickey" "allowusers ${account}" "pubkeyauthentication yes"; do
   grep -Fxq "$rule" /tmp/effective
 done
 echo "$(cat /etc/hostname) $(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f2)"

@@ -13,24 +13,34 @@ def load_tool(monkeypatch, name):
     return module
 
 
-def test_setup_plan_is_repeatable(monkeypatch):
+@pytest.fixture
+def site(monkeypatch, tmp_path):
+    import json
+    tool = load_tool(monkeypatch, "setup_orange_worker")
+    cfg = tmp_path/"site.json"
+    cfg.write_text(json.dumps(dict(account="worker", export="share.example:/models",
+                                  probe="tools/probe.py", image_host="SHA256:"+"a"*43)))
+    return tool.load_site(cfg)
+
+
+def test_setup_plan_is_repeatable(monkeypatch, site):
     t = load_tool(monkeypatch, "setup_orange_worker")
     assert t.plan("worker-18", "orangepiprime", t.IMAGE, "orangepiprime", 1000, 1000,
-                  "SHA256:fresh", "") == {"rename": True, "add_mount": True}
+                  "SHA256:fresh", "", site) == {"rename": True, "add_mount": True}
     assert not any(t.plan("worker-18", "orangepiprime", t.IMAGE, "worker-18", 1000, 1000,
-                          "SHA256:fresh", t.ENTRY).values())
+                          "SHA256:fresh", site["entry"], site).values())
 
 
 @pytest.mark.parametrize("index,value", [
     (0,"pi-wifi"), (1,"raspberrypi"), (2,"old-image"), (3,"worker-11"),
-    (4,0), (5,0), (6,None), (7,"other /media/bryan/shared nfs defaults 0 0"),
+    (4,0), (5,0), (6,None), (7,"other /media/worker/shared nfs defaults 0 0"),
 ])
-def test_setup_refuses_unsafe_targets(monkeypatch, index, value):
+def test_setup_refuses_unsafe_targets(monkeypatch, index, value, site):
     t = load_tool(monkeypatch, "setup_orange_worker")
     args = ["worker-18", "orangepiprime", t.IMAGE, "orangepiprime", 1000, 1000, "SHA256:fresh", ""]
-    args[index] = t.IMAGE_HOST if value is None else value
+    args[index] = site["image_host"] if value is None else value
     with pytest.raises(ValueError):
-        t.plan(*args)
+        t.plan(*args, site)
 
 
 def test_inventory_detects_duplicate_ids_and_drift(monkeypatch):
@@ -60,3 +70,27 @@ def test_interactive_setup_pin(monkeypatch, uid, tty, remote, pin, allowed):
     else:
         with pytest.raises(ValueError):
             t.validate_apply(uid, tty, remote, pin, "SHA256:target")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("account","root"), ("account","test;bad"), ("probe","../other"),
+    ("export","x:/path bad"), ("image_host",""), ("passwordless_sudo","yes")])
+def test_reject_bad_site(monkeypatch, tmp_path, site, field, value):
+    import json
+    tool = load_tool(monkeypatch, "setup_orange_worker")
+    cfg = tmp_path/"site.json"
+    cfg.write_text(json.dumps(dict(site, **{field:value})))
+    with pytest.raises(ValueError):
+        tool.load_site(cfg)
+
+
+def test_render_separate_site(monkeypatch, site):
+    import subprocess
+    image = load_tool(monkeypatch, "build_orange_image")
+    assert "AllowUsers worker" in image.render(image.SSH, site)
+    for name in ("bertha-bootstrap", "bertha-deps"):
+        body = image.render((image.FILES/name).read_text(), site)
+        assert "@ACCOUNT@" not in body and "@PROBE@" not in body
+        subprocess.run(["bash","-n"], input=body, text=True, check=True)
+    assert "/media/worker/shared/tools/probe.py" in body
+    assert "media-worker-shared.automount" in body

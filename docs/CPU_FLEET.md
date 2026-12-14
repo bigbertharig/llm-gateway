@@ -53,6 +53,25 @@ Use the continuous harness (`project/results/fleet/20261213-continuous/matrix.py
 - For repeated runs use the `llm_gateway.fleet_ssh.worker_connections` context with `--ssh-control-dir` and `--reserve-workers`. Keep the pool open across batches and allow temperatures to settle before startup checks. For isolated runs `--reuse-ssh` still opens fresh connections at invocation time. In the nine transport attempts (`project/results/fleet/20261213-ssh/README.md`), the three pre-opened runs passed and six fresh-start attempts exceeded the startup temperature threshold.
 - For short jobs, three-second probes can miss peaks. Use pooled SSH for `--temp-poll-seconds 1`. Compare six sampling trials (`project/results/fleet/20261213-fast-probes/README.md`) before choosing a faster interval. Retain the independent monitor.
 
+### Private worker provisioning
+
+The manual setup and image builder use a separate site JSON file. Start from
+[the example](../deploy/worker-site.example.json). Save the private file as
+`~/.config/llm-gateway/worker-site.json` with permissions 0600 or supply
+`--site /absolute/private/worker-site.json` on the machine running the tool.
+For interactive root setup pass the path explicitly. Keep the file and
+generated media outside the repository.
+
+Choose the account for UID/GID 1000, the site's actual NFS export and a
+readable file relative to the export for the readiness check. The mount
+is derived as `/media/ACCOUNT/shared`. Record the stock image ED25519
+fingerprint for the fresh-identity check. It is distinct from the new
+board fingerprint verified independently for `--expected-host-key`.
+The image builder defaults to no passwordless sudo grant. The optional
+`passwordless_sudo` flag grants unrestricted root access to that account
+when explicitly enabled. This is a board-specific workflow for the pinned
+Armbian image. Do not run it on a GPU host.
+
 ### Worker software and spare cards
 
 Seven-worker software audit (`project/results/fleet/20261213-worker-image/README.md`) · Spare-card kit (`campaigns/worker-image/README.md`). Workers 11–17 have matching package versions, kernel, Python, enabled units, DHCP, NFS and analyzer entrypoint. All seven have distinct machine IDs and SSH host keys. Keep the six-board load policy until worker 15 passes sensor checks. The clean Armbian candidate uses a newer kernel. The worker 10 candidate card (`project/results/fleet/20261213-worker-image/README.md`) passed write and full image readback. The previous card contents were overwritten. First boot, console identity verification, setup and live acceptance remain pending. Keep the other seven cards unchanged.

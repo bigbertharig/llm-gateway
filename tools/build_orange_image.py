@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from setup_orange_worker import ENTRY
+from setup_orange_worker import load_site
 
 BASE = "c54ec1faf5986f1ea31b03c2d26807444df08aa08135389219c4f6f75d0612e1"
 OFFSET = 4194304
@@ -26,7 +26,7 @@ KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PermitEmptyPasswords no
-AllowUsers bryan
+AllowUsers @ACCOUNT@
 """
 PRE = """[Service]
 ExecStartPre=
@@ -59,7 +59,12 @@ def debug(root, cmd):
                                    stderr=subprocess.DEVNULL, text=True)
 
 
-def modify(root, key):
+def render(text, site):
+    return (text.replace("@ACCOUNT@", site["account"]).replace("@UNIT@", site["unit"])
+            .replace("@PROBE@", site["mount"] + "/" + site["probe"]))
+
+
+def modify(root, key, site):
     def read(path):
         return debug(root, "cat " + path)
     conf = read("/etc/default/armbian-firstrun")
@@ -68,19 +73,20 @@ def modify(root, key):
     payload = {
         "/etc/shadow": (lock_root(read("/etc/shadow")), "0640", 42),
         "/etc/default/armbian-firstrun": (conf.replace("KEYS=true", "KEYS=false"), "0644", 0),
-        "/etc/fstab": (read("/etc/fstab").rstrip() + "\n" + ENTRY + "\n", "0644", 0),
+        "/etc/fstab": (read("/etc/fstab").rstrip() + "\n" + site["entry"] + "\n", "0644", 0),
         "/etc/bertha-controller.pub": (key, "0644", 0),
-        "/etc/ssh/sshd_config.d/00-bertha.conf": (SSH, "0644", 0),
-        "/etc/sudoers.d/90-bertha": ("bryan ALL=(ALL:ALL) NOPASSWD: ALL\n", "0440", 0),
+        "/etc/ssh/sshd_config.d/00-bertha.conf": (render(SSH, site), "0644", 0),
         "/etc/systemd/system/ssh.service.d/10-bertha.conf": (PRE, "0644", 0),
         "/etc/systemd/system/systemd-networkd-wait-online.service.d/zz-bertha.conf":
             ((FILES / "zz-bertha.conf").read_text(), "0644", 0),
         "/etc/systemd/system/bertha-deps.service":
             ((FILES / "bertha-deps.service").read_text(), "0644", 0),
     }
+    if site.get("passwordless_sudo", False):
+        payload["/etc/sudoers.d/90-bertha"] = (site["account"] + " ALL=(ALL:ALL) NOPASSWD: ALL\n", "0440", 0)
     for name in ("bertha-bootstrap", "bertha-deps"):
         subprocess.run(["bash", "-n", FILES / name], check=True)
-        payload["/usr/local/sbin/" + name] = ((FILES / name).read_text(), "0755", 0)
+        payload["/usr/local/sbin/" + name] = (render((FILES / name).read_text(), site), "0755", 0)
     cmds = ["rm " + path for path in DROP]
     cmds += ["set_inode_field /etc/sudoers.d/armbian-newt-colors mode 0100440",
              "mkdir /etc/systemd/system/ssh.service.d",
@@ -118,7 +124,7 @@ def modify(root, key):
     subprocess.run(["/usr/sbin/e2fsck", "-fn", root], check=True)
 
 
-def build(base, keyfile, target):
+def build(base, keyfile, target, site_path=None):
     start = time.time()
     key = public_key(keyfile.read_text())
     if target.exists() or target.suffix != ".img":
@@ -138,7 +144,7 @@ def build(base, keyfile, target):
             if h.hexdigest() != BASE:
                 raise ValueError("wrong base image")
             print("Installing and validating first-boot files", flush=True)
-            modify(root, key)
+            modify(root, key, load_site(site_path))
             with open("candidate", "wb") as dest, root.open("rb") as src:
                 dest.write(prefix)
                 shutil.copyfileobj(src, dest, 2**20)
@@ -158,5 +164,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("base", "public_key", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--site", type=Path, help="private worker-site.json")
     args = parser.parse_args()
-    build(args.base.resolve(), args.public_key.resolve(), args.output.absolute())
+    build(args.base.resolve(), args.public_key.resolve(), args.output.absolute(), args.site.resolve() if args.site else None)

@@ -1,20 +1,39 @@
 #!/usr/bin/env python3
 """Configure one fresh Orange Pi Prime after Armbian first login."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-MOUNT = "/media/bryan/shared"
-ENTRY = ("10.0.0.2:/media/bryan/shared /media/bryan/shared nfs "
-         "nofail,_netdev,noauto,x-systemd.automount,x-systemd.mount-timeout=10s,nolock 0 0")
+def load_site(path=None):
+    path = path or Path.home()/".config/llm-gateway/worker-site.json"
+    site = json.loads(path.read_text())
+    user = site["account"]
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", user) or user == "root":
+        raise ValueError("invalid worker account")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*:/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+", site["export"]):
+        raise ValueError("expected host:/absolute/export")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", site["probe"]):
+        raise ValueError("invalid relative probe")
+    if any(x in (".", "..") for key in ("export", "probe") for x in site[key].split("/")):
+        raise ValueError("invalid path component")
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", site["image_host"]):
+        raise ValueError("supply the stock image fingerprint")
+    if type(site.get("passwordless_sudo", False)) is not bool:
+        raise ValueError("passwordless_sudo must be boolean")
+    mount = f"/media/{user}/shared"
+    return dict(site, mount=mount, unit=f"media-{user}-shared.automount",
+                entry=f"{site['export']} {mount} nfs "
+                      "nofail,_netdev,noauto,x-systemd.automount,x-systemd.mount-timeout=10s,nolock 0 0")
+
+
 PACKAGES = ["openssh-server", "nfs-common", "python3", "python3-venv"]
 IMAGE = "26.11.0-trunk.137"
-IMAGE_HOST = "SHA256:acqSDvyAOm4ZM8mjm+fMNFI5trgSuHwdnPO6PCwgFzE"
 
 
-def plan(name, board, image, hostname, uid, gid, fingerprint, fstab):
+def plan(name, board, image, hostname, uid, gid, fingerprint, fstab, site):
     if not re.fullmatch(r"worker-[1-9][0-9]{0,3}", name):
         raise ValueError("use a unique worker-N name")
     if (board, image) != ("orangepiprime", IMAGE):
@@ -22,13 +41,13 @@ def plan(name, board, image, hostname, uid, gid, fingerprint, fstab):
     if hostname not in {"orangepiprime", name}:
         raise ValueError("refusing to rename a configured host")
     if (uid, gid) != (1000, 1000):
-        raise ValueError("create bryan as the first regular account with UID/GID 1000")
-    if not fingerprint.startswith("SHA256:") or fingerprint == IMAGE_HOST:
+        raise ValueError("create the configured worker user as the first regular account with UID/GID 1000")
+    if not fingerprint.startswith("SHA256:") or fingerprint == site["image_host"]:
         raise ValueError("first boot has not established a fresh host identity")
     records = [line.split() for line in fstab.splitlines()
                if line.strip() and not line.lstrip().startswith("#")]
-    matches = [row for row in records if len(row) > 1 and row[1] == MOUNT]
-    if matches and matches != [ENTRY.split()]:
+    matches = [row for row in records if len(row) > 1 and row[1] == site["mount"]]
+    if matches and matches != [site["entry"].split()]:
         raise ValueError("unexpected shared mount, inspect fstab before proceeding")
     return {"rename": hostname != name, "add_mount": not matches}
 
@@ -57,14 +76,16 @@ def main():
     parser.add_argument("name")
     parser.add_argument("--apply", action="store_true", help="apply interactively on the new board")
     parser.add_argument("--expected-host-key", help="pinned ED25519 SHA256 fingerprint for SSH setup")
+    parser.add_argument("--site", type=Path, help="private worker-site.json")
     args = parser.parse_args()
+    site = load_site(args.site)
     release = dict(line.split("=", 1) for line in Path("/etc/armbian-release").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
-    account = pwd.getpwnam("bryan")
+    account = pwd.getpwnam(site["account"])
     fstab = Path("/etc/fstab")
     host = output("ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub").split()[1]
     actions = plan(args.name, release["BOARD"], release["VERSION"], socket.gethostname(),
-                   account.pw_uid, account.pw_gid, host, fstab.read_text())
+                   account.pw_uid, account.pw_gid, host, fstab.read_text(), site)
     print("ED25519 host fingerprint", host)
     print("Machine identity SHA-256", output("sha256sum", "/etc/machine-id").split()[0])
     print("Planned actions", actions, "packages", PACKAGES)
@@ -91,17 +112,17 @@ def main():
         updated = re.sub(r"(?m)^(127\.0\.1\.1[ \t]+)orangepiprime\b", r"\g<1>" + args.name, previous)
         if updated != previous:
             hosts.write_text(updated)
-    Path(MOUNT).mkdir(parents=True, exist_ok=True)
+    Path(site["mount"]).mkdir(parents=True, exist_ok=True)
     if actions["add_mount"]:
         with fstab.open("a") as stream:
-            stream.write("\n" + ENTRY + "\n")
+            stream.write("\n" + site["entry"] + "\n")
             stream.flush()
             os.fsync(stream.fileno())
     run("systemctl", "daemon-reload")
-    run("systemctl", "start", "media-bryan-shared.automount")
+    run("systemctl", "start", site["unit"])
     run("systemctl", "enable", "--now", "ssh.service")
-    probe = Path(MOUNT) / "tool-deployments/github-analyzer/b5813a2/src/repo_analyzer/swarm_worker.py"
-    run("timeout", "20", "runuser", "-u", "bryan", "--", "test", "-r", str(probe))
+    probe = Path(site["mount"]) / site["probe"]
+    run("timeout", "20", "runuser", "-u", site["account"], "--", "test", "-r", str(probe))
     print("Shared worker code is readable. Check identity and controller access before admission.")
 
 

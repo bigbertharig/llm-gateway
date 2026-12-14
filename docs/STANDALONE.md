@@ -1,5 +1,13 @@
 # Standalone Gateway
 
+For an independent installation use [a local user profile](DESKTOP_ACCESS.md).
+The Pi service units and rollout scripts describe an existing deployment
+with site-specific account, storage and networking assumptions. Keep those
+out of a fresh install. For managed routing set a unique local node ID and
+explicit trusted origins. [The example](../deploy/site.environment.example)
+uses a reserved placeholder. No automatic LAN trust or enrollment is required.
+
+
 Set `GATEWAY_MODE=cloud` to serve dashboard, saved conversations, cloud accounts and configured
 provider connectors with no local runtime profiles, Rig Manager, SSH target or model-library
 requirement. Runtime routes explicitly report unavailable. `/v1/capabilities` reports the mode.

@@ -9,3 +9,12 @@ build/
 
 results/
 artifacts/
+
+# Machine-specific overrides and generated worker media
+.env.*
+!.env.example
+worker-site.json
+desktop.toml
+deploy/site.environment
+*.img
+*.img.xz
