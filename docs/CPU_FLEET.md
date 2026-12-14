@@ -146,3 +146,13 @@ Harness owns workload fixtures. The extractor deployment was `~/github-analyzer`
 Prioritize independent tasks with small inputs or reusable local data. Candidates include document deduplication, research fetches under shared quotas, ARM builds and tests, infrastructure checks, geospatial jobs, parameter sweeps, sensors, private AI services and distributed computing lessons.
 
 Applications (`project/sources/06_CPU_CLUSTER_APPLICATIONS.md`) · Home infrastructure (`project/sources/05_HOME_CLOUD_INFRASTRUCTURE.md`) · Architecture (`project/sources/01_ARCHITECTURE_DIRECTION.md`)
+
+### December 14 cooperative decode results
+
+The [54-trial comparison](https://github.com/bigbertharig/benchmarking/blob/master/results/runtime_experiments/cpu_decode_20261213/README.md)
+covers this test fleet. Check storage, thermals and network health before
+selecting workers. One failed storage read prevented a chat from starting.
+
+- For 4B at 648 MHz, four prompt and decode threads per board gave a warm first token in 3.15 s.
+- For 8B, four-way decode at 648 MHz reached 0.706 tokens/s without cooling pauses. The same token history at 816 MHz gave 0.404 tokens/s with 29 pauses.
+- For 14B, three pairs with 15, 19 and 14 layers and temporary disk shards gave 0.206 tokens/s at 816 MHz. Keep this a measured example. Repeat with sustained prompts on the target hardware before adopting a placement.
