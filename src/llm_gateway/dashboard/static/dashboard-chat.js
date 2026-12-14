@@ -72,7 +72,11 @@ let codexEventChat = "";
 let pendingCodexCompaction = null;
 let localContextRefreshInFlight = false;
 let chatShowTools = true, chatVisibleToolRows = 80;
-try { chatShowTools = localStorage.getItem("desktop-show-tools") !== "false"; } catch (e) { /* private window */ }
+try {
+  const savedToolVisibility = localStorage.getItem("desktop-show-tools");
+  chatShowTools = savedToolVisibility === null ? !window.matchMedia("(max-width: 700px)").matches :
+    savedToolVisibility !== "false";
+} catch (e) { chatShowTools = !window.matchMedia("(max-width: 700px)").matches; }
 function syncDesktopToolVisibility() {
   $("#chat-messages").classList.toggle("hide-tools", !chatShowTools);
   const button = $("#chat-toggle-tools");
@@ -163,6 +167,19 @@ let chatNoSelection = false;
 let chatBusy = false;
 let chatLoadInfo = new Map();
 let chatOptions = null, chatSavedConversations = [];
+const narrowChatLayout = window.matchMedia("(max-width: 760px)");
+function setMobileChatSidebar(open) {
+  const shell = $("#chat-shell"), button = $("#chat-mobile-sidebar-toggle");
+  shell.classList.toggle("mobile-sidebar-open", !!open);
+  button.setAttribute("aria-expanded", String(!!open));
+  button.textContent = open ? "Back to chat" : "Chats";
+}
+$("#chat-mobile-sidebar-toggle").onclick = () =>
+  setMobileChatSidebar(!$("#chat-shell").classList.contains("mobile-sidebar-open"));
+narrowChatLayout.addEventListener("change", (event) => {
+  if (!event.matches) setMobileChatSidebar(false);
+  else if (!chatId) setMobileChatSidebar(true);
+});
 function sharedSlotsFull(model) {
   const loaded = (chatOptions?.loaded_models || []).find((m) => m.id === model);
   const free = Number.isInteger(loaded?.available_chat_slots) ? loaded.available_chat_slots : loaded?.free_gpu_count;
@@ -1121,6 +1138,7 @@ async function loadChat() {
   }
 }
 function openSavedChat(id, reloadList = true) {
+  if (narrowChatLayout.matches) setMobileChatSidebar(false);
   openChat(id, reloadList).catch((error) => toast("Could not open saved chat: " + error.message, "bad"));
 }
 function addFailedTurnActions(notice, prompt, id, attachments = []) {
@@ -2072,6 +2090,7 @@ function activateCodingDocument(doc) {
     $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.kind !== "text" || doc.truncated;
     $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
   }
+  if (narrowCodingLayout.matches) setMobileCodingFileOpen(true);
 }
 function closeCodingDocument(key) {
   const doc = codingDocuments.get(key);
@@ -2163,6 +2182,28 @@ $("#coding-diff").onclick = async () => {
 };
 
 const codingLayout = $("#coding-layout");
+const narrowCodingLayout = window.matchMedia("(max-width: 700px)");
+function setMobileCodingFileOpen(open) {
+  $("#coding-workbench").classList.toggle("mobile-coding-file-open", !!open);
+}
+function setMobileCodingView(view) {
+  const files = view === "files", workbench = $("#coding-workbench");
+  workbench.classList.toggle("mobile-coding-chat", !files);
+  workbench.classList.toggle("mobile-coding-files", files);
+  if (files) setMobileCodingFileOpen(false);
+  for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
+    button.setAttribute("aria-selected", String(button.dataset.mobileCodingView === view));
+  if (files && chatId) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
+}
+for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
+  button.onclick = () => setMobileCodingView(button.dataset.mobileCodingView);
+$("#coding-mobile-back").onclick = () => setMobileCodingFileOpen(false);
+narrowCodingLayout.addEventListener("change", (event) => {
+  if (!event.matches) {
+    $("#coding-workbench").classList.remove("mobile-coding-file-open", "mobile-coding-files");
+    $("#coding-workbench").classList.add("mobile-coding-chat");
+  }
+});
 function showCodingSidebar(name) {
   $("#coding-workspace-panel").hidden = name === "models";
   $("#coding-models-panel").hidden = name !== "models";

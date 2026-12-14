@@ -68,6 +68,7 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert 'data-api-base="/mobile/api"' in page.text
         assert 'data-page-base="/mobile"' in page.text
         assert 'data-permissions="continue,observe,workspace-read"' in page.text
+        assert 'initial-scale=0.67' in page.text and 'user-scalable=yes' in page.text
         assert "/mobile/assets/dashboard-core.js" in page.text
         assert "/dashboard/assets/" not in page.text
         assert "script-src 'self'" in page.headers["content-security-policy"]
@@ -76,6 +77,21 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert asset.status_code == 200
         assert "dashboardApiBase" in asset.text and "hasDashboardPermission" in asset.text
         assert asset.headers["cache-control"] == "private, max-age=31536000, immutable"
+        css = client.get("/mobile/assets/dashboard.css", headers=identity)
+        app = client.get("/mobile/assets/dashboard-app.js", headers=identity)
+        chat = client.get("/mobile/assets/dashboard-chat.js", headers=identity)
+        assert "@media (max-width: 700px)" in css.text
+        assert ".mobile-sidebar-open" in css.text and "env(safe-area-inset-bottom)" in css.text
+        assert "--mobile-inline-bound: 100%" in css.text and "overflow-x: clip" in css.text
+        assert ".mobile-coding-nav" in css.text and ".mobile-coding-file-open" in css.text
+        assert "mobile-coding-files #coding-chat-host" in css.text
+        assert "body.coding-active" in css.text and "overscroll-behavior: contain" in css.text
+        assert "setMobileChatSidebar(!chatId)" in app.text
+        assert 'classList.toggle("coding-active", name === "coding")' in app.text
+        assert 'setMobileCodingView("chat")' in app.text
+        assert "narrowChatLayout" in chat.text and "setMobileChatSidebar(false)" in chat.text
+        assert "setMobileCodingFileOpen(true)" in chat.text
+        assert 'savedToolVisibility === null ? !window.matchMedia("(max-width: 700px)").matches' in chat.text
         assert client.get("/mobile/assets/mobile.html", headers=identity).status_code == 404
         assert client.get("/mobile/not-a-view", headers=identity).status_code == 404
         capabilities = client.get("/mobile/api/capabilities", headers=identity).json()

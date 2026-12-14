@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=0.67, minimum-scale=0.5, maximum-scale=5, user-scalable=yes">
 <title>Rig dashboard</title>
 <link rel="stylesheet" href="/dashboard/assets/dashboard.css?v=__ASSET_VERSION__">
 </head>
@@ -183,7 +183,8 @@
       </aside>
       <div class="chat-main">
         <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Open conversations"></div>
-        <div class="chat-heading"><h2 id="chat-title">Choose a conversation</h2><div class="chat-actions">
+        <div class="chat-heading"><button class="act chat-mobile-sidebar-toggle" id="chat-mobile-sidebar-toggle" type="button" aria-expanded="false">Chats</button>
+          <h2 id="chat-title">Choose a conversation</h2><div class="chat-actions">
           <button class="act" id="chat-toggle-tools" type="button" aria-pressed="false" hidden>Hide tools</button>
           <button class="act danger" id="chat-delete" type="button" hidden>Delete</button></div></div>
         <div id="chat-placement" class="chat-placement" role="status" hidden></div>
@@ -251,8 +252,12 @@
   </section>
 
   <section id="tab-coding" hidden>
-    <div class="coding-workbench">
+    <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
       <span id="coding-window-title" hidden>Coding workspace</span>
+      <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">
+        <button type="button" data-mobile-coding-view="chat" role="tab" aria-selected="true">Chat</button>
+        <button type="button" data-mobile-coding-view="files" role="tab" aria-selected="false">Files</button>
+      </div>
       <div class="coding-layout" id="coding-layout">
       <div class="coding-activitybar" role="navigation" aria-label="Coding views">
         <button type="button" id="coding-sidebar-toggle" aria-label="Collapse Explorer" title="Collapse Explorer">«</button>
@@ -277,7 +282,8 @@
       <button class="coding-splitter" id="coding-left-splitter" type="button" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="260" tabindex="0"></button>
       <section class="coding-panel coding-editor-panel" aria-label="Workspace file preview">
         <div class="coding-editor-tabs" id="coding-editor-tabs" role="tablist" aria-label="Open workspace files"></div>
-        <div class="coding-editor-bar"><div id="coding-file-path" class="coding-path">Select a file from Explorer</div>
+        <div class="coding-editor-bar"><button class="act coding-mobile-back" id="coding-mobile-back" type="button">‹ Files</button>
+          <div id="coding-file-path" class="coding-path">Select a file from Explorer</div>
           <div class="coding-toolbar"><button class="act" id="coding-diff" type="button" title="Show workspace diff">Diff</button>
           <button class="act" id="coding-edit" type="button" hidden>Edit</button>
           <button class="act" id="coding-save" type="button" hidden>Save changes</button>
