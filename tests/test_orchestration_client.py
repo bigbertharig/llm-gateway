@@ -14,7 +14,8 @@ def test_version_and_identity_mismatch_refused_without_fallback():
         def handler(request):
             e = json.loads(request.content)
             return httpx.Response(200, json={'schema': e['schema'], 'request_id': e['request_id'], 'ok': True, 'result': {}, **patch})
-        client = OrchestrationClient('http://owner', 'fixture', transport=httpx.MockTransport(handler))
+        client = OrchestrationClient('http://owner', 'fixture', node_id='local',
+                                     transport=httpx.MockTransport(handler))
         with pytest.raises(ManagerError, match='identity mismatch'):
             asyncio.run(client.call('rig.status'))
 
@@ -23,14 +24,15 @@ def test_uncertain_write_retains_request_identity_and_is_not_retried():
     def handler(request):
         calls.append(json.loads(request.content))
         raise httpx.ReadTimeout('lost response')
-    client = OrchestrationClient('http://owner', 'fixture', transport=httpx.MockTransport(handler))
+    client = OrchestrationClient('http://owner', 'fixture', node_id='local',
+                                 transport=httpx.MockTransport(handler))
     with pytest.raises(ManagerError) as caught:
         asyncio.run(client.call('manager.load_model', {'args': ['x']}, request_id='original-id'))
     assert caught.value.extra['request_id'] == 'original-id'
     assert len(calls) == 1
 
 def test_model_load_wait_extends_gateway_control_timeout():
-    client = OrchestrationClient("http://owner", "fixture", timeout=10)
+    client = OrchestrationClient("http://owner", "fixture", node_id='local', timeout=10)
     calls = []
     async def capture(operation, arguments=None, **kwargs):
         calls.append((operation, arguments, kwargs))
@@ -49,7 +51,7 @@ def test_model_load_wait_extends_gateway_control_timeout():
     assert calls[-1][2]["timeout"] == 130
 
 def test_job_context_admission_is_forwarded_to_runtime():
-    client = OrchestrationClient("http://owner", "fixture")
+    client = OrchestrationClient("http://owner", "fixture", node_id='local')
     calls = []
     async def capture(operation, arguments=None, **kwargs):
         calls.append((operation, arguments))
@@ -61,6 +63,19 @@ def test_job_context_admission_is_forwarded_to_runtime():
     assert calls == [("chat.prepare", {
         "profile": "qwen4", "owner": "analysis-job-1", "context_tokens": 65536,
     })]
+
+
+def test_runtime_route_must_belong_to_the_contacted_node():
+    def handler(request):
+        envelope = json.loads(request.content)
+        return httpx.Response(200, json={
+            'schema': envelope['schema'], 'request_id': envelope['request_id'], 'ok': True,
+            'result': {'route': {'schema': 'orchestration-runtime-route/1',
+                                 'node_id': 'another-node', 'port': 11434}}})
+    client = OrchestrationClient('http://owner', 'fixture', node_id='big-bertha',
+                                 transport=httpx.MockTransport(handler))
+    with pytest.raises(ManagerError, match='differs from its Orchestration authority'):
+        asyncio.run(client.call('route.prepare', {'profile': 'demo'}))
 
 def test_manager_api_forwards_intent_status_and_request_identity():
     owner = fake_owner()
@@ -81,12 +96,15 @@ def test_manager_api_accepts_bodyless_post_for_unload():
     request = next(c for c in owner.calls if c['operation'] == 'manager.http')
     assert request['arguments']['body'] == {}
 
-def test_gateway_has_no_local_decision_engine_or_command_fallback():
+def test_gateway_has_no_local_decision_engine_or_command_fallback(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     assert not (root / 'src/llm_gateway/manager/core.py').exists()
     assert not (root / 'tools/generate_profiles.py').exists()
     client = (root / 'src/llm_gateway/orchestration_client.py').read_text()
     assert 'subprocess' not in client and 'create_subprocess' not in client
+    monkeypatch.delenv('ORCHESTRATION_URL', raising=False)
+    monkeypatch.delenv('ORCHESTRATION_CONTROL_TOKEN', raising=False)
+    monkeypatch.setenv('GATEWAY_MODE', 'cloud')
     with TestClient(create_app(Settings.from_env())) as app:
         assert app.get('/v1/manager/status').status_code == 503
         assert app.get('/health').status_code == 200

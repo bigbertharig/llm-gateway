@@ -20,7 +20,7 @@ Rig: GPU 0 RTX 3090 Ti (24,564 MiB), GPUs 1-5 GTX 1060 (6,144 MiB each). Runtime
 
 The different slot caps in the 2-slot rows show the configured slot limit, not the amount of conversation text tested. The four-slot tests likewise establish four concurrent slots and ~7K actual prompt tokens each; a full 4 x 64K fill remains untested. The two 70K prompts test substantial simultaneous context but one request took much longer, indicating contention/serialized prefill in this layout. The 3090-only configuration served the identical four prompts about 2.0x faster than the 3090+1060 configuration, at half the per-slot cap.
 
-Receipts: `/home/bryan/llm-harness/results/parallel_slots_20261106/`, especially `qwen27_gpu0_1_long.json`, `qwen27_gpu0_1_four_slots_7k.json`, and `qwen27_gpu0_four_slots_7k.json`. The earlier 1-slot and 2-slot receipts are in the same directory.
+Receipts: `/home/riguser/llm-harness/results/parallel_slots_20261106/`, especially `qwen27_gpu0_1_long.json`, `qwen27_gpu0_1_four_slots_7k.json`, and `qwen27_gpu0_four_slots_7k.json`. The earlier 1-slot and 2-slot receipts are in the same directory.
 
 ## Placement finding
 

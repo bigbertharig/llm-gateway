@@ -105,9 +105,10 @@ def test_nemo_ready_route_uses_model_scoped_shared_service(tmp_path):
 def settings(tmp_path):
     profiles = tmp_path / "profiles.json"
     profiles.write_text(json.dumps({'remote_profiles': [{'id': 'dummy', 'model': 'dummy:1b', 'ctx_size': 4096}]}))
-    return Settings(upstream_host="127.0.0.1",
-                    model_prefix="gpu-rig", bind="127.0.0.1", port=0,
-                    start_timeout_seconds=30, request_timeout_seconds=30)
+    return Settings(model_prefix="gpu-rig", bind="127.0.0.1", port=0,
+                    start_timeout_seconds=30, request_timeout_seconds=30,
+                    orchestration_node_id="local",
+                    runtime_node_urls=(("local", "http://127.0.0.1"),))
 
 
 def test_shared_route_is_ready_and_translates_tool_call(tmp_path):

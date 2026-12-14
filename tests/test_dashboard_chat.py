@@ -223,7 +223,7 @@ def test_agent_status_reconciles_a_saved_turn_without_a_live_runner(tmp_path, mo
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get(
                 f"/dashboard/api/chat/conversations/{conversation['id']}/agent")
-            assert response.status_code == 200
+            assert response.status_code == 200, response.text
             assert response.json()["turn"]["state"] == "interrupted"
             opened = await client.get(
                 f"/dashboard/api/chat/conversations/{conversation['id']}")
@@ -552,6 +552,7 @@ def test_all_saved_conversations_remain_in_sidebar_list(tmp_path):
 
 def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatch):
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "history"))
+    monkeypatch.delenv("GATEWAY_LOCAL_CODING_ENGINE", raising=False)
     workspace = tmp_path / "repo"
     workspace.mkdir()
     (workspace / "example.py").write_text("answer = 42\n")
@@ -573,7 +574,9 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
             return {"busy": False, "reason": "", "ready_profiles": ["local-chat"]}
         async def prepare_chat_profile(self, model, spec=None, **kwargs):
             assert model == "local-chat"
-            return {"state": "ready", "port": 11434, "context_length": 8192}
+            return {"state": "ready", "runtime_route": {
+                "schema": "orchestration-runtime-route/1", "node_id": "local", "port": 11434},
+                "context_length": 8192}
 
     class Codex:
         def __init__(self):
@@ -656,7 +659,7 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
         assert image.status_code == 200 and image.headers["content-type"] == "image/png"
         assert image.content.startswith(b"\x89PNG")
         response = client.post(base + f"/{coding['id']}/turn", json={"model": "local-chat", "message": "Inspect example.py"})
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         assert response.json()["conversation"]["messages"][-1]["content"] == "answer = 42"
         repeated = client.post(base + f"/{coding['id']}/turn", json={"model": "local-chat", "message": "Inspect twice"})
         assert repeated.status_code == 200, repeated.text
@@ -733,7 +736,9 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
                 raise ManagerError(409, "rig busy: active rig job", rig_busy=True)
             assert pid == profile["id"] and spec is None
             self.loads.append(pid)
-            return {"profile": pid, "state": "ready", "port": 11434, "context_length": 65536}
+            return {"profile": pid, "state": "ready", "runtime_route": {
+                "schema": "orchestration-runtime-route/1", "node_id": "local", "port": 11434},
+                "context_length": 65536}
     manager = Manager()
     requests = []
     from llm_gateway.dashboard import tool_runtime
@@ -810,7 +815,8 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
         lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
     async def forward(request, path, raw, port, stream, profile_id):
         assert path == "/v1/chat/completions"
-        assert port == 11434
+        assert port == {"schema": "orchestration-runtime-route/1",
+                        "node_id": "local", "port": 11434}
         assert profile_id == profile["id"]
         body = json.loads(raw)
         assert body["model"] == "gpu-rig/" + profile["id"]
@@ -1235,7 +1241,9 @@ def test_local_coding_dropdown_uses_optional_harness(tmp_path, monkeypatch):
     class Manager:
         async def prepare_chat_profile(self, model, spec=None, **kwargs):
             assert model == 'local-chat'
-            return {'state': 'ready', 'port': 11434, 'context_length': 8192}
+            return {'state': 'ready', 'runtime_route': {
+                'schema': 'orchestration-runtime-route/1', 'node_id': 'local', 'port': 11434},
+                'context_length': 8192}
     class Codex:
         def __init__(self):
             self.workspaces = [workspace]
@@ -1327,7 +1335,9 @@ def test_local_chat_turn_compacts_durable_history_before_inference(tmp_path, mon
     class Manager:
         async def prepare_chat_profile(self, model, **kwargs):
             assert model == "local-chat"
-            return {"state": "ready", "port": 11434, "context_length": 4096}
+            return {"state": "ready", "runtime_route": {
+                "schema": "orchestration-runtime-route/1", "node_id": "local", "port": 11434},
+                "context_length": 4096}
     requests = []
     async def forward(request, path, raw, port, stream, profile_id):
         body = json.loads(raw)

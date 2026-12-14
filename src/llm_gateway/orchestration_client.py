@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 from urllib.parse import urlsplit
 import httpx
+from .runtime_nodes import RuntimeNodeError, validate_node_descriptor, validate_runtime_route
 
 SCHEMA = 'orchestration-control/1'
 
@@ -37,7 +38,7 @@ class RuntimeView:
     async def status(self):
         return await self.owner.call('rig.status')
     async def ensure_ready(self, profile_id, start=None):
-        return (await self.owner.call('route.prepare', {'profile': profile_id}))['port']
+        return (await self.owner.call('route.prepare', {'profile': profile_id}))['route']
     async def shared_kv(self, action, **kwargs):
         if action != 'turn':
             raise ManagerError(400, 'Local lifecycle changes require an Orchestration operation')
@@ -46,7 +47,8 @@ class RuntimeView:
         return []
 
 class OrchestrationClient:
-    def __init__(self, endpoint, token, *, timeout=900, transport=None, model_prefix="gpu-rig"):
+    def __init__(self, endpoint, token, *, node_id, timeout=900, transport=None,
+                 model_prefix="gpu-rig"):
         parsed = urlsplit(endpoint)
         if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError('ORCHESTRATION_URL must be an explicit HTTP(S) service URL')
@@ -54,6 +56,8 @@ class OrchestrationClient:
             raise ValueError('ORCHESTRATION_CONTROL_TOKEN is required for local model access')
         self.endpoint, self.token, self.timeout, self.transport = endpoint.rstrip('/'), token, timeout, transport
         self.model_prefix = model_prefix
+        self.node_id = node_id
+        self.node = None
         self.profiles = Profiles()
         self.rig = RuntimeView(self)
 
@@ -81,12 +85,29 @@ class OrchestrationClient:
             raise ManagerError(status, error.pop('message', 'Runtime operation refused'), request_id=rid, **error)
         if 'result' not in value:
             raise RigUnavailable(502, 'Orchestration response has no result', request_id=rid)
-        return value['result']
+        result = value['result']
+        try:
+            if operation == 'route.prepare':
+                result = {**result, 'route': validate_runtime_route(
+                    result.get('route'), self.node_id)}
+            elif operation == 'chat.prepare' and 'runtime_route' in result:
+                result = {**result, 'runtime_route': validate_runtime_route(
+                    result['runtime_route'], self.node_id)}
+        except (AttributeError, TypeError, RuntimeNodeError) as exc:
+            raise RigUnavailable(502, str(exc), request_id=rid) from exc
+        return result
 
     async def refresh(self):
         snapshot = await self.call('snapshot', timeout=min(self.timeout, 3))
+        try:
+            node = validate_node_descriptor(snapshot.get('node'))
+        except RuntimeNodeError as exc:
+            raise ManagerError(502, str(exc)) from exc
+        if node['node_id'] != self.node_id:
+            raise ManagerError(502, 'Orchestration node differs from Gateway configuration')
         if snapshot.get('model_prefix') != self.model_prefix:
             raise ManagerError(502, 'Orchestration model prefix differs from Gateway configuration')
+        self.node = node
         self.profiles.replace(snapshot)
 
     def _load_timeout(self, wait_s):

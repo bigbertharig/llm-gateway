@@ -23,12 +23,12 @@ def test_private_token_and_account_are_required(monkeypatch, tmp_path):
     token.write_text("{}")
     token.chmod(0o644)
     monkeypatch.setenv("GOOGLE_WORKSPACE_ENABLED", "1")
-    monkeypatch.setenv("GOOGLE_WORKSPACE_ACCOUNT", "bigbertharig@gmail.com")
+    monkeypatch.setenv("GOOGLE_WORKSPACE_ACCOUNT", "gateway@example.invalid")
     monkeypatch.setenv("GOOGLE_WORKSPACE_TOKEN_FILE", str(token))
     with pytest.raises(ManagerError):
         google._settings()
     token.chmod(0o600)
-    assert google._settings() == (token, "bigbertharig@gmail.com")
+    assert google._settings() == (token, "gateway@example.invalid")
 
 
 def test_message_body_is_plain_text_and_bounded():

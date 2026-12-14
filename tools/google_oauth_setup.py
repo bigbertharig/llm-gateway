@@ -26,7 +26,9 @@ def main():
                      (Path.home() / ".config/llm-gateway/google")).resolve()
     secret = directory / "client_secret.json"
     token = directory / "token.json"
-    expected = os.environ.get("GOOGLE_WORKSPACE_ACCOUNT", "bigbertharig@gmail.com").lower()
+    expected = os.environ.get("GOOGLE_WORKSPACE_ACCOUNT", "").strip().lower()
+    if not expected:
+        raise SystemExit("Set GOOGLE_WORKSPACE_ACCOUNT to the intended Google account first")
     if not secret.is_file() or secret.is_symlink():
         raise SystemExit(f"Install the OAuth desktop client at {secret} first")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -347,7 +347,7 @@ def test_codex_search_mcp_uses_configured_router_and_cpu_reader(tmp_path, monkey
     server = bridge.search_config()["mcp_servers"]["rig_search"]
     assert server["args"] == [str(script), "--env-file", str(env_file),
                               "--endpoint", "http://127.0.0.1:8888"]
-    assert server["enabled_tools"] == ["search_web", "fetch_page"]
+    assert server["enabled_tools"] == ["search_web", "fetch_page", "fetch_pdf_text"]
     monkeypatch.setenv("CODEX_SEARCH_MCP_ENDPOINT", "https://example.com/search")
     with pytest.raises(CodexBridgeError, match="loopback"):
         bridge.search_config()

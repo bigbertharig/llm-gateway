@@ -6,17 +6,19 @@ decisions. Harness owns its agent engine and reusable model-facing tools.
 
 For local models, `orchestration_client.py` sends authenticated `orchestration-control/1`
 envelopes. Orchestration returns offers, observed readiness, admission results and refusals.
-Gateway keeps an in-memory display projection. It forwards inference to an owner-approved
-port through the configured network path. A display snapshot is never permission to load.
+Gateway keeps an in-memory display projection. A ready runtime is identified by an
+`orchestration-runtime-route/1` receipt containing a node ID and machine-local port. Gateway maps the
+node ID to an operator-configured network origin and forwards inference through that route. An
+Orchestration response cannot inject a network URL. A display snapshot is never permission to load.
 
 The owner service runs its own reconciliation loop and controller heartbeat. Gateway
 shutdown does not stop that service. There are no private cross-repository imports or
 shared mutable databases. Gateway cannot execute a rig command as a fallback.
 
-The current deployment has one Orchestration control endpoint. For a
-multi-node deployment, Gateway will choose among node offers and route to
-the selected endpoint; each Orchestration instance will retain authority
-over its own machine's devices and runtime. See
+The current deployment has one Orchestration control endpoint and uses the same node contract planned
+for a fleet. The next fleet slice registers multiple control endpoints, compares their offers, and
+persists the selected node with each conversation. Each Orchestration instance retains authority over
+one machine's devices and runtimes. See
 [Multi-node local runtime ownership](docs/MULTI_NODE_RUNTIME_OWNERSHIP.md).
 
 Conversation activity and operator confirmations stay in Gateway. Shared-model placement,

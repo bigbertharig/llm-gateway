@@ -1,3 +1,7 @@
 # Copy to /etc/llm-gateway/site/environment on the Pi.
 # The same target is used by Gateway, the SSH port tunnel, and deploy_pi.sh.
-RIG_SSH_TARGET=operator@192.168.50.3
+RIG_SSH_TARGET=operator@rig.example.invalid
+
+# One-machine Orchestration authority and the Gateway-owned route to its llama ports.
+ORCHESTRATION_NODE_ID=node-01
+GATEWAY_RUNTIME_NODES='{"node-01":"http://127.0.0.1"}'

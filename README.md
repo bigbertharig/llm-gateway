@@ -22,8 +22,8 @@ dashboard. A non-loopback bind requires configured Gateway bearer keys. See
 
 For local models, configure `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN` in the
 protected service environment. The owner must support `orchestration-control/1` and use the
-same model prefix. `UPSTREAM_HOST` identifies the reachable inference host/tunnel; Gateway
-continues to own that network connection. `GATEWAY_MODE=cloud` explicitly disables local access.
+same model prefix and `ORCHESTRATION_NODE_ID`. `GATEWAY_RUNTIME_NODES` maps that identity to the
+reachable inference origin or tunnel. `GATEWAY_MODE=cloud` explicitly disables local access.
 
 There is no `RIG_COMMAND`, SSH command fallback, local model-file import or embedded scheduler.
 An absent connection returns a specific unavailable response. An unavailable owner leaves
@@ -71,3 +71,15 @@ the new service. Existing GPU-host edits and running services are not overwritte
 
 Cross-machine task scheduling is available as an opt-in Gateway feature via
 [the fleet scheduler bringup](docs/FLEET_SCHEDULER_BRINGUP_20261202.md).
+
+## Site settings
+
+For a controller installation, treat deploy/pi-*.service as templates.
+Replace riguser, its group, home, checkout paths and /mnt/shared with the
+local account and mounts in copies outside Git. Keep service environment
+files outside the checkout. See [CPU fleet configuration](docs/CPU_FLEET.md)
+for the private worker-site.json and worker discovery. No worker fleet is
+required for standalone chat.
+
+For optional Google OAuth setup, set GOOGLE_WORKSPACE_ACCOUNT explicitly
+to the intended account before running tools/google_oauth_setup.py.

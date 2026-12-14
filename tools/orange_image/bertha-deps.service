@@ -1,0 +1,15 @@
+[Unit]
+Description=Prepare Orange Pi CPU worker dependencies
+After=network-online.target ssh.service armbian-firstrun.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/bertha-enrolled
+ConditionPathExists=!/var/lib/bertha-ready
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bertha-deps
+TimeoutStartSec=15min
+Restart=on-failure
+RestartSec=2min

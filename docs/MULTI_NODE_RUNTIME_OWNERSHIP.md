@@ -1,10 +1,17 @@
 # Multi-node local runtime ownership
 
-Status: architecture decision, 2026-12-02. The current model path has one
-ORCHESTRATION_URL and one OrchestrationClient. Gateway now has an opt-in
-SQLite fleet task scheduler, tested with two CPU hosts; see
-[Fleet scheduler bringup](FLEET_SCHEDULER_BRINGUP_20261202.md). Multi-node
-model routing remains future work. Apple and a second managed rig are not live.
+Status: active node-routing foundation, 2026-12-10. The current model path has one
+`ORCHESTRATION_URL` and one `OrchestrationClient`. Orchestration publishes an
+`orchestration-node/1` identity and returns logical `orchestration-runtime-route/1` receipts. Gateway
+owns the configured node-to-network-origin mapping and rejects routes from another node authority.
+Gateway also has an opt-in SQLite fleet task scheduler, tested with two CPU hosts; see
+[Fleet scheduler bringup](FLEET_SCHEDULER_BRINGUP_20261202.md). Multi-node offer selection remains
+planned. Apple and a second managed rig are not live.
+
+The coordinated single-node crossover uses `deploy/rollout_runtime_nodes.sh`. It stops Gateway and
+Orchestration together, installs one explicit node identity, starts and verifies Orchestration, then
+starts Gateway and checks a real tokenizer request through the configured node route. Llama servers
+and the runtime tunnel remain independent data-plane processes.
 
 ## Boundary
 
@@ -43,8 +50,8 @@ different sessions or model replicas to different nodes.
 
 ## Next implementation gates
 
-1. Replace the single Orchestration URL setting with a named node registry
-   containing connection, identity and trust configuration.
+1. Extend the active runtime-node registry from network origins to named Orchestration control
+   connections, identity and trust configuration.
 2. Add versioned node offers with model/profile, maximum context, available
    slots, estimated load time, health, and an expiry. Gateway compares offers
    without interpreting CUDA, Vulkan, Metal, or card IDs.

@@ -120,3 +120,14 @@ errors.
 | 2026-10-19 | dual_rig_bench (6 custom tests) | identical scores; rig 1060 3:06, desktop 1070 2:23; 18 of 18 GPU samples from both |
 | 2026-10-19 | disconnect (desktop Ethernet out about +87 to +216 s) | rig 73/73 ok throughout. Desktop: 18/18 before; the in-flight request hung 20.5 s then `RemoteDisconnected`; every request during the outage failed at once (`Connection refused`, the tunnel listener was gone), so nothing hung. The tunnel retried 16 times (`No route to host`) and reconnected by itself; first ok 5 s after the cable was back (2 failures at reconnect), then 36/37 ok. The desktop container stayed up (worker mode held WSL) |
 | 2026-10-19 | concurrency 1, 2 streams (20 s smoke) | rig 21.8 / 21.3 gen tok/s, desktop 25.3 / 25.6; p50 latency doubles at 2 streams (parallel 1 queues); 0 errors |
+
+## Additional rig acceptance | December 13
+
+The direct two-slot server measurement is in Benchmarking, results/runtime_experiments/chat_pool_20261213. It used client history, a cancelled stream and subsequent slot reuse. Authenticated Gateway recovery is a separate gate. The same-port registry regression in tests/test_runtime_nodes.py runs offline with fictitious origins.
+
+1. Configure distinct trusted node IDs even when two servers listen on the same port or advertise the same model. Resolve logical routes through the registry. An expired or removed node must never silently redirect a saved conversation to another origin.
+2. Test two authenticated users with unique private markers. Stream both turns concurrently, reconnect in reverse order, then revoke one user's access. Confirm both event and conversation reads respect ownership. Verify the other user can continue. A browser disconnect is distinct from explicitly cancelling a turn.
+3. Interrupt the reply after acceptance. Reconcile request identity with the original owner before retrying. Verify a single committed turn, a single terminal outcome and an explicit recovery state if the owner cannot be reached. Rebuild a new binding only through confirmed restore or approved history replay.
+4. Request a capability and context through Orchestration. Leave GPU selection, reservations and cache lifecycle there. Model a large CPU server as one node only after inventory confirmation. Separate fleet workers continue to take independent shards. Their RAM is never one allocation. Preserve existing worker claims and thermal exclusions.
+
+These checks do not enable an endpoint, add trusted origins or qualify an unobserved host.

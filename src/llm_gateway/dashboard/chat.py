@@ -150,7 +150,7 @@ async def _document_attachments(value: object) -> list[dict]:
     script = os.getenv("CODEX_ATTACHMENT_CONVERTER_SCRIPT")
     if not script:
         mcp = os.getenv("CODEX_LOCAL_AGENT_MCP_SCRIPT", "")
-        script = str(Path(mcp).with_name("attachment_converter.py")) if mcp else "/home/bryan/llm-harness/tools/attachment_converter.py"
+        script = str(Path(mcp).with_name("attachment_converter.py")) if mcp else str(Path.home() / "llm-harness/tools/attachment_converter.py")
     result = []
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("data_url"), str):
@@ -2137,7 +2137,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             port = None
         else:
             prepared = await asyncio.wait_for(manager.prepare_chat_profile(model, owner=cid), timeout=900)
-            port = prepared["port"]
+            port = prepared["runtime_route"]
         shared_history = None
         if model in SHARED_PROFILES:
             shared_history = await prepare_shared_context(

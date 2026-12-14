@@ -1,0 +1,7 @@
+{
+  "account": "worker",
+  "export": "share.example.invalid:/srv/workers",
+  "probe": "tools/worker.py",
+  "image_host": "REPLACE_WITH_STOCK_IMAGE_ED25519_SHA256_FINGERPRINT",
+  "passwordless_sudo": false
+}

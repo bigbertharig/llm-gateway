@@ -13,7 +13,8 @@ def main() -> None:
     settings = Settings.from_env()
     settings.validate()
     logging.getLogger("llm_gateway").info(
-        "mode=%s upstream=%s bind=%s:%s auth=%s", "integrated" if settings.runtime_enabled else "cloud", settings.upstream_host,
+        "mode=%s node=%s bind=%s:%s auth=%s", "integrated" if settings.runtime_enabled else "cloud",
+        settings.orchestration_node_id or "none",
         settings.bind, settings.port, f"{len(settings.api_keys)} key(s)" if settings.api_keys else "off",
     )
     # Browser SSE status streams are intentionally long-lived. Bound graceful

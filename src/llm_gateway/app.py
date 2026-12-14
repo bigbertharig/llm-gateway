@@ -15,8 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
+from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
-from .dashboard.google_workspace import router as google_workspace_router
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
 from .dashboard.codex_bridge import CodexBridge
@@ -104,7 +104,10 @@ def create_app(
     s = settings or Settings.from_env()
     manager = orchestration
     if manager is None and s.runtime_enabled and s.orchestration_url:
-        manager = Manager(s.orchestration_url, s.orchestration_token, timeout=s.start_timeout_seconds, model_prefix=s.model_prefix)
+        manager = Manager(s.orchestration_url, s.orchestration_token,
+                          timeout=s.start_timeout_seconds, model_prefix=s.model_prefix,
+                          node_id=s.orchestration_node_id)
+    runtime_nodes = RuntimeNodeRegistry(dict(s.runtime_node_urls)) if s.runtime_node_urls else None
     profiles = manager.profiles if manager else Profiles()
     rig = manager.rig if manager else None
     codex_bridge = CodexBridge()
@@ -170,7 +173,10 @@ def create_app(
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
     app.include_router(dashboard_router(manager))
-    app.include_router(google_workspace_router)
+    # The optional connector requires POSIX file modes and advisory locks.
+    if os.name == "posix":
+        from .dashboard.google_workspace import router as google_workspace_router
+        app.include_router(google_workspace_router)
     app.include_router(transfers_router)
     app.include_router(cloud_router(cloud_settings, codex_bridge, claude_code_bridge,
                                     codex_api_bridge))
@@ -232,21 +238,26 @@ def create_app(
             raise GatewayError(400, "body must be a JSON object", "invalid_request")
         return raw, body
 
-    async def forward(request: Request, path: str, raw: bytes, port: int, stream: bool,
+    async def forward(request: Request, path: str, raw: bytes, route: dict, stream: bool,
                       profile: str | None = None) -> Response:
         """Send the body unchanged (llama-server ignores `model`) and relay the reply.
 
         With `profile` set, logs the request's token usage (see log_usage).
         """
         client: httpx.AsyncClient = request.app.state.http
+        if runtime_nodes is None:
+            raise GatewayError(503, "Runtime node registry is not configured", "capability_unavailable")
+        try:
+            endpoint = runtime_nodes.endpoint(route, path)
+        except RuntimeNodeError as exc:
+            raise GatewayError(502, str(exc), "upstream_error") from exc
         upstream_req = client.build_request(
-            "POST", f"http://{s.upstream_host}:{port}{path}",
-            content=raw, headers={"Content-Type": "application/json"},
-        )
+            "POST", endpoint, content=raw, headers={"Content-Type": "application/json"})
         try:
             resp = await client.send(upstream_req, stream=True)
         except httpx.RequestError as exc:
-            raise GatewayError(502, f"model endpoint :{port} unavailable: {exc}", "upstream_error") from exc
+            raise GatewayError(502, f"model endpoint on {route.get('node_id')} unavailable: {exc}",
+                               "upstream_error") from exc
         ctype = resp.headers.get("content-type", "application/json")
         if not stream or resp.status_code >= 400:
             content = await resp.aread()
@@ -354,7 +365,7 @@ def create_app(
         supplied = request.headers.get('authorization', '').removeprefix('Bearer ')
         if not s.api_keys or not any(hmac.compare_digest(supplied, key) for key in s.api_keys):
             return error_response(401, 'Restart requires a configured bearer key', 'unauthorized')
-        if os.getenv('GATEWAY_RESTART_ENABLED') != '1':
+        if os.name != 'posix' or os.getenv('GATEWAY_RESTART_ENABLED') != '1':
             return error_response(503, 'Restart operation is not configured', 'capability_unavailable')
         body = await request.json()
         if not isinstance(body, dict) or body.get('schema') != 'gateway-reset/1':
@@ -729,27 +740,32 @@ def create_app(
                 continue
             yield loaded
 
-    responses_probe_cache: dict[int, tuple[float, str]] = {}
+    responses_probe_cache: dict[tuple[str, int], tuple[float, str]] = {}
 
-    async def responses_capability(port: int) -> str:
+    async def responses_capability(route: dict) -> str:
         """Probe a ready upstream with an invalid, non-generating request."""
-        cached = responses_probe_cache.get(port)
+        key = (route.get('node_id'), route.get('port'))
+        cached = responses_probe_cache.get(key)
         if cached and time.monotonic() - cached[0] < 60:
             return cached[1]
         try:
-            response = await app.state.http.post(
-                f"http://{s.upstream_host}:{port}/v1/responses", json={}, timeout=3.0)
+            if runtime_nodes is None:
+                return "unknown"
+            response = await app.state.http.post(runtime_nodes.endpoint(route, "/v1/responses"),
+                                                 json={}, timeout=3.0)
             capability = ("unsupported" if response.status_code in (404, 405) else
                           "unknown" if response.status_code >= 500 else "native")
-        except httpx.HTTPError:
+        except (httpx.HTTPError, RuntimeNodeError):
             capability = "unknown"
-        responses_probe_cache[port] = (time.monotonic(), capability)
+        responses_probe_cache[key] = (time.monotonic(), capability)
         return capability
 
     @app.get("/v1/rig/ready-roster")
     async def ready_roster():
         """Read-only routes a harness may use without asking the rig to load a model."""
         data = []
+        if runtime_nodes is None:
+            return {"object": "ready_roster", "version": 1, "data": data}
         status = await rig.status()
         for pid, profile, loaded in matching_ready(status):
             data.append({
@@ -762,7 +778,9 @@ def create_app(
                 "output_limit": None,
                 "tool_call_format": None,
                 "tokenizer_path": "/tokenize",
-                "capabilities": {"responses": await responses_capability(loaded["port"])},
+                "node_id": s.orchestration_node_id,
+                "capabilities": {"responses": await responses_capability(
+                    runtime_nodes.route(s.orchestration_node_id, loaded["port"]))},
             })
         for loaded in dynamic_strata_ready(status):
             data.append({"id": f"{s.model_prefix}/{loaded['id']}", "model": loaded["model"],
@@ -770,7 +788,9 @@ def create_app(
                          "gpu_ids": sorted(loaded.get("gpus") or []),
                          "context_length": loaded["ctx_size"], "output_limit": None,
                          "tool_call_format": None, "tokenizer_path": None,
-                         "capabilities": {"responses": await responses_capability(loaded["port"])}})
+                         "node_id": s.orchestration_node_id,
+                         "capabilities": {"responses": await responses_capability(
+                             runtime_nodes.route(s.orchestration_node_id, loaded["port"]))}})
         for row in shared_ready(status):
             data.append({"id": row["id"], "model": row["model"], "registry_profile": None,
                          "state": "ready", "gpu_ids": row["gpu_ids"],
@@ -787,11 +807,14 @@ def create_app(
         raise GatewayError(404, f"unknown model {s.model_prefix}/{pid}; published: {names}; "
                            "managed Strata routes must already be ready", "model_not_found")
 
-    async def route_port(request: Request, pid: str) -> int:
+    async def runtime_route(request: Request, pid: str) -> dict:
         if manager is None:
             raise GatewayError(503, 'Orchestration connection is not configured', 'capability_unavailable')
+        if runtime_nodes is None:
+            raise GatewayError(503, 'Runtime node registry is not configured', 'capability_unavailable')
         return (await manager.call('route.prepare', {
-            'profile': pid, 'ready_only': request.headers.get('X-Require-Ready', '').lower() == 'true'}))['port']
+            'profile': pid,
+            'ready_only': request.headers.get('X-Require-Ready', '').lower() == 'true'}))['route']
 
     @app.post("/v1/chat/completions")
     @app.post("/v1/completions")
@@ -810,12 +833,13 @@ def create_app(
                 return await shared_responses(pid, body)
             raise GatewayError(501, "shared chats support Chat Completions and Responses", "unsupported")
         if pid in profiles.all():
-            port = await route_port(request, pid)
+            route = await runtime_route(request, pid)
         else:
             loaded = await dynamic_strata_route(pid)
-            port = loaded["port"]
+            route = runtime_nodes.route(s.orchestration_node_id, loaded["port"])
             raw = json.dumps({**body, "model": loaded["upstream_model"]}).encode()
-        return await forward(request, request.url.path, raw, port, stream=bool(body.get("stream")), profile=pid)
+        return await forward(request, request.url.path, raw, route,
+                             stream=bool(body.get("stream")), profile=pid)
 
     @app.post("/tokenize")
     @app.post("/detokenize")
@@ -827,7 +851,7 @@ def create_app(
         pid = resolve_profile(body.get("model"))
         if pid not in profiles.all():
             raise GatewayError(501, "Strata does not expose the gateway tokenizer endpoint", "unsupported")
-        port = await route_port(request, pid)
-        return await forward(request, request.url.path, raw, port, stream=False)
+        route = await runtime_route(request, pid)
+        return await forward(request, request.url.path, raw, route, stream=False)
 
     return app

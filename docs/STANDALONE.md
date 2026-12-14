@@ -1,5 +1,13 @@
 # Standalone Gateway
 
+For an independent installation use [a local user profile](DESKTOP_ACCESS.md).
+The Pi service units and rollout scripts describe an existing deployment
+with site-specific account, storage and networking assumptions. Keep those
+out of a fresh install. For managed routing set a unique local node ID and
+explicit trusted origins. [The example](../deploy/site.environment.example)
+uses a reserved placeholder. No automatic LAN trust or enrollment is required.
+
+
 Set `GATEWAY_MODE=cloud` to serve dashboard, saved conversations, cloud accounts and configured
 provider connectors with no local runtime profiles, Rig Manager, SSH target or model-library
 requirement. Runtime routes explicitly report unavailable. `/v1/capabilities` reports the mode.
@@ -52,7 +60,7 @@ Set `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN`. Orchestration's `rig-
 provides `orchestration-control/1`; its CLI/API works without Gateway. Gateway is a request
 client and dashboard, with no local scheduler, profile generator, controller heartbeat or
 command fallback. `MODEL_PREFIX` must match the owner's `ORCHESTRATION_MODEL_PREFIX`.
-Configure `UPSTREAM_HOST` for the inference network connection separately.
+Configure the matching `ORCHESTRATION_NODE_ID` and `GATEWAY_RUNTIME_NODES` network origin separately.
 
 The owner validates local offers, readiness, model/context identity, admission, placement,
 shared-chat allocation, explicit reset/unload intent and runtime recovery. Gateway retains
@@ -125,7 +133,7 @@ fourth completed turn it held 6,679 tokens; the fifth turn checkpointed and
 continued at 3,303 tokens. The next answer recalled owner Nila, codeword
 `amber-birch-17`, and the obsolete owner Mara. A separate attached-chat reset
 kept the same GPU 1 reservation and recalled `blue-copper-29`. Receipts are
-`/home/bryan/.local/state/llm-gateway/shared_compaction_live_20261128.json`,
+`/home/riguser/.local/state/llm-gateway/shared_compaction_live_20261128.json`,
 `shared_attached_reset_live_20261128.json`, and
 `shared_compaction_repeat_live_20261128.json` on the Pi. A second
 near-limit checkpoint on the same main chat also succeeded and retained the
@@ -133,4 +141,4 @@ correct owner/codeword. A live external turn raced the reset on the same chat.
 Turn-first returned 409 for the stale reset at 485 used tokens; reset-first
 allowed the subsequent turn, and the reservation stayed in place. The rig was
 restored to Gemma E4B. Receipt:
-`/home/bryan/.local/state/llm-gateway/shared_reset_race_live_20261128.json`.
+`/home/riguser/.local/state/llm-gateway/shared_reset_race_live_20261128.json`.
