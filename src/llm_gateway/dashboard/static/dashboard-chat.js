@@ -169,6 +169,39 @@ let chatLoadInfo = new Map();
 let chatOptions = null, chatSavedConversations = [];
 let chatListCached = false, chatOptionsAt = 0, chatOptionsRequest = null;
 const chatSnapshots = new Map();
+const chatScrollPositions = new Map();
+function chatScrollContainer(box) {
+  return narrowChatLayout.matches && box.closest("#tab-chat") ? document.scrollingElement : box;
+}
+function saveChatScroll() {
+  const box = $("#chat-messages");
+  if (!displayedChatId || !box.clientHeight) return;
+  const scroller = chatScrollContainer(box);
+  const viewportTop = scroller === box ? box.getBoundingClientRect().top : 0;
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 24;
+  const anchor = atBottom ? null : Array.from(box.querySelectorAll("[data-chat-scroll-key]"))
+    .find((message) => message.getBoundingClientRect().bottom > viewportTop);
+  chatScrollPositions.set(displayedChatId, {
+    atBottom, top: scroller.scrollTop, key: anchor?.dataset.chatScrollKey,
+    offset: anchor ? anchor.getBoundingClientRect().top - viewportTop : 0,
+  });
+}
+function restoreChatScroll(id) {
+  const box = $("#chat-messages");
+  if (!box.clientHeight) return;
+  const scroller = chatScrollContainer(box);
+  const position = chatScrollPositions.get(id);
+  if (!position || position.atBottom) {
+    scroller.scrollTop = scroller.scrollHeight;
+    return;
+  }
+  const anchor = position.key && Array.from(box.querySelectorAll("[data-chat-scroll-key]"))
+    .find((message) => message.dataset.chatScrollKey === position.key);
+  const viewportTop = scroller === box ? box.getBoundingClientRect().top : 0;
+  scroller.scrollTop = anchor
+    ? scroller.scrollTop + anchor.getBoundingClientRect().top - viewportTop - position.offset
+    : position.top;
+}
 function rememberChatSnapshot(conversation) {
   chatSnapshots.delete(conversation.id);
   chatSnapshots.set(conversation.id, conversation);
@@ -1188,6 +1221,7 @@ async function loadChat() {
   const visible = saved.conversations.filter((c) => (c.mode || "chat") === mode);
   const ids = new Set(saved.conversations.map((c) => c.id));
   for (const id of chatSnapshots.keys()) if (!ids.has(id)) chatSnapshots.delete(id);
+  for (const id of chatScrollPositions.keys()) if (!ids.has(id)) chatScrollPositions.delete(id);
   if (openingAtStart === chatOpening && !visible.some((c) => c.id === chatId)) {
     chatId = chatNoSelection ? "" : visible[0]?.id || "";
     displayedChatId = "";
@@ -1219,6 +1253,7 @@ function clearChatCache() {
   chatOpening++;
   chatListOpening++;
   chatSnapshots.clear();
+  chatScrollPositions.clear();
   codexActivityCache.clear();
   chatSavedConversations = [];
   chatListCached = false;
@@ -1287,6 +1322,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   const opening = ++chatOpening;
   const selecting = displayedChatId !== id;
   if (selecting) {
+    saveChatScroll();
     chatVisibleToolRows = 80;
     showChatCommandOutput("");
     showChatComposer(expectedMode, id);
@@ -1306,6 +1342,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     if ([401, 403].includes(error.status)) clearChatCache();
     if (error.status === 404) {
       chatSnapshots.delete(id);
+      chatScrollPositions.delete(id);
       if (opening === chatOpening && tab === expectedMode) clearChatView();
     }
     throw error;
@@ -1323,8 +1360,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
 function showChatSnapshot(c, preserveSelection = false) {
   const id = c.id;
   const refreshingDisplayedChat = displayedChatId === id;
-  const transcript = $("#chat-messages");
-  const distanceFromBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
+  if (refreshingDisplayedChat) saveChatScroll();
   const pendingModel = preserveSelection && refreshingDisplayedChat ? $("#chat-model").value : "";
   showChatComposer(c.mode || "chat", id);
   currentChatSnapshot = c;
@@ -1405,10 +1441,11 @@ function showChatSnapshot(c, preserveSelection = false) {
       }
     }
   };
-  for (const m of c.messages) {
+  for (const [index, m] of c.messages.entries()) {
     flushTranscriptHistory(m.created_at);
     const item = document.createElement("div");
     item.className = "chat-message " + m.role;
+    item.dataset.chatScrollKey = `${m.created_at || ""}/${index}`;
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = m.role + " ? " + m.model +
@@ -1511,11 +1548,6 @@ function showChatSnapshot(c, preserveSelection = false) {
   syncDesktopToolVisibility();
   applyDesktopToolPagination();
   syncChatLive();
-  const pinToBottom = forceChatScrollBottom || !refreshingDisplayedChat || distanceFromBottom <= 90;
-  box.scrollTop = pinToBottom
-    ? box.scrollHeight
-    : Math.max(0, box.scrollHeight - box.clientHeight - distanceFromBottom);
-  forceChatScrollBottom = false;
   selectSavedChatModel(c.model);
   if (pendingModel && pendingModel !== c.model) $("#chat-model").value = pendingModel;
   chatProviderChanged();
@@ -1533,6 +1565,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     ? chatContextStatus(c)
     : "This conversation uses " + c.model + ". Continue with the selected model, or start a new conversation.";
   displayedChatId = c.id;
+  restoreChatScroll(c.id);
 }
 
 function connectChatActivity(c) {
@@ -1547,6 +1580,7 @@ function connectChatActivity(c) {
 function restoreChatView(mode) {
   if (chatListCached) renderSavedConversationList(mode);
   if (currentChatSnapshot?.id === chatId && displayedChatId === chatId) {
+    restoreChatScroll(chatId);
     connectChatActivity(currentChatSnapshot);
     return;
   }
@@ -1702,6 +1736,7 @@ $("#chat-delete").onclick = async () => {
       {method: "DELETE", headers: {"Content-Type": "application/json"}, body: "{}"});
     if (!response.ok) throw new Error("delete failed: " + response.status);
     chatSnapshots.delete(chatId);
+    chatScrollPositions.delete(chatId);
     openChatTabs = openChatTabs.filter((id) => id !== chatId); saveChatTabs(); chatId = "";
     try { localStorage.removeItem("dash-chat-id-" + (tab === "coding" ? "coding" : "chat")); } catch (e) { /* private window */ }
     await loadChat();
@@ -2328,6 +2363,7 @@ function setMobileCodingFileOpen(open) {
 }
 function setMobileCodingView(view) {
   const files = view === "files", setup = view === "setup", workbench = $("#coding-workbench");
+  if (tab === "coding" && view !== "chat") saveChatScroll();
   workbench.classList.toggle("mobile-coding-chat", view === "chat");
   workbench.classList.toggle("mobile-coding-files", files);
   workbench.classList.toggle("mobile-coding-setup", setup);
@@ -2337,6 +2373,7 @@ function setMobileCodingView(view) {
   }
   for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
     button.setAttribute("aria-selected", String(button.dataset.mobileCodingView === view));
+  if (tab === "coding" && view === "chat" && chatId === displayedChatId) restoreChatScroll(chatId);
   if (files && chatId) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
 }
 for (const button of document.querySelectorAll("[data-mobile-coding-view]"))

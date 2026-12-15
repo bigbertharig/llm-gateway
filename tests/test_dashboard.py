@@ -212,6 +212,7 @@ const localStorage = {getItem: (key) => storage.get(key), setItem: (key, value) 
 const dashboardTabs = new Set(["chat", "coding", "rig", "models", "cloud"]);
 const narrowChatLayout = {matches: false}, narrowCodingLayout = {matches: false};
 const showCodingSidebar = () => {}, refresh = () => {}, watchCodexEvents = () => {};
+const saveChatScroll = () => {};
 let tab = "chat", shownTab = null, chatId = "", displayedChatId = "", chatBoundModel = "";
 let currentChatSnapshot = null, activeChatWorkspace = null, forceChatScrollBottom, chatNoSelection;
 let chatOpening = 0, chatListOpening = 0;

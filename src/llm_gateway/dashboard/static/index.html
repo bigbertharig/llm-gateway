@@ -32,7 +32,7 @@
         <ol>
           <li><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration</a> on the rig and start its controller.</li>
           <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models">Connect it to Gateway</a> as the primary rig, then refresh Fleet.</li>
-          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Enroll workers or add another rig or Gateway</a> when you need them.</li>
+          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Add another rig or Gateway</a> when you need them.</li>
         </ol>
       </details>
       <p id="rig-connection-troubleshooting" class="setup-status" hidden>Check the control service and run <code>rig observe</code> on the GPU host.</p>
@@ -44,48 +44,52 @@
     </section>
     <section class="rig-panel">
       <h2>Rigs</h2>
-      <div id="fleet-rigs" class="scroll"></div>
+      <details id="fleet-primary" class="fleet-device" hidden>
+        <summary id="fleet-primary-summary"></summary>
+        <div id="rig-content" class="fleet-device-body">
+          <div id="rig-summary" class="rig-overview"></div>
+          <div id="rig-health" class="rig-health"></div>
+          <div id="rig-alerts" class="rig-alerts"></div>
+          <div class="rig-heading"><h2>GPUs</h2><span id="rig-gpu-count" class="line"></span></div>
+          <div class="board" id="board"></div>
+          <div class="rig-lower">
+            <section class="rig-panel"><h2>Loaded models and chats</h2><div id="profiles"></div></section>
+            <section class="rig-panel"><h2>Current work and reservations</h2><div id="rig-active"></div></section>
+          </div>
+          <details class="rig-details"><summary>Operations and history</summary>
+            <div class="rig-operations">
+              <section><h2>Load a model</h2>
+                <form class="inline" id="load-form">
+                  <label>Model <select name="model" id="load-model"></select></label>
+                  <label>Use <select name="use"><option>chat</option><option>benchmark</option><option>worker</option></select></label>
+                  <button class="act" type="submit">Load model</button>
+                  <details><summary>Placement overrides</summary>
+                    <label>Card count <input name="cards" type="number" min="1" placeholder="Automatic" size="6"></label>
+                    <label>Specific GPU IDs <input name="gpu_ids" placeholder="Automatic" size="9"></label>
+                    <label>Wait for busy cards (s) <input name="wait_s" value="0" size="6"></label>
+                    <label>Extra runtime args <input name="args" size="18"></label>
+                    <label><span><input type="checkbox" name="force"> Stop current workloads first</span></label>
+                  </details>
+                </form></section>
+              <section><h2>Rig plan</h2><div class="scroll" id="plan"></div></section>
+              <section><h2>Runs</h2><div class="scroll" id="runs"></div></section>
+              <section><h2>Events</h2><div id="events"></div></section>
+            </div>
+          </details>
+        </div>
+        <p id="fleet-primary-unavailable" class="fleet-device-body line" hidden>Gateway could not read this Orchestration controller.</p>
+      </details>
+      <div id="fleet-rigs"></div>
     </section>
     <section class="rig-panel">
       <h2>CPU workers and swarms</h2>
-      <p class="line">Combine individually enrolled workers into a group for monitoring.</p>
+      <p class="line"><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#cpu-image-monitoring-and-swarms">Set up a CPU worker</a></p>
       <div id="fleet-workers"></div>
       <form id="fleet-swarm-form" class="inline" hidden>
         <label>Swarm name <input name="name" required maxlength="64"></label>
         <button class="act" type="submit">Create swarm</button>
       </form>
     </section>
-    <div id="rig-content">
-      <div id="rig-summary" class="rig-overview"></div>
-      <div id="rig-health" class="rig-health"></div>
-      <div id="rig-alerts" class="rig-alerts"></div>
-      <div class="rig-heading"><h2>GPU fleet</h2><span id="rig-gpu-count" class="line"></span></div>
-      <div class="board" id="board"></div>
-      <div class="rig-lower">
-        <section class="rig-panel"><h2>Loaded models and chats</h2><div id="profiles"></div></section>
-        <section class="rig-panel"><h2>Current work and reservations</h2><div id="rig-active"></div></section>
-      </div>
-      <details class="rig-details"><summary>Operations and history</summary>
-        <div class="rig-operations">
-          <section><h2>Load a model</h2>
-            <form class="inline" id="load-form">
-              <label>Model <select name="model" id="load-model"></select></label>
-              <label>Use <select name="use"><option>chat</option><option>benchmark</option><option>worker</option></select></label>
-              <button class="act" type="submit">Load model</button>
-              <details><summary>Placement overrides</summary>
-                <label>Card count <input name="cards" type="number" min="1" placeholder="Automatic" size="6"></label>
-                <label>Specific GPU IDs <input name="gpu_ids" placeholder="Automatic" size="9"></label>
-                <label>Wait for busy cards (s) <input name="wait_s" value="0" size="6"></label>
-                <label>Extra runtime args <input name="args" size="18"></label>
-                <label><span><input type="checkbox" name="force"> Stop current workloads first</span></label>
-              </details>
-            </form></section>
-          <section><h2>Rig plan</h2><div class="scroll" id="plan"></div></section>
-          <section><h2>Runs</h2><div class="scroll" id="runs"></div></section>
-          <section><h2>Events</h2><div id="events"></div></section>
-        </div>
-      </details>
-    </div>
   </section>
 
   <section id="tab-models" hidden>

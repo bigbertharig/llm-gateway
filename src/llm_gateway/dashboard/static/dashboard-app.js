@@ -25,12 +25,6 @@ let tab = (() => {
   catch (e) { return dashboardTabs.has("rig") ? "rig" : "chat"; }
 })();
 let shownTab = null;
-let forceChatScrollBottom = false;
-function scrollActiveChatToBottom() {
-  if (!(["chat", "coding"].includes(tab)) || !chatId) return;
-  const box = $("#chat-messages");
-  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
-}
 function show(name, navigation = "push") {
   if (!dashboardTabs.has(name)) name = dashboardTabs.has("rig") ? "rig" : "chat";
   if (navigation !== "none") {
@@ -39,6 +33,7 @@ function show(name, navigation = "push") {
       history[navigation === "replace" ? "replaceState" : "pushState"](null, "", target);
   }
   if (shownTab !== name && (shownTab === "chat" || shownTab === "coding")) {
+    saveChatScroll();
     saveChatComposer();
     chatOpening++;
     chatListOpening++;
@@ -77,9 +72,8 @@ function show(name, navigation = "push") {
 document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
 window.addEventListener("popstate", () => show(tabFromPath() || tab, "none"));
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { scrollActiveChatToBottom(); refresh(true); }
+  if (!document.hidden) refresh(true);
 });
-window.addEventListener("focus", scrollActiveChatToBottom);
 $("#load-form").onsubmit = (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -101,6 +95,7 @@ function showRigConnection(title, message, connected = false) {
     $("#rig-connection-setup").dataset.initialized = "true";
   }
   $("#rig-content").hidden = !connected;
+  $("#fleet-primary-unavailable").hidden = connected;
 }
 async function refreshRig() {
   const fleet = await api("fleet");

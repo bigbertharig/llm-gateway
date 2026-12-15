@@ -44,8 +44,27 @@ accounts and workspaces you want to use.
 
 ### CPU image monitoring and swarms
 
-Enable GATEWAY_FLEET_DB on the Gateway and give each worker an existing trusted
-SSH tunnel to the loopback Gateway endpoint. Then run the image observer:
+Start with an existing Linux installation, or flash a
+[stock Armbian image for Orange Pi Prime](https://www.armbian.com/orange-pi-prime/)
+and complete its first boot. Gateway supplies the observer in
+[`tools/fleet_cpu_probe.py`](../tools/fleet_cpu_probe.py). The base operating
+system comes from Armbian. Gateway also includes an optional
+[Orange Pi Prime image builder](../tools/build_orange_image.py) and its
+[systemd files](../tools/orange_image). The builder pins a specific Armbian
+release and requires your site's configuration and controller public key.
+Build the customized image for your own site. There is currently no
+prebuilt Gateway worker image release.
+
+Enable `GATEWAY_FLEET_DB` on the Gateway and give each worker a trusted SSH
+reverse tunnel from a loopback port on the worker to the Gateway listener.
+On an existing Linux worker, copy `tools/fleet_cpu_probe.py` from Gateway to
+the worker and run this command there, using its tunnel port:
+
+```bash
+python3 fleet_cpu_probe.py --observe --gateway http://127.0.0.1:18082
+```
+
+On an image made with the Gateway builder, the observer is already installed:
 
 ```bash
 /usr/local/sbin/bertha-fleet-observer --observe --gateway http://127.0.0.1:18082

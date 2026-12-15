@@ -525,7 +525,16 @@ a { color: var(--cool); }
 .setup-compact { padding-block: 9px; }
 
 #tab-rig > .rig-panel + .rig-panel { margin-top: 12px; }
-#rig-content { margin-top: 16px; }
+.fleet-device { margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.fleet-device > summary { padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
+.fleet-device > summary::marker { color: var(--cool); }
+.fleet-device > summary .tag { margin-inline: 6px; }
+.fleet-device-status { color: var(--muted); }
+.fleet-device-body { padding: 12px; border-top: 1px solid var(--line); }
+.fleet-device-body > ul, .fleet-ungrouped > ul { margin: 0; }
+.fleet-device-body > ul + button { margin-top: 10px; }
+.fleet-ungrouped { margin-top: 10px; }
+.fleet-ungrouped > h3 { margin: 0 0 6px; }
 .directory-panel {
   margin-block: 14px;
   border: 1px solid var(--line);

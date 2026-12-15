@@ -124,11 +124,25 @@ function renderFleet(fleet) {
   $("#fleet-gateways").innerHTML = `<li><b>${esc(fleet.gateway)}</b> <span class="tag">This Gateway</span></li>` +
     fleet.peers.map((peer) => `<li><a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">${esc(peer.name)}</a>
       <span class="tag">Peer Gateway</span></li>`).join("");
-  $("#fleet-rigs").innerHTML = fleet.rigs.length ? `<table><thead><tr>
-    <th>Rig</th><th>Connection</th><th>Status</th><th>GPUs free</th></tr></thead><tbody>` +
-    fleet.rigs.map((rig) => `<tr><td>${esc(rig.id)}</td><td>${rig.role === "primary" ? "Primary controller" : "Monitoring"}</td>
-      <td>${esc(rig.state)}</td><td>${rig.gpus == null ? "?" : esc(rig.free_gpus + " / " + rig.gpus)}</td></tr>`).join("") +
-    "</tbody></table>" : '<p class="line">No Orchestration devices configured.</p>';
+  function rigSummary(rig) {
+    return `<strong>${esc(rig.id)}</strong> <span class="tag">${rig.role === "primary" ? "Primary controller" : "Monitoring"}</span>
+      <span class="fleet-device-status">${esc(rig.state)}${rig.gpus == null ? "" : ` ? ${rig.free_gpus} / ${rig.gpus} GPUs free`}</span>`;
+  }
+  const primary = fleet.rigs.find((rig) => rig.role === "primary");
+  $("#fleet-primary").hidden = !primary;
+  if (primary) $("#fleet-primary-summary").innerHTML = rigSummary(primary);
+  const rigs = $("#fleet-rigs");
+  const openRigs = new Set(Array.from(rigs.querySelectorAll("details[open]"), (card) => card.dataset.rig));
+  rigs.innerHTML = fleet.rigs.filter((rig) => rig.role !== "primary").map((rig) =>
+    `<details class="fleet-device" data-rig="${esc(rig.id)}" ${openRigs.has(rig.id) ? "open" : ""}>
+      <summary>${rigSummary(rig)}</summary>
+      <div class="fleet-device-body line">
+        ${rig.mode ? `<div>Mode ? ${esc(rig.mode)}</div>` : ""}
+        ${rig.observed_at ? `<div>Last observed ? ${esc(rig.observed_at)}</div>` : ""}
+        <div>This controller is monitored by Gateway.</div>
+      </div>
+    </details>`).join("");
+  if (!fleet.rigs.length) rigs.innerHTML = '<p class="line">No Orchestration devices configured.</p>';
   const workers = $("#fleet-workers");
   const form = $("#fleet-swarm-form");
   const canControl = hasDashboardPermission("rig-control");
@@ -146,12 +160,15 @@ function renderFleet(fleet) {
   }
   workers.innerHTML = fleet.workers.swarms.map((swarm) => {
     const online = swarm.members.filter((id) => nodes.get(id)?.online).length;
-    return `<details class="rig-details" data-swarm="${esc(swarm.name)}" ${expanded.has(swarm.name) ? "open" : ""}>
-      <summary>${esc(swarm.name)} ? ${online} / ${swarm.members.length} online</summary>
-      <ul>${swarm.members.map((id) => workerRow(nodes.get(id), id, false)).join("")}</ul>
-      ${canControl ? `<button class="act" type="button" data-dissolve-swarm="${esc(swarm.name)}">Dissolve swarm</button>` : ""}
+    return `<details class="fleet-device" data-swarm="${esc(swarm.name)}" ${expanded.has(swarm.name) ? "open" : ""}>
+      <summary><strong>${esc(swarm.name)}</strong> <span class="tag">Swarm</span>
+        <span class="fleet-device-status">${online} / ${swarm.members.length} online</span></summary>
+      <div class="fleet-device-body">
+        <ul>${swarm.members.map((id) => workerRow(nodes.get(id), id, false)).join("")}</ul>
+        ${canControl ? `<button class="act" type="button" data-dissolve-swarm="${esc(swarm.name)}">Dissolve swarm</button>` : ""}
+      </div>
       </details>`;
-  }).join("") + (ungrouped.length ? `<ul>${ungrouped.map((node) => workerRow(node, node.id, true)).join("")}</ul>` : "");
+  }).join("") + (ungrouped.length ? `<div class="fleet-ungrouped"><h3>Ungrouped workers</h3><ul>${ungrouped.map((node) => workerRow(node, node.id, true)).join("")}</ul></div>` : "");
   if (!workers.innerHTML) workers.textContent = fleet.workers.enabled ? "No CPU workers have checked in." : "Worker registration is disabled.";
   form.hidden = !canControl || !ungrouped.length;
   form.onsubmit = async (event) => {
