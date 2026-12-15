@@ -33,7 +33,7 @@
         <li>Restart Gateway after a configuration change. Use Refresh to check the connection again.</li>
       </ol>
       <p id="rig-connection-troubleshooting" hidden>Check the control service and run <code>rig observe</code> on the GPU host. Use Refresh after resolving the reported issue.</p>
-      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Connect Gateway to Orchestration</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md" target="_blank" rel="noopener noreferrer">Set up a rig</a></p>
+      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Connect Gateway to Orchestration</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md" target="_blank" rel="noopener noreferrer">Install Orchestration for rig controls</a></p>
     </div>
     <div id="rig-content">
       <div id="rig-summary" class="rig-overview"></div>
@@ -69,21 +69,26 @@
   </section>
 
   <section id="tab-models" hidden>
-    <p class="line">Gateway includes a small starter catalog for a fresh machine. Orchestration remains the authority for local files, registration, placement, loading and validation.</p>
     <div id="model-summary" class="rig-overview"></div>
     <section id="model-connection" class="rig-panel model-connection"></section>
-    <div class="rig-heading"><h2>Starter models</h2><span class="line">Suggestions, not automatic downloads</span></div>
+    <h2>Starter models</h2>
+    <p class="line">Download a model to this Gateway and start it on the CPU. When it is ready, select it in Chat or Coding.</p>
+    <p id="starter-runtime-help" class="line" hidden><a href="https://github.com/ggml-org/llama.cpp/releases">Install llama-server</a>, put it on the Gateway service PATH or set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
     <div id="model-starters" class="model-starters"></div>
-    <details class="rig-details" id="model-onboarding">
-      <summary>Fresh-rig download and installation steps</summary>
-      <ol>
-        <li>Run Orchestration's new-rig preflight and choose a private model directory.</li>
-        <li>Review the model license, publisher repository, exact filename, revision and expected checksum.</li>
-        <li>Use a starter card's resumable download command on the rig. Replace <code>/absolute/path/to/models</code>.</li>
-        <li>Register the downloaded GGUF through Orchestration's immutable <code>profile.register</code> lifecycle operation.</li>
-        <li>Run the quick smoke on one verified device before increasing context, concurrency or placement.</li>
-      </ol>
-      <p class="line">Gateway does not execute an arbitrary download URL. A future one-click installer requires a reviewed catalog entry with an immutable source revision and SHA-256, and an Orchestration-owned installation operation.</p>
+    <p><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration for GPU placement and managed model profiles</a></p>
+    <details class="rig-details">
+      <summary>Five model sizes for rig testing</summary>
+      <p class="line">These Qwen2.5 Instruct tiers use Q4_K_M weights. Run Orchestration?s fit check for your cards and context before loading. Download every shard for the chosen size.</p>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Model</th><th scope="col">Weights</th><th scope="col">Test</th></tr></thead>
+        <tbody>
+          <tr><td>0.5B starter</td><td>0.49 GB</td><td>Quick smoke test</td></tr>
+          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/tree/bb5d59e06d9551d752d08b292a50eb208b07ab1f">7B</a></td><td>4.68 GB</td><td>Single-card baseline</td></tr>
+          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/tree/b466e1f8c07172155743e8e1307507d8a4f91fbd">14B</a></td><td>8.99 GB</td><td>Single-card limit or first split</td></tr>
+          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-32B-Instruct-GGUF/tree/a15e3cc10f8bbb2c0af6f8f1f34a32e3b060c09d">32B</a></td><td>19.85 GB</td><td>Multi-card placement</td></tr>
+          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-72B-Instruct-GGUF/tree/7ca3bc388f97b264c4283bc9bf1055e2abc38441">72B</a></td><td>44.01 GB</td><td>Large split and context headroom</td></tr>
+        </tbody>
+      </table></div>
     </details>
     <div class="rig-heading"><h2>Installed and published models</h2><span class="line">Live Orchestration snapshot</span></div>
     <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. uN marks unreadable answers. Speed is the latest imported runtime characterization.</p>
@@ -94,7 +99,7 @@
     <p class="line">This tab is usable without a Benchmarking checkout. Gateway explains the evidence state; when connected, Orchestration supplies its last validated local snapshot. Benchmarking is an optional producer of newer test evidence.</p>
     <div id="benchmark-summary" class="rig-overview"></div>
     <section id="benchmark-connection" class="rig-panel model-connection"></section>
-    <p><a href="https://github.com/bigbertharig/benchmarking" target="_blank" rel="noopener noreferrer">Benchmarking setup and evidence</a></p>
+    <p><a href="https://github.com/bigbertharig/benchmarking" target="_blank" rel="noopener noreferrer">Install Benchmarking to run tests and publish evidence</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">Import results through Orchestration</a></p>
     <h2>Model evidence</h2><div class="scroll" id="benchmark-evidence"></div>
   </section>
 
@@ -284,6 +289,7 @@
   </section>
 
   <section id="tab-coding" hidden>
+    <p class="line">Starter models answer coding questions locally. <a href="https://github.com/bigbertharig/llm-harness">Install Harness for local coding agents and tools</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">configure the Harness connection</a>.</p>
     <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
       <span id="coding-window-title" hidden>Coding workspace</span>
       <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">

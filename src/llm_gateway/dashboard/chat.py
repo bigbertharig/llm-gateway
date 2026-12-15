@@ -36,6 +36,7 @@ from .claude_code import ClaudeCodeBridge, ClaudeCodeError
 from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .local_chat_endpoint import LocalChatEndpoint
+from .starter_library import StarterLibrary
 from .coding_workspace import list_files, read_file, read_image, search_files, save_file
 from .transfers import selected_items
 from . import dashboard_mcp_servers, tool_runtime
@@ -1243,7 +1244,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
            codex: CodexBridge | None = None, shared_inference=None,
            cloud_settings: CloudSettings | None = None,
            claude_code: ClaudeCodeBridge | None = None,
-           codex_api: CodexBridge | None = None) -> APIRouter:
+           codex_api: CodexBridge | None = None,
+           starter_library: StarterLibrary | None = None) -> APIRouter:
     root = Path(os.getenv("CHAT_DATA_ROOT") or (Path.home() / ".local/share/llm-gateway/chat"))
     store: ChatStore | None = None
     test_store: ChatStore | None = None
@@ -1275,6 +1277,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     claude_code = claude_code or ClaudeCodeBridge()
     openrouter = OpenRouterApi(cloud_settings)
     local_endpoint = LocalChatEndpoint()
+    starter_library = starter_library or StarterLibrary()
     active_codex: set[str] = set()
     codex_turn_locks: dict[str, asyncio.Lock] = {}
     active_local: set[str] = set()
@@ -1474,7 +1477,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             codex_api_account = await codex_api.account()
         except (CodexBridgeError, AttributeError):
             codex_api_account = {"connected": False}
-        return {"rig_available": rig_available, "rig_busy": availability["busy"],
+        starter = starter_library.endpoint
+        return {"starter_models": [{"id": starter.model_id, "model": starter.label, "ready": True}]
+                if starter and await starter.ready() else [],
+                "rig_available": rig_available, "rig_busy": availability["busy"],
                 "claude_api_available": claude.available(),
                 "claude_code_available": claude_code_account.get("connected") is True,
                 "codex_subscription_available": codex_subscription_account.get("connected") is True,
@@ -1590,6 +1596,17 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 except (CodexBridgeError, TypeError, ValueError) as exc:
                     raise ManagerError(400, str(exc)) from exc
             return await asyncio.to_thread(target.create, model, "openrouter", cwd, mode)
+        if isinstance(model, str) and model.startswith("local-endpoint/starter/"):
+            starter = starter_library.endpoint_for(model)
+            if not starter or not await starter.ready():
+                raise ManagerError(503, "Activate this starter model in Models first")
+            cwd = None
+            if mode == "coding" and body.get("cwd"):
+                try:
+                    cwd = str(codex.workspace(body.get("cwd")))
+                except (CodexBridgeError, TypeError, ValueError) as exc:
+                    raise ManagerError(400, str(exc)) from exc
+            return await asyncio.to_thread(target.create, model, local_endpoint.provider, cwd, mode)
         if local_endpoint.matches(model):
             if mode != "chat":
                 raise ManagerError(400, "This local endpoint is available in Chat")
@@ -1845,8 +1862,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             return {"state": "ready", "profile": conversation["model"],
                     "context_length": None, "gpu_ids": []}
         if conversation["provider"] == local_endpoint.provider:
-            if not local_endpoint.matches(conversation["model"]) or not await local_endpoint.ready():
-                raise ManagerError(503, "The local model is unavailable")
+            model = conversation["model"]
+            endpoint = local_endpoint if local_endpoint.matches(model) else starter_library.endpoint_for(model)
+            if not endpoint or not await endpoint.ready():
+                raise ManagerError(503, "The local model is unavailable. Check Models.")
             return {"state": "ready", "profile": conversation["model"], "context_length": None, "gpu_ids": []}
         if is_codex(conversation):
             raise ManagerError(400, "Codex sessions do not load rig models")
@@ -2091,8 +2110,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                     duration_ms=round((time.monotonic() - started) * 1000))
             return {"answer": result["answer"], "model": "Claude"}
         if conversation["provider"] == local_endpoint.provider:
-            if model != conversation["model"] or not local_endpoint.matches(model):
-                raise ManagerError(409, "This chat uses a different or unavailable local endpoint model")
+            if model != conversation["model"]:
+                raise ManagerError(409, "This chat uses a different local model")
+            if not local_endpoint.matches(model) and not starter_library.endpoint_for(model):
+                raise ManagerError(409, "Activate this local model in Models before continuing")
             if images or files:
                 raise ManagerError(400, "This local model supports text messages")
             if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_MESSAGE:
@@ -2101,7 +2122,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             prompt = prompt.strip()
             history = [{"role": row["role"], "content": _message_content(row)}
                        for row in conversation["messages"] if row["role"] in ("user", "assistant", "system")]
-            answer, usage = await local_endpoint.turn([*history, {"role": "user", "content": prompt}])
+            messages = [*history, {"role": "user", "content": prompt}]
+            if local_endpoint.matches(model):
+                answer, usage = await local_endpoint.turn(messages)
+            else:
+                answer, usage = await starter_library.turn(model, messages)
             await asyncio.to_thread(
                 get_store(cid).append_exchange, cid, len(conversation["messages"]), model, prompt, answer,
                 turn_id=getattr(request.state, "local_turn_id", None),

@@ -978,7 +978,7 @@ function chatProviderChanged() {
     : cloud ? "Cloud research chat."
     : claude ? "Claude API chat uses the same reviewed harness tools as local chat. No rig GPU load is needed."
     : claudeCode ? "Claude Code uses the connected Claude subscription and the selected workspace. No rig GPU load is needed."
-    : $("#chat-model").value.startsWith("local-endpoint/") ? "Runs on the configured local inference endpoint. Text only."
+    : $("#chat-model").value.startsWith("local-endpoint/") ? "Runs locally and supports text prompts."
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex.";
   $("#chat-attach-row").hidden = false;
@@ -1074,7 +1074,7 @@ async function loadChat() {
   const openingAtStart = chatOpening;
   const [opts, saved] = await Promise.all([api("chat/options"), api("chat/conversations")]);
   if (listOpening !== chatListOpening || mode !== (tab === "coding" ? "coding" : "chat")) return;
-  const choices = [...(opts.models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
+  const choices = [...(opts.models || []), ...(opts.starter_models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
   chatOptions = opts; chatSavedConversations = saved.conversations;

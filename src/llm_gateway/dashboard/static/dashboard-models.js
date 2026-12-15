@@ -55,39 +55,55 @@ function modelBytes(value) {
   while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index++; }
   return `${amount.toFixed(index > 2 ? 2 : 1)} ${units[index]}`;
 }
-function starterSourceUrl(row) {
-  return `https://huggingface.co/${row.repository}/tree/main`;
-}
 function starterDownloadUrl(row) {
-  return `https://huggingface.co/${row.repository}/resolve/main/${encodeURIComponent(row.gguf_file)}`;
+  return "https://huggingface.co/" + row.repository + "/resolve/" + row.revision + "/" + encodeURIComponent(row.gguf_file);
 }
-function starterCommand(row) {
-  return `mkdir -p "/absolute/path/to/models" && curl --fail --location --continue-at - ` +
-    `--output "/absolute/path/to/models/${row.gguf_file}" "${starterDownloadUrl(row)}"`;
-}
-function renderStarterModels(rows, installed) {
+let starterPoll;
+function renderStarterModels(rows, library) {
   const target = $("#model-starters");
-  target.innerHTML = rows.map((row, index) => {
-    const present = installed.some((model) => model.model === row.model);
+  const job = library.job;
+  const busy = job && !["error", "ready"].includes(job.state);
+  clearTimeout(starterPoll);
+  if (busy) starterPoll = setTimeout(() => {
+    if (tab === "models") api("models").then(renderModels).catch((error) => toast(error.message, "bad"));
+  }, 2000);
+  $("#starter-runtime-help").hidden = library.runtime_available;
+  target.innerHTML = rows.map((row) => {
+    const installed = (library.installed || []).includes(row.id);
+    const active = library.active === row.id;
+    let state = active ? "Ready in Chat and Coding" : installed ? "Downloaded" : "Available";
+    if (job?.id === row.id && job.state === "downloading") state = "Downloading " + Math.floor(job.received / job.size * 100) + "%";
+    else if (job?.id === row.id && job.state === "runtime-download") state = "Downloading llama-server…";
+    else if (job?.id === row.id && busy) state = "Preparing local runtime…";
+    else if (job?.id === row.id && job.state === "error") state = job.message;
     return `<article class="model-starter-card">
       <div class="model-starter-heading"><div><span class="tag role">${esc(row.id)}</span>
-        <h3>${esc(row.model)}</h3></div><span class="tag ${present ? "good" : ""}">${present ? "Published" : "Suggested"}</span></div>
+        <h3>${esc(row.model)}</h3></div><span class="tag ${active ? "good" : ""}" role="status">${esc(state)}</span></div>
       <p>${esc(row.purpose)}</p>
       <dl><div><dt>File</dt><dd>${esc(row.gguf_file)}</dd></div>
         <div><dt>Quantization</dt><dd>${esc(row.quantization)}</dd></div>
         <div><dt>Approximate size</dt><dd>${modelBytes(row.approx_download_bytes)}</dd></div>
         <div><dt>Starting context</dt><dd>${Number(row.initial_context_tokens).toLocaleString()} tokens</dd></div></dl>
-      <div class="model-card-actions"><a class="act-link" href="${esc(starterSourceUrl(row))}" target="_blank" rel="noopener noreferrer">Review publisher files</a>
-        <button class="act" type="button" data-starter-copy="${index}">Copy resumable download command</button></div>
-      <details><summary>Show command</summary><pre><code>${esc(starterCommand(row))}</code></pre></details>
-    </article>`;
+      <div class="model-card-actions">
+        <button class="act" type="button" data-starter-activate="${esc(row.id)}" ${busy || active || !library.runtime_available ? "disabled" : ""}>${installed ? "Activate model" : "Download model"}</button>
+        <a class="act-link" href="${esc(starterDownloadUrl(row))}" target="_blank" rel="noopener noreferrer">Download GGUF from Hugging Face</a>
+      </div></article>`;
   }).join("");
-  target.querySelectorAll("[data-starter-copy]").forEach((button) => button.onclick = async () => {
-    const command = starterCommand(rows[Number(button.dataset.starterCopy)]);
-    try { await navigator.clipboard.writeText(command); toast("Download command copied. Review its destination and source before running it.", "good"); }
-    catch (_) { toast(command); }
+  target.querySelectorAll("[data-starter-activate]").forEach((button) => {
+    button.hidden = !hasDashboardPermission("model-control");
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const library = await api("models/activate", {id: button.dataset.starterActivate});
+        renderStarterModels(rows, library);
+      } catch (error) {
+        toast(error.message, "bad");
+        button.disabled = false;
+      }
+    };
   });
 }
+
 function renderModels(d) {
   modelsData = d;
   const models = d.models || [], starters = d.starters || [], state = d.connection?.state || "unknown";
@@ -99,8 +115,8 @@ function renderModels(d) {
   $("#model-connection").innerHTML = `<h2>${state === "connected" ? "Orchestration connected" : state === "configured" ? "Orchestration configured" : "Standalone model onboarding"}</h2>
     <p>${esc(d.connection?.message || "Local runtime state is unavailable.")}</p>
     <p class="line">${state === "connected" ? "Files and runtime policy remain owned by the connected Orchestration node." :
-      "You can review starter models now. Connect Orchestration when this Gateway should install, register, load or validate local models."}</p>`;
-  renderStarterModels(starters, models);
+      "Activate a starter here for local CPU inference. Connect Orchestration for GPU placement and rig control."}</p>`;
+  renderStarterModels(starters, d.starter_library || {});
   const cols = d.key_tests || [];
   $("#models").innerHTML = models.length ? `<table><tr>` +
     modelHeader("Model", "model") + modelHeader("Status", "status") +

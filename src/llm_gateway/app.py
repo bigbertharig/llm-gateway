@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
+from .dashboard.starter_library import StarterLibrary
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
 from .dashboard.codex_bridge import CodexBridge
@@ -114,6 +115,7 @@ def create_app(
     cloud_settings = CloudSettings()
     codex_api_bridge = CodexBridge(auth_home=cloud_settings.root / "codex-api")
     claude_code_bridge = ClaudeCodeBridge()
+    starter_library = StarterLibrary()
     chat_background = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -126,7 +128,9 @@ def create_app(
         timeout = httpx.Timeout(s.request_timeout_seconds, connect=10.0)
         app.state.http = httpx.AsyncClient(timeout=timeout, transport=upstream_transport)
         auto_continue = asyncio.create_task(chat_background()) if chat_background else None
+        starter_library.restore()
         yield
+        await starter_library.close()
         if auto_continue:
             auto_continue.cancel()
             await asyncio.gather(auto_continue, return_exceptions=True)
@@ -172,7 +176,7 @@ def create_app(
                 profiles.chat_offers = {}
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
-    app.include_router(dashboard_router(manager))
+    app.include_router(dashboard_router(manager, starter_library))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router
@@ -330,7 +334,7 @@ def create_app(
     chat_routes = chat_router(manager, profiles, forward, codex_bridge,
                               shared_inference=lambda pid, body: shared_completion(pid, body),
                               cloud_settings=cloud_settings, claude_code=claude_code_bridge,
-                              codex_api=codex_api_bridge)
+                              codex_api=codex_api_bridge, starter_library=starter_library)
     chat_background = chat_routes.auto_continue_loop
     app.include_router(chat_routes)
 

@@ -137,6 +137,9 @@ def test_model_and_benchmark_tabs_are_useful_without_orchestration(monkeypatch, 
         models = client.get('/dashboard/api/models').json()
         assert models['connection']['state'] == 'not_configured'
         assert models['models'] == [] and len(models['starters']) == 3
+        assert models['starter_library']['installed'] == []
+        assert client.post('/dashboard/api/models/activate', json={'id': 'https://example.com/model.gguf'}).status_code == 404
+        assert client.post('/dashboard/api/models/activate', json={'id': []}).status_code == 400
         benchmarks = client.get('/dashboard/api/benchmarks').json()
         assert benchmarks['connection']['state'] == 'not_configured'
         assert benchmarks['models'] == []

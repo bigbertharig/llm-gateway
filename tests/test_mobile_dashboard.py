@@ -221,6 +221,8 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     cid = "b" * 32
     assert operation("GET", "/mobile/api/benchmarks") == (
         "observe", "/dashboard/api/benchmarks")
+    assert operation("POST", "/mobile/api/models/activate") == (
+        "model-control", "/dashboard/api/models/activate")
     assert operation("GET", "/mobile/api/chat/codex/account") == (
         "workspace-read", "/dashboard/api/chat/codex/account")
     assert operation("POST", "/mobile/api/chat/conversations") == (

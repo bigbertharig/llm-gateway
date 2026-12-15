@@ -1,23 +1,26 @@
-# Local-model catalog and evidence display
+# Local model library and benchmark evidence
 
-Gateway owns a small packaged starter catalog and the Models and Benchmarking user
-experience. Those tabs remain available in cloud mode and on an empty machine.
-Starter entries are discovery hints: they include publisher locations, filenames,
-approximate sizes and conservative first-run settings. They do not authorize a
-download, register a runtime profile or claim that a model was tested.
+Gateway's **Models** tab offers three pinned GGUF starters. **Download model**
+downloads directly to the Gateway host, checks the publisher's SHA-256 and size,
+and activates the model. The Hugging Face link also offers a direct file download.
+**Activate model** reuses a verified download. Gateway restores the last active
+starter when it restarts.
 
-Orchestration owns local files, immutable profile registration, hardware fit,
-placement, lifecycle and the validated model/evidence snapshot. It may import
-optional Benchmarking evidence, resolve local profiles and publish current offers.
-Gateway renders that response without importing another repository's Python code.
-Gateway does not own `model_catalog.json`, `remote_profiles.json`, their generator
-or load-observation history. Model roles are resolved by an Orchestration request.
+Gateway uses an installed llama-server from PATH or the executable at
+GATEWAY_LLAMA_SERVER. With neither configured, supported Windows, Linux and
+Apple Silicon hosts get a pinned official llama.cpp runtime on the first
+activation. Other platforms can install llama-server separately. Gateway stores
+the model files and runtime in its private model-library directory next to its
+chat data. Set GATEWAY_MODEL_LIBRARY_ROOT to put the library on another disk.
 
-The Models tab deliberately generates a reviewed operator command instead of
-executing arbitrary URLs. One-click installation requires a future
-Orchestration-owned operation and starter records pinned to immutable publisher
-revisions and expected SHA-256 values. The owner must download to a configured
-private model root, verify bytes, register the resulting GGUF and retain a receipt.
+One starter is active at a time. Gateway runs it on the CPU behind a private
+loopback endpoint. Chat and Coding can use the model for text responses. Install
+[Harness](https://github.com/bigbertharig/llm-harness) for local coding agents
+and tools.
 
-Configure the connection in [standalone setup](STANDALONE.md). Import and runtime policy
-belong in the [Orchestration control-plane guide](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/CONTROL_PLANE.md).
+[Orchestration](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md)
+owns managed rig profiles, GPU placement and runtime lifecycle. The **Rig** tab
+shows that connection and its controls. Install
+[Benchmarking](https://github.com/bigbertharig/benchmarking) to run tests and
+publish evidence. The **Benchmarking** tab displays evidence from Orchestration's
+validated snapshot. The local starter library is independent of that snapshot.
