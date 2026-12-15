@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import hashlib
 import json
 import re
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from llm_gateway.model_library import read_library
 
 SCHEMA = "gpu-rig-compatible-set/1"
 PRODUCTS = ("benchmarking", "llm-harness", "llm-gateway", "llm_orchestration")
@@ -66,16 +70,7 @@ def artifact_hash(name: str, path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     if name != "model-library":
         raise ValueError("unknown artifact: " + name)
-    artifact = json.loads(path.read_text(encoding="utf-8"))
-    if artifact.get("schema") != "gpu-rig-model-library/1":
-        raise ValueError("unsupported model-library schema")
-    digest = artifact.get("source_sha256")
-    payload = {key: value for key, value in artifact.items() if key != "source_sha256"}
-    calculated = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                                            ensure_ascii=True).encode("utf-8")).hexdigest()
-    if digest != calculated:
-        raise ValueError("invalid model-library source hash")
-    return digest
+    return read_library(path)["source_sha256"]
 
 
 def main() -> int:

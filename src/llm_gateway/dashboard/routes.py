@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from ..orchestration_client import OrchestrationClient as Manager
+from ..model_library import display_summary
 from ..orchestration_client import ManagerError
 from ..fleet import FleetError
 from . import sources
@@ -97,8 +98,9 @@ def require_manager(manager):
     return manager
 
 
-def _model_catalog(manager) -> dict[str, Any]:
-    summary = manager.profiles.summary if manager is not None else {}
+def _model_catalog(manager, evidence=None) -> dict[str, Any]:
+    owner = manager.profiles.summary if manager is not None else {}
+    summary = evidence if evidence is not None else owner
     if not isinstance(summary, dict):
         summary = {}
     if manager is None:
@@ -109,12 +111,21 @@ def _model_catalog(manager) -> dict[str, Any]:
         connection = {"state": "connected", "message": "Model inventory and runtime policy are supplied by Orchestration.",
                       "node_id": manager.node.get("node_id")}
     return {"schema": "gateway-model-catalog/1", "connection": connection,
-            "models": summary.get("models") or [], "roles": summary.get("roles") or {},
+            "source": "benchmarking_export" if evidence is not None else "orchestration_model_catalog",
+            "source_sha256": summary.get("source_sha256"),
+            "runtime_source_sha256": owner.get("source_sha256") if isinstance(owner, dict) else None,
+            "models": summary.get("models") or [],
             "key_tests": summary.get("key_tests") or [], "evidence_error": summary.get("error")}
 
 
 def router(manager: Manager, fleet: FleetInventory,
-           installer: OrchestrationInstall) -> APIRouter:
+           installer: OrchestrationInstall, library_path: str = "") -> APIRouter:
+    evidence = None
+    if library_path:
+        try:
+            evidence = display_summary(Path(library_path))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            evidence = {"error": "Cannot read the configured Benchmarking export. Check GATEWAY_MODEL_LIBRARY and its version and hash."}
     r = APIRouter(prefix="/dashboard")
 
     @r.get("", include_in_schema=False)
@@ -246,14 +257,14 @@ def router(manager: Manager, fleet: FleetInventory,
     @r.get("/api/models")
     async def models():
         try:
-            return _model_catalog(manager)
+            return _model_catalog(manager, evidence)
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 
     @r.get("/api/benchmarks")
     async def benchmarks():
         try:
-            return sources.benchmark_evidence_summary(_model_catalog(manager))
+            return sources.benchmark_evidence_summary(_model_catalog(manager, evidence))
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 

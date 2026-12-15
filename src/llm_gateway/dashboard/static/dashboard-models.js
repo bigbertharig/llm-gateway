@@ -22,7 +22,7 @@ function modelSortValue(model, column) {
   if (column === "pipeline") return model.pipeline;
   if (column === "tok/s") return model.runtime?.decode_tps ?? null;
   if (column === "ctx") return model.runtime?.ctx ?? null;
-  if (column === "roles") return (model.roles || []).join(", ");
+  if (column === "profiles") return (model.profiles || []).join(", ");
   if (column === "source") return model.source_url || null;
   return model[column] ?? null;
 }
@@ -62,8 +62,14 @@ function renderModels(d) {
     "Connect an Orchestration controller to install and run local models.";
   const instructions = $("#model-install-instructions");
   instructions.hidden = ready && models.length > 0;
-  $("#model-library").hidden = !ready || !models.length;
-  if (ready && !models.length) {
+  $("#model-library").hidden = !models.length;
+  if (d.evidence_error) {
+    $("#model-connection-message").textContent = d.evidence_error;
+  } else if (d.source === "benchmarking_export") {
+    const differs = d.runtime_source_sha256 && d.runtime_source_sha256 !== d.source_sha256;
+    $("#model-connection-message").textContent = "Viewing Benchmarking evidence. " +
+      (differs ? "Orchestration uses a different library revision." : ready ? "Orchestration controls runtime availability." : d.connection.message);
+  } else if (ready && !models.length) {
     $("#model-connection-message").textContent = "Register a model in Orchestration to populate the library.";
   }
 
@@ -77,10 +83,10 @@ function renderModels(d) {
   const table = $("#models");
   table.innerHTML = `<table class="models-table"><thead><tr>` +
     modelHeader("Model", "model") + modelHeader("Status", "status") + modelHeader("Placement", "placement") +
-    modelHeader("Roles", "roles") + evidenceHead + modelHeader("Source", "source") + "</tr></thead><tbody>" +
+    modelHeader("Profiles", "profiles") + evidenceHead + modelHeader("Source", "source") + "</tr></thead><tbody>" +
     rows.map((m) => {
       const profiles = m.profiles || [];
-      const note = profiles.length > 1 ? profiles.join(" / ") : "";
+
       const scores = evidence ? cols.map((key) => {
         const score = m.scores?.[key];
         return `<td class="score num">${score ? fmt(score.score, 2) +
@@ -90,9 +96,9 @@ function renderModels(d) {
         `<td class="num">${m.pipeline == null ? "—" : fmt(m.pipeline, 2)}</td>
          <td class="num">${m.runtime?.decode_tps == null ? "—" : fmt(m.runtime.decode_tps, 1)}</td>
          <td class="num">${esc(m.runtime?.ctx || "—")}</td>` : "";
-      return `<tr><th scope="row">${esc(m.model)}${note ? `<small class="model-row-note">${esc(note)}</small>` : ""}</th>
+      return `<tr><th scope="row">${esc(m.model)}</th>
         <td>${modelStatus(m)}</td><td>${esc(m.placement || "—")}</td>
-        <td>${(m.roles || []).map((role) => `<span class="tag role">${esc(role)}</span>`).join("") || "—"}</td>
+        <td>${profiles.map((profile) => `<span class="tag">${esc(profile)}</span>`).join("") || "—"}</td>
         ${scores}<td>${modelSourceLink(m) || "—"}</td></tr>`;
     }).join("") + "</tbody></table>";
   table.querySelectorAll("[data-model-sort]").forEach((button) => button.onclick = () => {

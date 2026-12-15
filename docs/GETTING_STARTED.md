@@ -152,3 +152,16 @@ hostnames, account names, tokens and recovery details outside the repository.
 For deeper configuration, continue with [desktop profiles](DESKTOP_ACCESS.md),
 [standalone behavior](STANDALONE.md), [dashboard capabilities](DASHBOARD.md) and
 [installation boundaries](PORTABILITY.md).
+
+## Display model evidence without a rig
+
+Copy Benchmarking’s `model_library_export.json` to the Gateway host. Set
+`GATEWAY_MODEL_LIBRARY` to its absolute path and restart Gateway. Models and
+Benchmarks read the version 2 summary at startup after checking the content hash.
+Replace the file and restart to refresh the evidence. A missing or invalid
+configured file shows an error in both tabs.
+
+Leave the setting unset to use the connected Orchestration controller’s summary.
+When you configure both, the file supplies display data and Models flags a
+different controller revision. Orchestration always owns local runtime offers,
+placement and loading. A cloud-only Gateway can browse the file independently.

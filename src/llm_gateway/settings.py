@@ -56,6 +56,7 @@ class Settings:
     request_timeout_seconds: float
     # Bearer keys clients must send. Empty means no auth, which is only allowed on a loopback bind.
     api_keys: tuple[str, ...] = ()
+    model_library_path: str = ""
     runtime_enabled: bool = False
     orchestration_url: str = ''
     orchestration_token: str = ''
@@ -72,6 +73,7 @@ class Settings:
             start_timeout_seconds=float(os.getenv("START_TIMEOUT_SECONDS", "900")),
             request_timeout_seconds=float(os.getenv("REQUEST_TIMEOUT_SECONDS", "900")),
             api_keys=read_api_keys(Path(os.getenv("GATEWAY_API_KEYS_FILE", str(DEFAULT_API_KEYS_FILE)))),
+            model_library_path=os.getenv("GATEWAY_MODEL_LIBRARY", ""),
             runtime_enabled=os.getenv('GATEWAY_MODE', 'cloud' if not os.getenv('ORCHESTRATION_URL') else 'integrated') != 'cloud',
             orchestration_url=os.getenv('ORCHESTRATION_URL', ''),
             orchestration_token=os.getenv('ORCHESTRATION_CONTROL_TOKEN', ''),

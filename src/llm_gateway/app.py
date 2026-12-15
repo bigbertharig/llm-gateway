@@ -178,11 +178,11 @@ def create_app(
                 # Cloud paths remain available. Stale offers never authorize runtime operations.
                 profiles.rows = {}
                 profiles.chat_offers = {}
-                profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
+                profiles.summary = {'models': [], 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
     fleet_inventory = FleetInventory(manager, fleet)
     orchestration_install = OrchestrationInstall()
-    app.include_router(dashboard_router(manager, fleet_inventory, orchestration_install))
+    app.include_router(dashboard_router(manager, fleet_inventory, orchestration_install, s.model_library_path))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router

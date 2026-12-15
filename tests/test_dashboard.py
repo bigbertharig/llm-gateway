@@ -291,3 +291,29 @@ renderCodexTurnTimeline(target, {prompt: "Check this", attachments: [image]}, []
 assert.equal(target.kids[0].kids[2].attachments[0], image);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_direct_library_is_display_only_and_rejects_tampering(tmp_path, monkeypatch):
+    import hashlib
+    path = tmp_path / "library.json"
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    monkeypatch.setenv("GATEWAY_MODEL_LIBRARY", str(path))
+    row = {"model": "fixture", "status": "active", "profiles": ["default"]}
+    payload = {"schema": "gpu-rig-model-library/2",
+               "registry": {"models": {"fixture": {"profiles": {"default": {}}, "status": "active"}}},
+               "summary": {"models": [row], "key_tests": []}}
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    path.write_text(json.dumps({**payload, "source_sha256": digest}))
+    with TestClient(create_app(Settings.from_env())) as client:
+        for tab in ("models", "benchmarks"):
+            result = client.get("/dashboard/api/" + tab).json()
+            assert result["source"] == "benchmarking_export"
+            assert result["source_sha256"] == digest
+            assert result["models"][0]["profiles"] == ["default"]
+            assert result["connection"]["state"] == "not_configured"
+            assert "registry" not in result
+    path.write_text(path.read_text().replace("fixture", "tampered"))
+    with TestClient(create_app(Settings.from_env())) as client:
+        result = client.get("/dashboard/api/models").json()
+        assert result["models"] == [] and result["evidence_error"]

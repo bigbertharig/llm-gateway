@@ -1,6 +1,6 @@
 # Dashboard
 
-Gateway serves the dashboard at `/dashboard/`. Its Rig view reads Gateway Manager status backed by live rig observation. The Models and Benchmarks views read Gateway's imported Benchmarking snapshot. Chat and Coding manage saved conversations, model choice, tools, and workspaces. The retired brain/worker batch tab and private Orchestration socket are gone.
+Gateway serves the dashboard at `/dashboard/`. Its Rig view reads Gateway Manager status backed by live rig observation. Models and Benchmarks display a verified Benchmarking export or the connected Orchestration summary. Chat and Coding manage saved conversations, model choice, tools, and workspaces. The retired brain/worker batch tab and private Orchestration socket are gone.
 
 | View | Current source | Main use |
 |---|---|---|

@@ -45,7 +45,7 @@ def test_missing_optional_connection_does_not_affect_standalone():
 def test_model_library_hash_is_canonical_and_tamper_checked(tmp_path):
     import hashlib
     import json
-    payload = {"schema": "gpu-rig-model-library/1", "models": [{"name": "fixture"}]}
+    payload = {"schema": "gpu-rig-model-library/2", "models": [{"name": "fixture"}]}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
                                        ensure_ascii=True).encode()).hexdigest()
     path = tmp_path / "library.json"

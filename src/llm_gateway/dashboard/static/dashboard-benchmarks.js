@@ -2,19 +2,19 @@
 function renderBenchmarks(d) {
   const models = d.models || [], tested = models.filter((m) => Object.keys(m.scores || {}).length);
   const characterized = models.filter((m) => m.runtime && Number.isFinite(m.runtime.decode_tps));
-  const state = d.connection?.state || "unknown";
+  const ready = models.length > 0;
+  const direct = d.source === "benchmarking_export";
   $("#benchmark-summary").innerHTML =
-    `<div class="rig-metric"><label>Evidence source</label><strong>${state === "connected" ? "Connected" : "Optional"}</strong><small>Orchestration snapshot</small></div>` +
+    `<div class="rig-metric"><label>Evidence source</label><strong>${ready ? (direct ? "Benchmarking" : "Orchestration") : "Unavailable"}</strong><small>${esc(d.source_sha256?.slice(0, 12) || "No revision")}</small></div>` +
     `<div class="rig-metric"><label>Models in catalog</label><strong>${models.length}</strong><small>published snapshot</small></div>` +
     `<div class="rig-metric"><label>With test results</label><strong>${tested.length}</strong><small>scored model entries</small></div>` +
     `<div class="rig-metric"><label>With speed data</label><strong>${characterized.length}</strong><small>decode characterization</small></div>`;
-  const ready = state === "connected";
-  $("#benchmark-connection-title").textContent = ready ? "Benchmarking connected" : "Benchmarking setup";
-  $("#benchmark-connection").textContent = ready ? "" : "Connect Orchestration to display your published benchmark results.";
+  $("#benchmark-connection-title").textContent = ready ? "Benchmark evidence" : "Benchmarking setup";
+  $("#benchmark-connection").textContent = d.error || (ready ? "" : "Set GATEWAY_MODEL_LIBRARY or connect Orchestration to display published results.");
   const instructions = $("#benchmark-install-instructions");
   instructions.hidden = ready;
   if (!instructions.dataset.initialized) {
-    instructions.open = state !== "connected";
+    instructions.open = !ready;
     instructions.dataset.initialized = "true";
   }
   const cols = d.key_tests || [];
