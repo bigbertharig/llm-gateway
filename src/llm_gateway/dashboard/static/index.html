@@ -79,7 +79,7 @@
     </section>
     <section class="rig-panel">
       <h2>CPU workers and swarms</h2>
-      <p class="line"><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#cpu-image-monitoring-and-swarms">Set up a CPU worker</a></p>
+      <p class="line"><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#cpu-image-monitoring-and-swarms">How to set up a CPU worker</a></p>
       <div id="fleet-workers"></div>
       <form id="fleet-swarm-form" class="inline" hidden>
         <label>Swarm name <input name="name" required maxlength="64"></label>
@@ -96,10 +96,10 @@
         <summary>Install instructions</summary>
         <ul>
           <li>Choose <b>Install</b> on a Gateway CPU model to download and activate it for Chat and Coding. Gateway can install llama-server on supported hosts.</li>
-          <li>For a rig model, open its publisher files from the table, download every required shard and <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">register the model in Orchestration</a>.</li>
+          <li>For a rig model, download every required shard from the linked publisher files. Then see <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">How to register a model in Orchestration</a>.</li>
         </ul>
       </details>
-      <p id="starter-runtime-help" class="setup-status" hidden><a href="https://github.com/ggml-org/llama.cpp/releases">Install llama-server</a>, set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
+      <p id="starter-runtime-help" class="setup-status" hidden>Download <a href="https://github.com/ggml-org/llama.cpp/releases">llama-server from GitHub Releases</a>, set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
     </section>
     <section class="directory-panel">
       <div class="directory-heading">
@@ -117,8 +117,8 @@
       <details id="benchmark-install-instructions">
         <summary>Install instructions</summary>
         <ol>
-          <li><a href="https://github.com/bigbertharig/benchmarking">Install Benchmarking</a> on the machine that runs your evaluations.</li>
-          <li>Run a suite, publish the evidence, then <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">import it through Orchestration</a> and refresh this tab.</li>
+          <li><a href="https://github.com/bigbertharig/benchmarking">How to install Benchmarking</a></li>
+          <li>Run a suite and publish the evidence. Then see <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">How to import benchmark results into Orchestration</a>.</li>
         </ol>
       </details>
     </section>
@@ -140,7 +140,7 @@
           <li>In Chat or Coding, pick it from <b>Choose uploaded file</b>, then select <b>Attach uploaded</b>. Send your message to share the attachment with the selected model.</li>
           <li>For screenshots, select Codex and use <b>Attach images</b> in the composer.</li>
         </ol>
-        <p>For remote uploads, enable transfer permissions in the <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/REMOTE_INGRESS.md">Gateway access profile</a>.</p>
+        <p>For remote uploads, see <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/REMOTE_INGRESS.md">How to enable remote transfers</a>.</p>
       </details>
     </section>
     <section class="directory-panel upload-inbox">
@@ -159,7 +159,7 @@
     <details id="settings-setup-help" class="setup-panel setup-compact">
       <summary>Settings setup · Install instructions</summary>
       <ol>
-        <li>Use the local Gateway dashboard to <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/CLOUD_CONNECTORS.md">connect cloud accounts or API keys</a>.</li>
+        <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/CLOUD_CONNECTORS.md">How to connect cloud accounts or API keys</a>.</li>
         <li>Refresh Settings to check provider availability and subscription limits.</li>
       </ol>
     </details>
@@ -355,9 +355,9 @@
     <details id="coding-setup-help" class="setup-panel setup-compact">
       <summary>Coding setup · Install instructions</summary>
       <ol>
-        <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/DESKTOP_ACCESS.md#local-windows-cloud-settings">Add a workspace</a> to Gateway’s allowlist and select it for Coding.</li>
+        <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/DESKTOP_ACCESS.md#local-windows-cloud-settings">How to add a Coding workspace</a></li>
         <li>Select a local model or a connected cloud provider.</li>
-        <li><a href="https://github.com/bigbertharig/llm-harness">Install Harness</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">connect it to Gateway</a> for local agents and tools.</li>
+        <li><a href="https://github.com/bigbertharig/llm-harness">How to install Harness</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">How to connect Harness to Gateway</a> for local agents and tools.</li>
       </ol>
     </details>
     <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
