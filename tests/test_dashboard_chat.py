@@ -24,27 +24,19 @@ from llm_gateway.dashboard.chat import (APP_SERVER_RECOVERY_PROMPT, ChatStore, _
                                         context_history, active_context, context_checkpoint_cut,
                                         shared_history_handoff, requested_page_url,
                                         malformed_reasoning, router)
-from llm_gateway.dashboard.local_chat_endpoint import LocalChatEndpoint
 from llm_gateway.lan_dashboard import _allowed
 from llm_gateway.orchestration_client import RigUnavailable
 from llm_gateway.orchestration_client import ManagerError
 
 
-def test_standalone_local_endpoint_chat_uses_normal_history(tmp_path, monkeypatch):
-    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+def test_cloud_gateway_keeps_legacy_history_without_running_a_local_endpoint(tmp_path, monkeypatch):
+    root = tmp_path / "chat"
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(root))
     monkeypatch.setenv("GATEWAY_LOCAL_CHAT_URL", "http://127.0.0.1:18083")
-    monkeypatch.setenv("GATEWAY_LOCAL_CHAT_MODEL", "test-model")
-    monkeypatch.setenv("GATEWAY_LOCAL_CHAT_KEY_FILE", str(tmp_path / "key"))
-
-    async def ready(self):
-        return True
-
-    async def reply(self, messages):
-        assert messages == [{"role": "user", "content": "Hello"}]
-        return "Local reply", {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
-
-    monkeypatch.setattr(LocalChatEndpoint, "ready", ready)
-    monkeypatch.setattr(LocalChatEndpoint, "turn", reply)
+    model = "local-endpoint/old"
+    store = ChatStore(root)
+    legacy = store.create(model, "local_endpoint")
+    store.append_exchange(legacy["id"], 0, model, "Hello", "Old reply")
     app = FastAPI()
 
     @app.exception_handler(ManagerError)
@@ -54,25 +46,16 @@ def test_standalone_local_endpoint_chat_uses_normal_history(tmp_path, monkeypatc
     app.include_router(router(None, None, None))
     base = "/dashboard/api/chat"
     with TestClient(app) as client:
-        response = client.get(base + "/options")
-        assert response.status_code == 200, response.text
-        model, = response.json()["local_endpoint_models"]
-        assert model["ready"] is True
-        denied = client.post(base + "/conversations", json={"model": model["id"], "mode": "coding"})
-        assert denied.status_code == 400
-        response = client.post(base + "/conversations", json={"model": model["id"]})
-        assert response.status_code == 201, response.text
-        conversation = response.json()
-        assert conversation["provider"] == "local_endpoint"
-        path = base + "/conversations/" + conversation["id"]
-        response = client.post(path + "/turn", json={"model": model["id"], "message": "Hello", "stream": True})
-        assert response.status_code == 200, response.text
-        assert '"type": "done"' in response.text
-        saved = client.get(path).json()
-        assert saved["messages"][-1]["content"] == "Local reply"
-        assert saved["last_prompt_tokens"] == 4
-        assert saved["last_completion_tokens"] == 2
-        assert saved["last_total_tokens"] == 6
+        options = client.get(base + "/options").json()
+        assert options["models"] == []
+        assert "local_endpoint_models" not in options and "starter_models" not in options
+        assert client.post(base + "/conversations", json={"model": model}).status_code == 400
+        path = base + "/conversations/" + legacy["id"]
+        assert client.get(path).json()["messages"][-1]["content"] == "Old reply"
+        for route in ("/prepare", "/turn"):
+            reply = client.post(path + route, json={"model": model, "message": "Hello", "stream": True})
+            assert reply.status_code == 503
+            assert "Orchestration" in reply.json()["error"]
 
 
 def test_dashboard_exposes_workspace_selection_only_in_coding():

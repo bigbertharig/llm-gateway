@@ -80,8 +80,6 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
     if method == "POST" and path in ("/mobile/api/fleet/swarms", "/mobile/api/fleet/swarms/dissolve"):
         return "rig-control", path.replace("/mobile/api", "/dashboard/api", 1)
-    if method == "POST" and path == "/mobile/api/models/activate":
-        return "model-control", "/dashboard/api/models/activate"
     if method == "POST" and path == "/mobile/api/conversations":
         return "create", "/dashboard/api/chat/conversations"
     if method == "POST" and path == "/mobile/api/transfers":

@@ -19,7 +19,6 @@ from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
 from .dashboard.fleet import FleetInventory
 from .dashboard.orchestration_install import OrchestrationInstall
-from .dashboard.starter_library import StarterLibrary
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
 from .dashboard.codex_bridge import CodexBridge
@@ -117,7 +116,6 @@ def create_app(
     cloud_settings = CloudSettings()
     codex_api_bridge = CodexBridge(auth_home=cloud_settings.root / "codex-api")
     claude_code_bridge = ClaudeCodeBridge()
-    starter_library = StarterLibrary()
     chat_background = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -130,13 +128,11 @@ def create_app(
         timeout = httpx.Timeout(s.request_timeout_seconds, connect=10.0)
         app.state.http = httpx.AsyncClient(timeout=timeout, transport=upstream_transport)
         auto_continue = asyncio.create_task(chat_background()) if chat_background else None
-        starter_library.restore()
         await fleet_inventory.discovery.start()
         orchestration_install.restore()
         yield
         await fleet_inventory.discovery.close()
         await orchestration_install.close()
-        await starter_library.close()
         if auto_continue:
             auto_continue.cancel()
             await asyncio.gather(auto_continue, return_exceptions=True)
@@ -186,7 +182,7 @@ def create_app(
         return await call_next(request)
     fleet_inventory = FleetInventory(manager, fleet)
     orchestration_install = OrchestrationInstall()
-    app.include_router(dashboard_router(manager, starter_library, fleet_inventory, orchestration_install))
+    app.include_router(dashboard_router(manager, fleet_inventory, orchestration_install))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router
@@ -344,7 +340,7 @@ def create_app(
     chat_routes = chat_router(manager, profiles, forward, codex_bridge,
                               shared_inference=lambda pid, body: shared_completion(pid, body),
                               cloud_settings=cloud_settings, claude_code=claude_code_bridge,
-                              codex_api=codex_api_bridge, starter_library=starter_library)
+                              codex_api=codex_api_bridge)
     chat_background = chat_routes.auto_continue_loop
     app.include_router(chat_routes)
 

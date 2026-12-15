@@ -588,14 +588,13 @@ a { color: var(--cool); }
 .models-table a { color: var(--cool); }
 .model-row-note { display: block; color: var(--muted); margin-top: 3px; font: 11px var(--mono); }
 .model-row-note.bad { color: var(--hot); }
-.model-status, .model-install {
+.model-status {
   display: inline-block; border: 1px solid var(--line); border-radius: 4px;
   padding: 2px 7px; margin: 0 2px 2px 0; white-space: nowrap;
   text-transform: capitalize; font: 600 11px/1.45 var(--mono);
 }
 .model-status[data-status="active"] { color: var(--ok); border-color: var(--ok); }
 .model-status[data-status="candidate"] { color: var(--warm); border-color: var(--warm); }
-.model-install { color: var(--cool); text-underline-offset: 2px; }
 .upload-inbox > .chat-attach-row, .upload-inbox > #upload-list { padding: 9px 16px; }
 .upload-inbox .chat-loaded-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .upload-inbox .chat-loaded-item > div { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }

@@ -119,16 +119,11 @@ foreground acceptance flow so rollback remains obvious.
 
 ## Connect local models
 
-Open **Models** and select **Download model** on a starter card. Gateway
-downloads the pinned GGUF from Hugging Face, verifies its checksum, and starts
-it on the CPU. When the card shows it is ready, select the model in **Chat** or
-**Coding**. Start with the 0.5B model on a fresh machine. See
-[starter storage and supported runtimes](MODEL_LIBRARY_HANDOFF.md).
-
-Use the [local inference endpoint option](LOCAL_CHAT_ENDPOINT.md) for an
-already-running OpenAI-compatible server. Install
-[Orchestration](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md)
-for managed GPU placement and rig controls, then follow the integrated setup below.
+A standalone Gateway provides cloud models. Install
+[Orchestration on the inference host](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md)
+and [register local models in Orchestration](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/STANDALONE.md).
+Once the controller is connected, Gateway shows its catalog in **Models** and
+its offered profiles in **Chat** and **Coding**.
 
 Change `mode` to `integrated`. Supply these protected process/service settings:
 

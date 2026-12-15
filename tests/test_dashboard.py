@@ -123,7 +123,7 @@ def test_model_evidence_is_projected_from_owner(menv):
     assert models['schema'] == 'gateway-model-catalog/1'
     assert models['connection']['state'] == 'connected'
     assert models['models'][0]['model'] == 'fixture'
-    assert {row['id'] for row in models['starters']} == {'quick-smoke', 'small-chat', 'larger-chat', 'minicpm5-2b'}
+    assert 'starters' not in models and 'starter_library' not in models
     benchmarks = c.get('/dashboard/api/benchmarks').json()
     assert benchmarks['schema'] == 'gateway-benchmark-evidence/1'
     assert benchmarks['source'] == 'orchestration_model_catalog'
@@ -136,10 +136,9 @@ def test_model_and_benchmark_tabs_are_useful_without_orchestration(monkeypatch, 
     with TestClient(create_app(settings, orchestration=None)) as client:
         models = client.get('/dashboard/api/models').json()
         assert models['connection']['state'] == 'not_configured'
-        assert models['models'] == [] and len(models['starters']) == 4
-        assert models['starter_library']['installed'] == []
+        assert models['models'] == []
+        assert 'starters' not in models and 'starter_library' not in models
         assert client.post('/dashboard/api/models/activate', json={'id': 'https://example.com/model.gguf'}).status_code == 404
-        assert client.post('/dashboard/api/models/activate', json={'id': []}).status_code == 400
         benchmarks = client.get('/dashboard/api/benchmarks').json()
         assert benchmarks['connection']['state'] == 'not_configured'
         assert benchmarks['models'] == []
@@ -245,32 +244,29 @@ assert.equal($("#chat-input").value, "unfinished new coding conversation");
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
-def test_model_table_keeps_catalog_statuses_and_offers_missing_models():
+def test_models_table_uses_only_the_orchestration_catalog():
     from pathlib import Path
     import subprocess
 
     static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
     model_code = (static / "dashboard-models.js").read_text(encoding="utf-8")
-    script = "const assert = require('node:assert/strict');\n" + model_code + """
-const esc = String;
-const hasDashboardPermission = () => true;
-const catalog = [
-  {model: "phi-4:14b", status: "active", scores: {ifeval: {score: 0.9}}},
-  {model: "minicpm5:2b", status: "candidate"},
-];
-const starters = [
-  {id: "tiny", model: "Tiny", repository: "Qwen/Tiny", revision: "pinned", gguf_file: "tiny.gguf"},
-  {id: "small", model: "Small", repository: "Qwen/Small", revision: "pinned", gguf_file: "small.gguf"},
-];
-const library = {installed: ["small"], runtime_available: true, installable_ids: ["tiny", "small"]};
-const rows = modelRows({models: catalog, starters, starter_library: library});
-const byName = new Map(rows.map(row => [row.model, row]));
-assert.equal(rows.filter(row => row.model === "phi-4:14b").length, 1);
-assert.equal(byName.get("phi-4:14b").scores.ifeval.score, 0.9);
-assert.equal(byName.get("minicpm5:2b").status, "candidate");
-assert.match(modelStatus(byName.get("Tiny"), library), /data-starter-activate="tiny".*>Install/);
-assert.match(modelStatus(byName.get("Small"), library), /Installed.*Activate/);
-assert.match(modelStatus(byName.get("qwen4:35b-a3b"), library), /href="https:.*>Install/);
+    script = """
+const assert = require('node:assert/strict');
+const nodes = new Map();
+const $ = (selector) => {
+  if (!nodes.has(selector)) nodes.set(selector, {querySelectorAll: () => []});
+  return nodes.get(selector);
+};
+const esc = String, fmt = String;
+""" + model_code + """
+const fixture = [{model: "phi-4:14b", status: "candidate"}];
+renderModels({connection: {state: "not_configured"}, models: []});
+assert.equal($("#model-library").hidden, true);
+renderModels({connection: {state: "connected"}, models: fixture});
+assert.equal($("#model-library").hidden, false);
+assert.match($("#models").innerHTML, /phi-4:14b/);
+assert.match($("#models").innerHTML, /candidate/);
+assert.doesNotMatch($("#models").innerHTML, /Gateway CPU|MiniCPM|Install/);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 

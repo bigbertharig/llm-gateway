@@ -347,8 +347,7 @@ function renderModelAvailability() {
   if (!selected) message = "Choose a model to see whether it is ready.";
   else if (isCodexChoice(selected)) message = "Codex is ready through its configured Cloud connection.";
   else if (selected === "Claude") message = "Claude is ready through its API connection.";
-  else if (selected.startsWith("local-endpoint/")) message = info?.ready
-    ? `${name} is ready on the local inference endpoint.` : "The local inference endpoint is unavailable.";
+  else if (selected.startsWith("local-endpoint/")) message = "Use an Orchestration model in a new conversation.";
   else if (selected.startsWith("openrouter/")) message = "OpenRouter is ready through its configured API connection.";
   else if (full) message = `${name} is loaded, but all attached-chat slots are occupied. A new chat will be saved cold.`;
   else if (selectedLoaded || info?.ready) message = `${name} is loaded and ready.`;
@@ -1081,7 +1080,7 @@ function chatProviderChanged() {
     : cloud ? "Cloud research chat."
     : claude ? "Claude API chat uses the same reviewed harness tools as local chat. No rig GPU load is needed."
     : claudeCode ? "Claude Code uses the connected Claude subscription and the selected workspace. No rig GPU load is needed."
-    : $("#chat-model").value.startsWith("local-endpoint/") ? "Runs locally and supports text prompts."
+    : $("#chat-model").value.startsWith("local-endpoint/") ? "This conversation used a retired Gateway runtime. Start a chat with an Orchestration model."
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex.";
   $("#chat-attach-row").hidden = false;
@@ -1206,7 +1205,7 @@ function refreshConversationSetup(mode) {
 }
 
 function applyChatOptions(opts, mode) {
-  const choices = [...(opts.models || []), ...(opts.starter_models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
+  const choices = opts.models || [];
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
   renderLoadedChatModels();
@@ -1218,7 +1217,7 @@ function applyChatOptions(opts, mode) {
     (opts.claude_api_available ? '<option value="Claude">Claude (API)</option>' : '') +
     (opts.claude_code_available ? '<option value="Claude Code">Claude (Subscription)</option>' : '') +
     (opts.cloud_models || []).map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (OpenRouter)</option>`).join("") +
-    choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${m.id.startsWith("local-endpoint/") ? "Local endpoint" : esc(m.id)})</option>`).join("");
+    choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${esc(m.id)})</option>`).join("");
   refreshConversationSetup(mode);
   const current = visible.find((c) => c.id === chatId);
   // A prepare or park can change the live binding without reopening the conversation.

@@ -20,7 +20,6 @@ from ..fleet import FleetError
 from . import sources
 from .fleet import FleetInventory
 from .orchestration_install import OrchestrationInstall
-from .starter_library import StarterLibrary, starter_models
 
 STATIC = Path(__file__).parent / "static"
 DASHBOARD_ASSETS = frozenset({
@@ -103,7 +102,7 @@ def _model_catalog(manager) -> dict[str, Any]:
     if not isinstance(summary, dict):
         summary = {}
     if manager is None:
-        connection = {"state": "not_configured", "message": "Activate a starter model on this Gateway, or connect Orchestration to manage a rig."}
+        connection = {"state": "not_configured", "message": "Connect an Orchestration controller to install and run local models."}
     elif getattr(manager, "node", None) is None:
         connection = {"state": "configured", "message": "Orchestration is configured; waiting for a validated snapshot."}
     else:
@@ -111,11 +110,10 @@ def _model_catalog(manager) -> dict[str, Any]:
                       "node_id": manager.node.get("node_id")}
     return {"schema": "gateway-model-catalog/1", "connection": connection,
             "models": summary.get("models") or [], "roles": summary.get("roles") or {},
-            "key_tests": summary.get("key_tests") or [], "evidence_error": summary.get("error"),
-            "starters": starter_models()}
+            "key_tests": summary.get("key_tests") or [], "evidence_error": summary.get("error")}
 
 
-def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory,
+def router(manager: Manager, fleet: FleetInventory,
            installer: OrchestrationInstall) -> APIRouter:
     r = APIRouter(prefix="/dashboard")
 
@@ -248,17 +246,9 @@ def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory,
     @r.get("/api/models")
     async def models():
         try:
-            return {**_model_catalog(manager), "starter_library": library.status()}
+            return _model_catalog(manager)
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
-
-    @r.post("/api/models/activate", status_code=202)
-    async def activate_model(request: Request):
-        body = await _body(request)
-        model = body.get("id") if isinstance(body, dict) else None
-        if not isinstance(model, str):
-            raise ManagerError(400, "Choose a starter model")
-        return library.activate(model)
 
     @r.get("/api/benchmarks")
     async def benchmarks():

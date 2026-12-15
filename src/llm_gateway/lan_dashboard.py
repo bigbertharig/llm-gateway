@@ -67,7 +67,7 @@ def _allowed(method: str, path: str) -> bool:
         return path.startswith("/dashboard/api/chat/conversations/") and len(path.rsplit("/", 1)[-1]) == 32
     if method != "POST":
         return False
-    if path in ("/dashboard/api/chat/conversations", "/dashboard/api/models/activate"):
+    if path == "/dashboard/api/chat/conversations":
         return True
     if path in ("/dashboard/api/chat/loaded-model/reset", "/dashboard/api/chat/loaded-model/unload"):
         return True
