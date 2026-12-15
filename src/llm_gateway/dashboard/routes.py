@@ -226,7 +226,8 @@ def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory,
             primary = await asyncio.wait_for(rig_status(), timeout=5) if manager else None
         except (ManagerError, TimeoutError):
             primary = None
-        return {**await fleet.snapshot(primary), "primary_rig": primary}
+        return {**await fleet.snapshot(primary), "primary_rig": primary,
+                "local_orchestration_installed": installer.status()["state"] == "ready"}
 
     @r.post("/api/fleet/swarms")
     @r.post("/api/fleet/swarms/dissolve")

@@ -523,6 +523,8 @@ a { color: var(--cool); }
 .setup-panel li + li { margin-top: 4px; }
 .setup-panel a { color: var(--cool); text-underline-offset: 3px; }
 .setup-compact { padding-block: 9px; }
+.setup-ready { font-weight: 650; }
+.setup-panel h2:last-child, #rig-connection h2 { margin-bottom: 0; }
 
 #tab-rig > .rig-panel + .rig-panel { margin-top: 12px; }
 .act.installing::before { content: ''; display: inline-block; width: .75em; height: .75em; margin-right: .5em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: fleet-spinner .8s linear infinite; }

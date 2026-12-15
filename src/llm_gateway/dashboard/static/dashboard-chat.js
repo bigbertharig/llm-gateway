@@ -875,6 +875,8 @@ async function loadUploads() {
   }
   const result = await api("transfers");
   uploadedFiles = result.transfers || [];
+  $("#upload-connection-title").textContent = "Upload inbox ready";
+  $("#upload-setup-help").hidden = true;
   const select = $("#chat-transfer-select");
   if (select) {
     const selected = select.value; select.replaceChildren(new Option("Choose uploaded file…", ""));
@@ -1080,6 +1082,7 @@ async function loadCodexAccount() {
       option.textContent = wanted + " (saved workspace)"; workspace.append(option);
     }
     if (wanted && [...workspace.options].some((option) => option.value === wanted)) workspace.value = wanted;
+    if (tab === "coding") refreshConversationSetup("coding");
     if (state.login && state.login.success) $("#chat-device-code").hidden = true;
     if (state.login && state.login.success === false) $("#chat-device-code").textContent = "Sign-in failed: " + state.login.error;
     if ($("#chat-model").value === "Codex" && chatId && !busyChats.has(chatId))
@@ -1152,6 +1155,13 @@ function renderSavedConversationList(mode) {
   renderChatTabs(chatSavedConversations, mode);
 }
 
+function refreshConversationSetup(mode) {
+  if (mode !== "chat" && mode !== "coding") return;
+  const modelReady = Array.from($("#chat-model").options).some((option) => !!option.value);
+  showSetupReady(mode, modelReady && (mode === "chat" || !$("#chat-workspace").disabled)
+    ? (mode === "chat" ? "Chat ready" : "Coding ready") : "");
+}
+
 function applyChatOptions(opts, mode) {
   const choices = [...(opts.models || []), ...(opts.starter_models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
@@ -1166,6 +1176,7 @@ function applyChatOptions(opts, mode) {
     (opts.claude_code_available ? '<option value="Claude Code">Claude (Subscription)</option>' : '') +
     (opts.cloud_models || []).map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (OpenRouter)</option>`).join("") +
     choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${m.id.startsWith("local-endpoint/") ? "Local endpoint" : esc(m.id)})</option>`).join("");
+  refreshConversationSetup(mode);
   const current = visible.find((c) => c.id === chatId);
   // A prepare or park can change the live binding without reopening the conversation.
   // Keep the open chat's placement in sync with the saved list used by the slot sidebar.

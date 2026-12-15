@@ -1,5 +1,12 @@
 const $ = (s) => document.querySelector(s);
 const dashboardSurface = document.body?.dataset?.surface || "local";
+function showSetupReady(tabName, message) {
+  const ready = $("#" + tabName + "-setup-ready");
+  const help = $("#" + tabName + "-setup-help");
+  ready.textContent = message;
+  ready.hidden = !message;
+  help.hidden = !!message;
+}
 const dashboardApiBase = document.body?.dataset?.apiBase || "/dashboard/api";
 const dashboardPageBase = document.body?.dataset?.pageBase || "/dashboard";
 const dashboardPermissions = new Set((document.body?.dataset?.permissions || "").split(",").filter(Boolean));
@@ -275,6 +282,7 @@ async function loadCloud() {
     try {
       const options = await api("chat/options");
       for (const [id, available] of providers) $("#" + id).textContent = available(options) ? "Available" : "Unavailable";
+      showSetupReady("settings", providers.some(([, available]) => available(options)) ? "Cloud accounts connected" : "");
     } catch (_) {
       for (const [id] of providers) $("#" + id).textContent = "Could not check availability.";
     }
@@ -302,6 +310,9 @@ async function loadCloud() {
     $("#cloud-codex-api-status").textContent = codexApi.connected
       ? "OpenAI API key configured for Codex" : (codexApi.error || "Codex API key is not configured.");
     $("#cloud-codex-api-logout").hidden = !codexApi.connected;
+    const connected = openrouter.api_key_configured || claude.api_key_configured || claudeCode.connected ||
+      codexApi.connected || cloudSettings.codex_subscription?.connected;
+    showSetupReady("settings", connected ? "Cloud accounts connected" : "");
     renderOpenRouterModels();
   } catch (error) {
     $("#cloud-openrouter-status").textContent = "Could not load Cloud settings: " + error.message;

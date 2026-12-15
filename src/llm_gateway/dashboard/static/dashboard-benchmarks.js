@@ -8,10 +8,11 @@ function renderBenchmarks(d) {
     `<div class="rig-metric"><label>Models in catalog</label><strong>${models.length}</strong><small>published snapshot</small></div>` +
     `<div class="rig-metric"><label>With test results</label><strong>${tested.length}</strong><small>scored model entries</small></div>` +
     `<div class="rig-metric"><label>With speed data</label><strong>${characterized.length}</strong><small>decode characterization</small></div>`;
-  $("#benchmark-connection").textContent = state === "connected"
-    ? "Showing the latest evidence imported by Orchestration."
-    : "Connect Orchestration to display your published benchmark results.";
+  const ready = state === "connected";
+  $("#benchmark-connection-title").textContent = ready ? "Benchmarking connected" : "Benchmarking setup";
+  $("#benchmark-connection").textContent = ready ? "" : "Connect Orchestration to display your published benchmark results.";
   const instructions = $("#benchmark-install-instructions");
+  instructions.hidden = ready;
   if (!instructions.dataset.initialized) {
     instructions.open = state !== "connected";
     instructions.dataset.initialized = "true";

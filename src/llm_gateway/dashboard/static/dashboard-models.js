@@ -118,16 +118,16 @@ function renderModels(d) {
   modelsData = d;
   const models = d.models || [], library = d.starter_library || {}, state = d.connection?.state;
   $("#model-connection-title").textContent = state === "connected" ? "Orchestration connected"
-    : state === "configured" ? "Waiting for Orchestration" : "Models setup";
-  $("#model-connection-message").textContent = state === "connected"
-    ? "Managed profiles and published evidence are available."
-    : "Install a Gateway CPU model below, or connect Orchestration to manage rig models.";
+    : library.active ? "Local model ready" : state === "configured" ? "Waiting for Orchestration" : "Models setup";
+  const ready = state === "connected" || !!library.active;
+  $("#model-connection-message").textContent = ready ? "" : "Install a Gateway CPU model below, or connect Orchestration to manage rig models.";
   const instructions = $("#model-install-instructions");
+  instructions.hidden = ready;
   if (!instructions.dataset.initialized) {
     instructions.open = state !== "connected";
     instructions.dataset.initialized = "true";
   }
-  $("#starter-runtime-help").hidden = library.runtime_available || !hasDashboardPermission("model-control");
+  $("#starter-runtime-help").hidden = ready || library.runtime_available || !hasDashboardPermission("model-control");
   const job = library.job;
   clearTimeout(starterPoll);
   if (job && !["error", "ready"].includes(job.state)) starterPoll = setTimeout(() => {

@@ -90,14 +90,16 @@ function showRigConnection(title, message, connected = false) {
   $("#rig-connection-title").textContent = title;
   $("#rig-connection-message").textContent = message;
   $("#rig-connection-troubleshooting").hidden = connected || !rigConfigured;
-  if (!connected && !rigConfigured && !$("#rig-connection-setup").dataset.initialized) {
-    $("#rig-connection-setup").open = true;
-    $("#rig-connection-setup").dataset.initialized = "true";
-  }
   $("#rig-content").hidden = !connected;
   $("#fleet-primary-unavailable").hidden = connected;
 }
 const fleetInstall = $("#fleet-install");
+let fleetInstalled = false;
+function showFleetSetup() {
+  fleetInstall.hidden = rigConfigured || fleetInstalled || dashboardSurface === "remote";
+  showRigConnection(fleetInstalled ? "Orchestration installed" : "Fleet setup",
+    !fleetInstalled && dashboardSurface === "remote" ? "Open the local dashboard to install Orchestration." : "");
+}
 if (dashboardSurface !== "remote" && !rigConfigured) {
   fleetInstall.hidden = false;
   const installButton = $("#fleet-install-orchestration");
@@ -106,10 +108,12 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
   function showInstall(result) {
     clearTimeout(installPoll);
     const busy = ["installing", "scanning"].includes(result.state);
-    installButton.disabled = busy || result.state === "ready";
+    fleetInstalled = result.state === "ready";
+    showFleetSetup();
+    installButton.disabled = busy;
     installButton.classList.toggle("installing", busy);
     installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware?" : "Installing?")
-      : result.state === "ready" ? "Orchestration monitoring installed" : "Install Orchestration on this machine";
+      : "Install Orchestration";
     status.textContent = result.message || "";
     if (busy) installPoll = setTimeout(() => checkInstall(false), 1000);
   }
@@ -129,11 +133,14 @@ async function refreshRig() {
   renderFleet(fleet);
   if (!fleet.primary_rig) {
     if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");
-    else showRigConnection("Fleet setup", "Orchestration devices appear automatically. Connect a primary controller to manage workloads from this Gateway.");
+    else {
+      if (fleet.local_orchestration_installed) fleetInstalled = true;
+      showFleetSetup();
+    }
     return false;
   }
   renderRig(fleet.primary_rig);
-  showRigConnection("Orchestration connected", "Fleet is receiving rig status.", true);
+  showRigConnection("Orchestration connected", "", true);
   return true;
 }
 let refreshInFlight = null;
