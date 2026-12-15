@@ -299,6 +299,8 @@ def test_drain_does_not_move_foreign_assignments_or_running_leases(tmp_path):
 
 
 def test_dashboard_fleet_swarm_persistence_and_offline_members(tmp_path, monkeypatch):
+    # Only the fixture topology should participate in this persistence test.
+    monkeypatch.setenv("GATEWAY_FLEET_DISCOVERY", "0")
     path = tmp_path / "workers.sqlite"
     monkeypatch.setenv("GATEWAY_FLEET_DB", str(path))
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))

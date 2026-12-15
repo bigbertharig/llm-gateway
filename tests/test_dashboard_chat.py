@@ -307,7 +307,7 @@ def test_codex_usage_limit_failure_schedules_visible_automatic_continue(tmp_path
         deadline = time.monotonic() + 3
         while True:
             saved = client.get(f"/dashboard/api/chat/conversations/{conversation['id']}").json()
-            if saved["last_turn"]["state"] != "running":
+            if saved["last_turn"]["state"] != "running" and saved.get("auto_continue"):
                 break
             assert time.monotonic() < deadline
             time.sleep(.01)

@@ -72,6 +72,7 @@
     "purpose": "Orange Pi worker images, SSH transport, monitoring, and fleet diagnostics",
     "tests": [
       "tests/test_fleet_diagnostics.py",
+      "tests/test_fleet_discovery.py",
       "tests/test_fleet_monitor.py",
       "tests/test_fleet_ssh.py",
       "tests/test_orange_image.py",
