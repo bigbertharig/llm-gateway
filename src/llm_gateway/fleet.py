@@ -5,6 +5,7 @@ This module never selects devices within a node.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import re
 from contextlib import contextmanager
@@ -20,6 +21,15 @@ class FleetError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
+
+
+def cpu_metrics(data):
+    limits = {
+        "cpu_package_c": (-40, 150), "cpu_count": (1, 4096), "load_1m": (0, 100000),
+        "ram_mib": (1, 10**8), "ram_available_mib": (0, 10**8), "uptime_s": (0, 10**10),
+    }
+    return {name: value for name, (low, high) in limits.items()
+            if type(value := data.get(name)) in (int, float) and low <= value <= high}
 
 
 class FleetScheduler:
@@ -371,10 +381,9 @@ class FleetScheduler:
             node["kinds"] = json.loads(node["kinds"])
             node["online"] = now - node["seen"] <= self.node_ttl
             telemetry = json.loads(node.pop("telemetry") or "{}")
-            temperature = telemetry.get("cpu_package_c")
-            if (telemetry.get("schema") == "cpu-worker-telemetry/1"
-                    and type(temperature) in (int, float) and -40 <= temperature <= 150):
-                node["cpu_package_c"] = temperature
+            node["observed_at"] = datetime.fromtimestamp(node.pop("seen"), timezone.utc).isoformat()
+            if telemetry.get("schema") == "cpu-worker-telemetry/1":
+                node.update(cpu_metrics(telemetry))
         return {"enabled": True, "nodes": nodes,
                 "swarms": [{"name": name, "members": members} for name, members in swarms.items()]}
 

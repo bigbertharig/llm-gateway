@@ -129,6 +129,10 @@ function renderFleet(fleet) {
     return `<strong>${esc(rig.id)}</strong> <span class="tag">${rig.role === "primary" ? "Primary controller" : "Monitoring"}</span>
       <span class="fleet-device-status">${esc(rig.state)}${rig.gpus == null ? "" : ` ? ${rig.free_gpus == null ? `${rig.gpus} GPUs detected` : `${rig.free_gpus} / ${rig.gpus} GPUs free`}`}</span>`;
   }
+  function lastSeen(stamp) {
+    const date = new Date(stamp);
+    return stamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : "";
+  }
   const primary = fleet.rigs.find((rig) => rig.role === "primary");
   $("#fleet-primary").hidden = !primary;
   if (primary) $("#fleet-primary-summary").innerHTML = rigSummary(primary);
@@ -139,8 +143,16 @@ function renderFleet(fleet) {
       <summary>${rigSummary(rig)}</summary>
       <div class="fleet-device-body line">
         ${rig.mode ? `<div>Mode ? ${esc(rig.mode)}</div>` : ""}
-        ${rig.observed_at ? `<div>Last observed ? ${esc(rig.observed_at)}</div>` : ""}
-        <div>This controller is monitored by Gateway.</div>
+        ${rig.devices?.length ? rig.devices.map((gpu) => `<div class="fleet-gpu">
+          <strong>${esc(gpu.name)}</strong>
+          <dl class="fleet-metrics">
+            ${Number.isFinite(gpu.total_mib) ? `<div><dt>VRAM</dt><dd>${Number.isFinite(gpu.used_mib)
+              ? `${fmt(gpu.used_mib / 1024, 1)} / ` : ""}${fmt(gpu.total_mib / 1024, 1)} GiB</dd></div>` : ""}
+            ${Number.isFinite(gpu.temp_c) ? `<div><dt>Temperature</dt><dd>${fmt(gpu.temp_c, 0)} ?C</dd></div>` : ""}
+            ${Number.isFinite(gpu.util_pct) ? `<div><dt>Utilization</dt><dd>${fmt(gpu.util_pct, 0)}%</dd></div>` : ""}
+          </dl>
+        </div>`).join("") : '<div>No per-GPU readings reported.</div>'}
+        ${rig.observed_at ? `<div>Last seen ? ${esc(lastSeen(rig.observed_at))}</div>` : ""}
       </div>
     </details>`).join("");
   if (!fleet.rigs.length) rigs.innerHTML = '<p class="line">No Orchestration devices configured.</p>';
@@ -148,7 +160,8 @@ function renderFleet(fleet) {
   const form = $("#fleet-swarm-form");
   const canControl = fleet.workers.enabled && hasDashboardPermission("rig-control");
   const checked = new Set(Array.from(workers.querySelectorAll("input:checked"), (input) => input.value));
-  const expanded = new Set(Array.from(workers.querySelectorAll("details[open]"), (section) => section.dataset.swarm));
+  const expanded = new Set(Array.from(workers.querySelectorAll("[data-swarm][open]"), (section) => section.dataset.swarm));
+  const openWorkers = new Set(Array.from(workers.querySelectorAll("[data-worker][open]"), (section) => section.dataset.worker));
   const nodes = new Map(fleet.workers.nodes.map((worker) => [worker.id, worker]));
   const grouped = new Set(fleet.workers.swarms.flatMap((swarm) => swarm.members));
   const ungrouped = fleet.workers.nodes.filter((worker) => !grouped.has(worker.id));
@@ -156,8 +169,26 @@ function renderFleet(fleet) {
     let activity = worker?.online ? `Online ? ${worker.used_slots} / ${worker.slots} slots in use` : "Offline";
     if (worker?.online && worker.kinds.includes("observe-only")) activity = "Online · monitoring";
     if (worker?.online && Number.isFinite(worker.cpu_package_c)) activity += " · " + worker.cpu_package_c.toFixed(1) + " °C";
-    return `<li>${selectable && canControl ? `<label><input type="checkbox" value="${esc(id)}"
-      ${checked.has(id) ? "checked" : ""}> ${esc(id)}</label>` : `<b>${esc(id)}</b>`} ? ${activity}</li>`;
+    const uptime = worker?.uptime_s;
+    const metrics = [
+      ["CPU cores", worker?.cpu_count],
+      ["1-minute load", worker?.load_1m],
+      ["Available RAM", Number.isFinite(worker?.ram_available_mib) && Number.isFinite(worker?.ram_mib)
+        ? `${fmt(worker.ram_available_mib / 1024, 1)} / ${fmt(worker.ram_mib / 1024, 1)} GiB` : null],
+      ["Uptime", Number.isFinite(uptime)
+        ? `${Math.floor(uptime / 86400)}d ${Math.floor(uptime / 3600) % 24}h ${Math.floor(uptime / 60) % 60}m` : null],
+      ["Last seen", lastSeen(worker?.observed_at) || null],
+    ].filter(([, value]) => value != null);
+    return `<li class="fleet-worker-row">
+      ${selectable && canControl ? `<input type="checkbox" aria-label="Select ${esc(id)} for a swarm"
+        value="${esc(id)}" ${checked.has(id) ? "checked" : ""}>` : ""}
+      <details class="fleet-worker" data-worker="${esc(id)}" ${openWorkers.has(id) ? "open" : ""}>
+        <summary><strong>${esc(id)}</strong> <span class="fleet-device-status">${activity}</span></summary>
+        ${metrics.length ? `<dl class="fleet-metrics">${metrics.map(([label, value]) =>
+          `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`
+          : '<div class="line">No worker readings available.</div>'}
+      </details>
+    </li>`;
   }
   workers.innerHTML = fleet.workers.swarms.map((swarm) => {
     const online = swarm.members.filter((id) => nodes.get(id)?.online).length;
@@ -165,11 +196,11 @@ function renderFleet(fleet) {
       <summary><strong>${esc(swarm.name)}</strong> <span class="tag">Swarm</span>
         <span class="fleet-device-status">${online} / ${swarm.members.length} online</span></summary>
       <div class="fleet-device-body">
-        <ul>${swarm.members.map((id) => workerRow(nodes.get(id), id, false)).join("")}</ul>
+        <ul class="fleet-worker-list">${swarm.members.map((id) => workerRow(nodes.get(id), id, false)).join("")}</ul>
         ${canControl ? `<button class="act" type="button" data-dissolve-swarm="${esc(swarm.name)}">Dissolve swarm</button>` : ""}
       </div>
       </details>`;
-  }).join("") + (ungrouped.length ? `<div class="fleet-ungrouped"><h3>Ungrouped workers</h3><ul>${ungrouped.map((node) => workerRow(node, node.id, true)).join("")}</ul></div>` : "");
+  }).join("") + (ungrouped.length ? `<div class="fleet-ungrouped"><h3>Ungrouped workers</h3><ul class="fleet-worker-list">${ungrouped.map((node) => workerRow(node, node.id, true)).join("")}</ul></div>` : "");
   if (!workers.innerHTML) workers.textContent = fleet.workers.enabled ? "No CPU workers have checked in." : "Worker registration is disabled.";
   form.hidden = !canControl || !ungrouped.length;
   form.onsubmit = async (event) => {

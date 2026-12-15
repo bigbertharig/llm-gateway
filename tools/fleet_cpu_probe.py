@@ -29,8 +29,20 @@ def telemetry():
                 temperature.append(int((zone / "temp").read_text()) / 1000)
         except (OSError, ValueError):
             continue
-    return {"schema": "cpu-worker-telemetry/1", "cpu_count": os.cpu_count(),
-            "cpu_package_c": max(temperature, default=None)}
+    result = {"schema": "cpu-worker-telemetry/1", "cpu_count": os.cpu_count(),
+              "cpu_package_c": max(temperature, default=None), "load_1m": round(os.getloadavg()[0], 2)}
+    try:
+        memory = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in {"MemTotal", "MemAvailable"}:
+                memory[key] = int(value.split()[0]) // 1024
+        result["ram_mib"] = memory["MemTotal"]
+        result["ram_available_mib"] = memory["MemAvailable"]
+        result["uptime_s"] = int(float(Path("/proc/uptime").read_text().split()[0]))
+    except (OSError, KeyError, IndexError, ValueError):
+        pass
+    return result
 
 
 def discover(node):
@@ -43,7 +55,7 @@ def discover(node):
     try:
         while True:
             info = ServiceInfo(service_type, f"{instance}.{service_type}", port=0,
-                               properties={"node": node, "report": json.dumps(telemetry()),
+                               properties={"node": node, "report": json.dumps(telemetry(), separators=(",", ":")),
                                            "tick": str(int(time.monotonic()))},
                                server=f"{instance}.local.", host_ttl=45, other_ttl=45)
             if first:

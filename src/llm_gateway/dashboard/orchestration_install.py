@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 log = logging.getLogger(__name__)
-ORCHESTRATION = "git+https://github.com/bigbertharig/llm_orchestration.git@392af77d23298423742dcd9801ed52febfdb47fe"
+ORCHESTRATION = "git+https://github.com/bigbertharig/llm_orchestration.git@0b7d5e56c6884d89221bd0b4c915d34aef4ed2aa"
 
 
 class OrchestrationInstall:
@@ -54,7 +54,7 @@ class OrchestrationInstall:
                         subprocess.run([sys.executable, "-m", "venv", str(self.root / "venv")],
                                        stdout=output, stderr=output, check=True, timeout=120, creationflags=flags)
                     subprocess.run([str(self.python), "-m", "pip", "--disable-pip-version-check", "install",
-                                    "--no-input", ORCHESTRATION], stdout=output, stderr=output,
+                                    "--no-input", "--upgrade", ORCHESTRATION], stdout=output, stderr=output,
                                    check=True, timeout=420, creationflags=flags, env=env)
                 self.state = "scanning"
                 subprocess.run([*reporter, "--once"], stdout=output, stderr=output, check=True,

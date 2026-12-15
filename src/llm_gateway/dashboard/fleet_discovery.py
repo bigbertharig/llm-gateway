@@ -10,11 +10,24 @@ import re
 import socket
 from uuid import uuid4
 
+from ..fleet import cpu_metrics
+
 log = logging.getLogger(__name__)
 GATEWAY = "_llm-gateway._tcp.local."
 RIG = "_llm-rig._tcp.local."
 CPU = "_llm-cpu._tcp.local."
 NODE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+def gpu_metrics(card):
+    if not isinstance(card, dict) or not isinstance(card.get("name"), str) or not card["name"].strip():
+        return {}
+    limits = {"total_mib": (0, 2**24), "used_mib": (0, 2**24),
+              "temp_c": (-40, 150), "util_pct": (0, 100)}
+    return {"name": card["name"][:60], **{
+        name: value for name, (low, high) in limits.items()
+        if type(value := card.get(name)) in (int, float) and low <= value <= high
+    }}
 
 
 class FleetDiscovery:
@@ -90,12 +103,10 @@ class FleetDiscovery:
         data = json.loads(properties.get(b"report", b"{}"))
         if not isinstance(data, dict):
             return None
+        observed_at = datetime.now(timezone.utc).isoformat()
         if service_type == CPU:
-            temp = data.get("cpu_package_c")
-            row = {"id": node, "online": True, "kinds": ["observe-only"], "slots": 1, "used_slots": 0}
-            if type(temp) in (int, float) and -40 <= temp <= 150:
-                row["cpu_package_c"] = temp
-            return row
+            return {"id": node, "online": True, "kinds": ["observe-only"], "slots": 1, "used_slots": 0,
+                    "observed_at": observed_at, **cpu_metrics(data)}
         state, mode = data.get("state"), data.get("mode")
         gpus, free_gpus = data.get("gpus"), data.get("free_gpus")
         if state not in ("online", "limited", "unreachable") or mode not in ("controller", "hardware monitor"):
@@ -104,9 +115,16 @@ class FleetDiscovery:
             return None
         if free_gpus is not None and (type(free_gpus) is not int or gpus is None or not 0 <= free_gpus <= gpus):
             return None
+        devices = []
+        for index in range(8):
+            try:
+                measured = gpu_metrics(json.loads(properties.get(f"gpu{index}".encode(), b"null")))
+            except (TypeError, ValueError):
+                continue
+            if measured:
+                devices.append(measured)
         return {"id": node, "role": "monitor", "state": state, "mode": mode,
-                "gpus": gpus, "free_gpus": free_gpus,
-                "observed_at": datetime.now(timezone.utc).isoformat()}
+                "gpus": gpus, "free_gpus": free_gpus, "devices": devices, "observed_at": observed_at}
 
     def inventory(self, service_type):
         return [row for kind, row in self.rows.values() if kind == service_type]

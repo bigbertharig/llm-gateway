@@ -109,7 +109,7 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
     installButton.disabled = busy || result.state === "ready";
     installButton.classList.toggle("installing", busy);
     installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware?" : "Installing?")
-      : result.state === "ready" ? "Orchestration installed" : "Install Orchestration on this machine";
+      : result.state === "ready" ? "Orchestration monitoring installed" : "Install Orchestration on this machine";
     status.textContent = result.message || "";
     if (busy) installPoll = setTimeout(() => checkInstall(false), 1000);
   }

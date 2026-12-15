@@ -16,6 +16,7 @@ def test_discovery_uses_txt_only_without_a_controller_address(monkeypatch):
             self.properties = {
                 b"node": b"desktop-rig",
                 b"report": b'{"state":"online","mode":"hardware monitor","gpus":1}',
+                b"gpu0": b'{"name":"NVIDIA GeForce GTX 1060 6GB","total_mib":6144,"used_mib":221,"temp_c":38,"util_pct":4}',
             }
             return False
 
@@ -35,9 +36,21 @@ def test_discovery_uses_txt_only_without_a_controller_address(monkeypatch):
             assert rig["id"] == "desktop-rig"
             assert rig["gpus"] == 1
             assert rig["role"] == "monitor"
+            assert rig["devices"][0]["total_mib"] == 6144
             assert discovery.inventory(CPU) == []
 
     asyncio.run(verify())
+
+
+def test_worker_discovery_reports_measured_stats():
+    node = FleetDiscovery.decode(CPU, {
+        b"node": b"worker-10",
+        b"report": b'{"cpu_count":4,"ram_mib":1992,"ram_available_mib":1572,"load_1m":0.1,"cpu_package_c":40}',
+    })
+    assert node["cpu_count"] == 4
+    assert node["ram_available_mib"] == 1572
+    assert node["load_1m"] == 0.1
+    assert node["observed_at"]
 
 
 def test_only_local_proxy_forwards_orchestration_installer():
