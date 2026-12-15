@@ -53,6 +53,27 @@ def test_worker_discovery_reports_measured_stats():
     assert node["observed_at"]
 
 
+def test_installer_repairs_a_current_marker_with_an_old_package(tmp_path, monkeypatch):
+    from llm_gateway.dashboard import orchestration_install as module
+
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    installer = module.OrchestrationInstall()
+    installer.python.parent.mkdir(parents=True)
+    installer.python.touch()
+    installer.marker.write_text(module.ORCHESTRATION)
+    revisions = iter(("old-revision", module.ORCHESTRATION_REVISION))
+    monkeypatch.setattr(installer, "installed_revision", lambda *_: next(revisions))
+    commands = []
+    monkeypatch.setattr(module.subprocess, "run", lambda args, **_: commands.append(args))
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *_, **__: object())
+
+    installer.install()
+
+    assert installer.state == "ready"
+    assert commands[0][-1] == module.ORCHESTRATION
+    assert commands[1][-1] == "--once"
+
+
 def test_only_local_proxy_forwards_orchestration_installer():
     path = "/dashboard/api/fleet/install-orchestration"
     assert _allowed("GET", path)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import subprocess
 import sys
 
 log = logging.getLogger(__name__)
-ORCHESTRATION = "git+https://github.com/bigbertharig/llm_orchestration.git@2ef5bfc6f02be0519db424f6b77d28613febca42"
+ORCHESTRATION_REVISION = "2ef5bfc6f02be0519db424f6b77d28613febca42"
+ORCHESTRATION = f"git+https://github.com/bigbertharig/llm_orchestration.git@{ORCHESTRATION_REVISION}"
 
 
 class OrchestrationInstall:
@@ -39,6 +41,20 @@ class OrchestrationInstall:
         if self.marker.is_file() and self.python.is_file():
             self.start()
 
+    def installed_revision(self, env, flags):
+        if not self.python.is_file():
+            return None
+        try:
+            result = subprocess.run(
+                [str(self.python), "-c",
+                 "from importlib.metadata import distribution; "
+                 "print(distribution('llm-orchestration-control').read_text('direct_url.json'))"],
+                capture_output=True, text=True, check=True, timeout=15, creationflags=flags, env=env,
+            )
+            return json.loads(result.stdout)["vcs_info"]["commit_id"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return None
+
     def install(self):
         self.root.mkdir(parents=True, exist_ok=True)
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -49,13 +65,15 @@ class OrchestrationInstall:
                if key not in {"ORCHESTRATION_FLEET_GATEWAY", "PYTHONPATH"}}
         with (self.root / "install.log").open("ab") as output:
             try:
-                if not self.marker.is_file() or self.marker.read_text() != ORCHESTRATION or not self.python.is_file():
+                if self.installed_revision(env, flags) != ORCHESTRATION_REVISION:
                     if not self.python.is_file():
                         subprocess.run([sys.executable, "-m", "venv", str(self.root / "venv")],
                                        stdout=output, stderr=output, check=True, timeout=120, creationflags=flags)
                     subprocess.run([str(self.python), "-m", "pip", "--disable-pip-version-check", "install",
                                     "--no-input", "--force-reinstall", ORCHESTRATION], stdout=output, stderr=output,
                                    check=True, timeout=420, creationflags=flags, env=env)
+                    if self.installed_revision(env, flags) != ORCHESTRATION_REVISION:
+                        raise RuntimeError("The installed Orchestration revision did not match the requested source.")
                 self.state = "scanning"
                 subprocess.run([*reporter, "--once"], stdout=output, stderr=output, check=True,
                                timeout=20, creationflags=flags, env=env)
@@ -64,7 +82,7 @@ class OrchestrationInstall:
                 self.marker.write_text(ORCHESTRATION)
                 self.state = "ready"
                 self.message = "Orchestration is installed. It is advertising this machine to Gateways on your network."
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, RuntimeError, subprocess.SubprocessError):
                 log.exception("Orchestration installation failed")
                 self.state = "error"
                 self.message = "Installation failed. Check the local orchestration-install/install.log and retry."
@@ -73,5 +91,12 @@ class OrchestrationInstall:
         if self.job and not self.job.done():
             await self.job
         if self.process and self.process.poll() is None:
-            self.process.terminate()
-            await asyncio.to_thread(self.process.wait)
+            if os.name == "nt":
+                # The Windows venv launcher starts a separate Python process.
+                await asyncio.to_thread(
+                    subprocess.run, ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            else:
+                self.process.terminate()
+            await asyncio.to_thread(self.process.wait, 10)

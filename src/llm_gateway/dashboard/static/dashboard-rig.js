@@ -121,10 +121,18 @@ function renderRig(s, health = {}) {
 
 
 function renderFleet(fleet) {
-  $("#fleet-gateways").innerHTML = `<li><b>${esc(fleet.gateway)}</b> <span class="tag">This Gateway</span></li>` +
-    fleet.peers.map((peer) => `<li>${peer.url
-        ? `<a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">${esc(peer.name)}</a>`
-        : esc(peer.name)} <span class="tag">Peer Gateway</span></li>`).join("");
+  const gateways = $("#fleet-gateways");
+  const openGateways = new Set(Array.from(gateways.querySelectorAll("details[open]"), (card) => card.dataset.gateway));
+  const gatewayCard = (key, name, label, content) =>
+    `<details class="fleet-device" data-gateway="${esc(key)}" ${openGateways.has(key) ? "open" : ""}>
+      <summary><strong>${esc(name)}</strong> <span class="tag">${label}</span></summary>
+      <div class="fleet-device-body line">${content}</div>
+    </details>`;
+  gateways.innerHTML = gatewayCard("local", fleet.gateway, "This Gateway",
+    `<a href="${esc(dashboardBase + "/cloud")}">Open Settings</a>`) +
+    fleet.peers.map((peer) => gatewayCard("peer:" + peer.name, peer.name, "Peer Gateway",
+      peer.url ? `<a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">Open dashboard</a>`
+        : "Discovered on this network. No dashboard link configured.")).join("");
   function rigSummary(rig) {
     return `<strong>${esc(rig.id)}</strong> <span class="tag">${rig.role === "primary" ? "Primary controller" : "Monitoring"}</span>
       <span class="fleet-device-status">${esc(rig.state)}${rig.gpus == null ? "" : ` ? ${rig.free_gpus == null ? `${rig.gpus} GPUs detected` : `${rig.free_gpus} / ${rig.gpus} GPUs free`}`}</span>`;
