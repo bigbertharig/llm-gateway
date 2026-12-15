@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""One-shot CPU worker used to verify Gateway fleet scheduling over the network."""
+"""CPU worker heartbeat and one-shot fleet scheduling probe."""
 import argparse
 import hashlib
 import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+import time
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -13,12 +20,41 @@ def request(base, method, path, body=None):
         return json.load(response)
 
 
+def observe(base, node):
+    path = "/nodes/" + node + "/heartbeat"
+    while True:
+        temperature = []
+        for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+            try:
+                if "cpu" in (zone / "type").read_text().strip().lower():
+                    temperature.append(int((zone / "temp").read_text()) / 1000)
+            except (OSError, ValueError):
+                continue
+        try:
+            request(base, "POST", path, {"kinds": ["observe-only"], "slots": 1,
+                    "telemetry": {"schema": "cpu-worker-telemetry/1", "cpu_count": os.cpu_count(),
+                                  "cpu_package_c": max(temperature, default=None)}})
+        except OSError as exc:
+            print(f"Fleet heartbeat failed: {exc}", file=sys.stderr, flush=True)
+        time.sleep(10)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--node", required=True)
+    ap.add_argument("--node", default=socket.gethostname())
     ap.add_argument("--gateway", default="http://127.0.0.1:18082")
+    ap.add_argument("--observe", action="store_true", help="Send heartbeats without accepting jobs")
     args = ap.parse_args()
-    base = args.gateway + "/v1/fleet"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", args.node):
+        ap.error("invalid node ID")
+    url = urlsplit(args.gateway)
+    if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1", "localhost")
+            or url.username or url.password or url.query or url.fragment or url.path not in ("", "/")):
+        ap.error("use the loopback endpoint of the trusted Gateway SSH tunnel")
+    base = args.gateway.rstrip("/") + "/v1/fleet"
+    if args.observe:
+        observe(base, args.node)
+        return
     request(base, "POST", "/nodes/" + args.node + "/heartbeat", {"kinds": ["digest"], "slots": 1})
     job = request(base, "POST", "/nodes/" + args.node + "/claim")
     if job is None:

@@ -35,6 +35,9 @@ class FleetScheduler:
                 CREATE TABLE IF NOT EXISTS nodes (
                     id TEXT PRIMARY KEY, kinds TEXT NOT NULL, slots INTEGER NOT NULL,
                     seen REAL NOT NULL, telemetry TEXT);
+                CREATE TABLE IF NOT EXISTS swarms (name TEXT PRIMARY KEY COLLATE NOCASE);
+                CREATE TABLE IF NOT EXISTS swarm_members (
+                    node TEXT PRIMARY KEY, swarm TEXT NOT NULL COLLATE NOCASE);
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
                     state TEXT NOT NULL, node TEXT, claim TEXT, expires REAL,
@@ -123,6 +126,8 @@ class FleetScheduler:
     def submit(self, job_id: str, kind: str, payload: dict):
         if not isinstance(job_id, str) or not job_id or len(job_id) > 128 or not isinstance(kind, str) or not kind or len(kind) > 80 or not isinstance(payload, dict):
             raise FleetError(400, "invalid job")
+        if kind == "observe-only":
+            raise FleetError(400, "Observation-only workers cannot accept jobs")
         encoded = json.dumps(payload, sort_keys=True)
         if len(encoded) > 65536:
             raise FleetError(413, "job payload too large")
@@ -315,6 +320,61 @@ class FleetScheduler:
                     "work_class_timings": timings,
                 })
         return {"schema": "gateway-fleet-observation/1", "nodes": result}
+
+    def inventory(self):
+        with self._db() as db:
+            db.execute("BEGIN")
+            now = self.clock()
+            nodes = [dict(row) for row in db.execute("""
+                SELECT nodes.id, kinds, slots, seen, telemetry, COUNT(j.id) AS used_slots FROM nodes
+                LEFT JOIN jobs j ON j.node = nodes.id AND j.state IN ('assigned', 'running')
+                    AND j.expires > ?
+                GROUP BY nodes.id ORDER BY nodes.id
+            """, (now,))]
+            swarms = {row["name"]: [] for row in db.execute("SELECT name FROM swarms ORDER BY name")}
+            for row in db.execute("SELECT node, swarm FROM swarm_members ORDER BY node"):
+                swarms[row["swarm"]].append(row["node"])
+        for node in nodes:
+            node["kinds"] = json.loads(node["kinds"])
+            node["online"] = now - node["seen"] <= self.node_ttl
+            telemetry = json.loads(node.pop("telemetry") or "{}")
+            temperature = telemetry.get("cpu_package_c")
+            if (telemetry.get("schema") == "cpu-worker-telemetry/1"
+                    and type(temperature) in (int, float) and -40 <= temperature <= 150):
+                node["cpu_package_c"] = temperature
+        return {"enabled": True, "nodes": nodes,
+                "swarms": [{"name": name, "members": members} for name, members in swarms.items()]}
+
+    def create_swarm(self, name, members):
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or not name.isprintable():
+            raise FleetError(400, "Enter a swarm name of up to 64 printable characters")
+        if (not isinstance(members, list) or not 1 <= len(members) <= 128
+                or any(not isinstance(node, str) for node in members) or len(set(members)) != len(members)):
+            raise FleetError(400, "Select distinct enrolled workers")
+        name = name.strip()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for node in members:
+                if db.execute("SELECT id FROM nodes WHERE id = ?", (node,)).fetchone() is None:
+                    raise FleetError(400, "Select enrolled workers")
+                if db.execute("SELECT node FROM swarm_members WHERE node = ?", (node,)).fetchone():
+                    raise FleetError(409, "A selected worker already belongs to a swarm")
+            try:
+                db.execute("INSERT INTO swarms VALUES (?)", (name,))
+            except sqlite3.IntegrityError as exc:
+                raise FleetError(409, "This swarm name already exists") from exc
+            db.executemany("INSERT INTO swarm_members VALUES (?, ?)", [(node, name) for node in members])
+        return {"name": name, "members": members}
+
+    def dissolve_swarm(self, name):
+        if not isinstance(name, str):
+            raise FleetError(400, "Choose a swarm")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("DELETE FROM swarms WHERE name = ?", (name,)).rowcount:
+                raise FleetError(404, "Swarm not found")
+            db.execute("DELETE FROM swarm_members WHERE swarm = ?", (name,))
+        return {"name": name}
 
     def admit_slots(
         self,

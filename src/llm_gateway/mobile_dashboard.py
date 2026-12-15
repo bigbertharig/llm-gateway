@@ -78,6 +78,8 @@ def mobile_permissions() -> set[str]:
 
 def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
+    if method == "POST" and path in ("/mobile/api/fleet/swarms", "/mobile/api/fleet/swarms/dissolve"):
+        return "rig-control", path.replace("/mobile/api", "/dashboard/api", 1)
     if method == "POST" and path == "/mobile/api/models/activate":
         return "model-control", "/dashboard/api/models/activate"
     if method == "POST" and path == "/mobile/api/conversations":
@@ -90,6 +92,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         return "transfer-read", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD"):
         static = {
+            "/mobile/api/fleet": ("observe", "/dashboard/api/fleet"),
             "/mobile/api/rig": ("observe", "/dashboard/api/rig"),
             "/mobile/api/models": ("observe", "/dashboard/api/models"),
             "/mobile/api/benchmarks": ("observe", "/dashboard/api/benchmarks"),

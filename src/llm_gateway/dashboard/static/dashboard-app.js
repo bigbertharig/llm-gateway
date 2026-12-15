@@ -106,18 +106,14 @@ function showRigConnection(title, message) {
   $("#rig-content").hidden = true;
 }
 async function refreshRig() {
-  if (!rigConfigured) {
-    showRigConnection("Connect Orchestration", "Gateway needs an Orchestration connection to display the rig and manage local models.");
+  const fleet = await api("fleet");
+  renderFleet(fleet);
+  if (!fleet.primary_rig) {
+    if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");
+    else showRigConnection("Connect Orchestration", "Connect a primary Orchestration controller for model and rig controls.");
     return false;
   }
-  let status;
-  try {
-    status = await api("rig");
-  } catch (error) {
-    showRigConnection("Rig status unavailable", error.message || "Gateway could not read the rig status from Orchestration.");
-    return false;
-  }
-  renderRig(status);
+  renderRig(fleet.primary_rig);
   $("#rig-connection").hidden = true;
   $("#rig-content").hidden = false;
   return true;

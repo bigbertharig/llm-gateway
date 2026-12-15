@@ -14,7 +14,7 @@
   <button class="act refresh" id="dashboard-refresh" type="button" aria-label="Refresh dashboard">Refresh</button>
 </header>
 <nav role="tablist">
-  <button role="tab" data-tab="rig" aria-selected="true">Rig</button>
+  <button role="tab" data-tab="rig" aria-selected="true">Fleet</button>
   <button role="tab" data-tab="models" aria-selected="false">Models</button>
   <button role="tab" data-tab="benchmarks" aria-selected="false">Benchmarking</button>
   <button role="tab" data-tab="upload" aria-selected="false">Upload</button>
@@ -24,6 +24,25 @@
 </nav>
 <main>
   <section id="tab-rig">
+    <section class="rig-panel">
+      <h2>Gateways</h2>
+      <p class="line">Each Gateway keeps its own cloud logins, conversations and workspaces.</p>
+      <ul id="fleet-gateways"></ul>
+    </section>
+    <section class="rig-panel">
+      <h2>Rigs</h2>
+      <div id="fleet-rigs" class="scroll"></div>
+    </section>
+    <section class="rig-panel">
+      <h2>CPU workers and swarms</h2>
+      <p class="line">Combine individually enrolled workers into a group for monitoring.</p>
+      <div id="fleet-workers"></div>
+      <form id="fleet-swarm-form" class="inline" hidden>
+        <label>Swarm name <input name="name" required maxlength="64"></label>
+        <button class="act" type="submit">Create swarm</button>
+      </form>
+      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Set up rig monitoring, peers and CPU workers</a></p>
+    </section>
     <div id="rig-connection" class="rig-panel" role="status" hidden>
       <h2 id="rig-connection-title">Connect Orchestration</h2>
       <p id="rig-connection-message"></p>

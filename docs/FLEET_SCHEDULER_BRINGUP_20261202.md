@@ -12,6 +12,57 @@ test, Gateway bound only to Pi loopback and workers reached it through SSH
 reverse tunnels. No worker service or model runtime was installed on those
 hosts.
 
+## Fleet dashboard setup
+
+Start with one Gateway per isolated network. Set up each GPU rig with
+[Orchestration](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md).
+A Gateway's integrated profile connects to its primary rig controller. The
+Fleet tab can also monitor explicitly configured Orchestration controllers.
+
+Set GATEWAY_FLEET_TOPOLOGY to a local JSON file and restart Gateway. Keep the
+controller token files readable only by the Gateway service account. The
+controller key must match the identity returned by Orchestration. Omit the
+primary controller from this file.
+
+```json
+{
+  "schema": "gateway-fleet-topology/1",
+  "controllers": {
+    "second-rig": {"url": "https://second-rig.example", "token_file": "second-rig.token"}
+  },
+  "peers": {
+    "Desktop Gateway": "https://desktop-gateway.example/mobile"
+  }
+}
+```
+
+The controllers section adds monitoring. Load and reservation controls continue
+to use the primary Orchestration controller. A peer entry is a bookmark to a
+separately authenticated Gateway. Each Gateway keeps its own Settings, provider
+accounts, workspace allowlist and conversations. Choose the Gateway URL whose
+accounts and workspaces you want to use.
+
+### CPU image monitoring and swarms
+
+Enable GATEWAY_FLEET_DB on the Gateway and give each worker an existing trusted
+SSH tunnel to the loopback Gateway endpoint. Then run the image observer:
+
+```bash
+/usr/local/sbin/bertha-fleet-observer --observe --gateway http://127.0.0.1:18082
+```
+
+The worker uses its hostname as its node ID. Hosts whose hostname changes can
+pass --node with a stable ID. On new images, set GATEWAY_TUNNEL_URL in
+/etc/bertha-fleet-observer.conf and enable bertha-fleet-observer.service once
+the tunnel is working. The image contains the observer and service without
+activating either on first boot. To try an existing board without rebuilding
+its image, use tools/fleet_cpu_probe.py with the same --observe arguments.
+
+The observer reports liveness and available thermal readings and does not
+accept tasks. In Fleet, select checked-in workers, name the group, and choose
+**Create swarm**. Expand the swarm to see individual members. Swarms are
+monitoring groups, and dissolving a swarm leaves its workers enrolled.
+
 ## Ownership and contract
 
 Gateway owns node liveness, capability matching, job placement, claim leases,

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
+from .dashboard.fleet import FleetInventory
 from .dashboard.starter_library import StarterLibrary
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
@@ -142,11 +143,13 @@ def create_app(
     app = FastAPI(title="llm-gateway", version="0.4.0", lifespan=lifespan)
     app.include_router(context_router)
     app.state.manager = manager
+    fleet = None
     fleet_db = os.getenv("GATEWAY_FLEET_DB", "")
     if fleet_db:
         from .fleet import FleetScheduler
         from .fleet_api import router as fleet_router
-        app.include_router(fleet_router(FleetScheduler(fleet_db)))
+        fleet = FleetScheduler(fleet_db)
+        app.include_router(fleet_router(fleet))
     @app.api_route('/v1/manager/{path:path}', methods=['GET', 'POST'])
     async def manager_request(path: str, request: Request):
         if manager is None:
@@ -176,7 +179,7 @@ def create_app(
                 profiles.chat_offers = {}
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
-    app.include_router(dashboard_router(manager, starter_library))
+    app.include_router(dashboard_router(manager, starter_library, FleetInventory(manager, fleet)))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router

@@ -16,7 +16,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from ..orchestration_client import OrchestrationClient as Manager
 from ..orchestration_client import ManagerError
+from ..fleet import FleetError
 from . import sources
+from .fleet import FleetInventory
 from .starter_library import StarterLibrary, starter_models
 
 STATIC = Path(__file__).parent / "static"
@@ -112,7 +114,7 @@ def _model_catalog(manager) -> dict[str, Any]:
             "starters": starter_models()}
 
 
-def router(manager: Manager, library: StarterLibrary) -> APIRouter:
+def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory) -> APIRouter:
     r = APIRouter(prefix="/dashboard")
 
     @r.get("", include_in_schema=False)
@@ -137,8 +139,7 @@ def router(manager: Manager, library: StarterLibrary) -> APIRouter:
 
     # ---------------------------------------------------------------- rig (the manager)
 
-    @r.get("/api/rig")
-    async def rig():
+    async def rig_status():
         status = await require_manager(manager).status()
         # Shared-weight runtimes are owned by orchestration and do not appear in
         # the manager's ordinary profile list. Include their read-only status.
@@ -201,6 +202,33 @@ def router(manager: Manager, library: StarterLibrary) -> APIRouter:
             wait_s=float(b.get("wait_s") or 0), force=bool(b.get("force")))
 
     # ---------------------------------------------------------------- models and benchmarks
+
+    @r.get("/api/rig")
+    async def rig():
+        return await rig_status()
+
+    @r.get("/api/fleet")
+    async def fleet_status():
+        try:
+            primary = await asyncio.wait_for(rig_status(), timeout=5) if manager else None
+        except (ManagerError, TimeoutError):
+            primary = None
+        return {**await fleet.snapshot(primary), "primary_rig": primary}
+
+    @r.post("/api/fleet/swarms")
+    @r.post("/api/fleet/swarms/dissolve")
+    async def update_swarm(request: Request):
+        if fleet.scheduler is None:
+            raise ManagerError(503, "Enable the Gateway worker registry first")
+        body = await _body(request)
+        if not isinstance(body, dict):
+            raise ManagerError(400, "Provide swarm details")
+        try:
+            if request.url.path.endswith("/dissolve"):
+                return await asyncio.to_thread(fleet.scheduler.dissolve_swarm, body.get("name"))
+            return await asyncio.to_thread(fleet.scheduler.create_swarm, body.get("name"), body.get("members"))
+        except FleetError as exc:
+            raise ManagerError(exc.status, str(exc)) from exc
 
     @r.get("/api/models")
     async def models():

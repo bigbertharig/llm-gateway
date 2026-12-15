@@ -21,7 +21,7 @@ GET_PATHS = frozenset({
     "/dashboard/assets/dashboard-rig.js", "/dashboard/assets/dashboard-models.js",
     "/dashboard/assets/dashboard-benchmarks.js", "/dashboard/assets/dashboard-chat.js",
     "/dashboard/assets/dashboard-app.js", "/dashboard/api/rig", "/dashboard/api/models",
-    "/dashboard/api/benchmarks",
+    "/dashboard/api/benchmarks", "/dashboard/api/fleet",
     "/dashboard/api/chat/options", "/dashboard/api/chat/conversations",
     "/dashboard/api/chat/codex/account",
     "/dashboard/api/chat/codex/models",
@@ -70,6 +70,8 @@ def _allowed(method: str, path: str) -> bool:
     if path in ("/dashboard/api/chat/conversations", "/dashboard/api/models/activate"):
         return True
     if path in ("/dashboard/api/chat/loaded-model/reset", "/dashboard/api/chat/loaded-model/unload"):
+        return True
+    if path in ("/dashboard/api/fleet/swarms", "/dashboard/api/fleet/swarms/dissolve"):
         return True
     if path == "/v1/manager/agent-routes/release":
         return True
