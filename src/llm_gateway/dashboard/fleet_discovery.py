@@ -66,7 +66,11 @@ class FleetDiscovery:
         from zeroconf.asyncio import AsyncServiceInfo
 
         info = AsyncServiceInfo(service_type, name)
-        if not await info.async_request(self.client.zeroconf, 2000) or self.versions.get(name) is not version:
+        # Fleet advertisements carry only TXT data and have no address to resolve.
+        info.load_from_cache(self.client.zeroconf)
+        if not info.properties:
+            await info.async_request(self.client.zeroconf, 2000)
+        if self.versions.get(name) is not version:
             return
         try:
             row = self.decode(service_type, info.properties)
