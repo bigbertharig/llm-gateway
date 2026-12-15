@@ -1548,7 +1548,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             try:
                 cwd = str(codex.workspace(cwd) if mode == 'coding' else codex.research_workspace())
                 if not (await codex.account())["connected"]:
-                    raise CodexBridgeError("Connect Codex in the Cloud tab first")
+                    raise CodexBridgeError("Connect Codex in Settings first")
             except (CodexBridgeError, TypeError, ValueError, OSError) as exc:
                 raise ManagerError(400, str(exc)) from exc
             return await asyncio.to_thread(target.create, "Codex", "codex", cwd, mode)

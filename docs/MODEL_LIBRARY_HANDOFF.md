@@ -1,6 +1,6 @@
 # Local-model catalog and evidence display
 
-Gateway owns a small packaged starter catalog and the Models/Benchmarks user
+Gateway owns a small packaged starter catalog and the Models and Benchmarking user
 experience. Those tabs remain available in cloud mode and on an empty machine.
 Starter entries are discovery hints: they include publisher locations, filenames,
 approximate sizes and conservative first-run settings. They do not authorize a

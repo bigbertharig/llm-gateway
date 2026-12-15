@@ -16,9 +16,9 @@
 <nav role="tablist">
   <button role="tab" data-tab="rig" aria-selected="true">Rig</button>
   <button role="tab" data-tab="models" aria-selected="false">Models</button>
-  <button role="tab" data-tab="benchmarks" aria-selected="false">Benchmarks</button>
+  <button role="tab" data-tab="benchmarks" aria-selected="false">Benchmarking</button>
   <button role="tab" data-tab="upload" aria-selected="false">Upload</button>
-  <button role="tab" data-tab="cloud" aria-selected="false">Cloud</button>
+  <button role="tab" data-tab="cloud" aria-selected="false">Settings</button>
   <button role="tab" data-tab="chat" aria-selected="false">Chat</button>
   <button role="tab" data-tab="coding" aria-selected="false">Coding</button>
 </nav>
@@ -33,7 +33,7 @@
         <li>Restart Gateway after a configuration change. Use Refresh to check the connection again.</li>
       </ol>
       <p id="rig-connection-troubleshooting" hidden>Check the control service and run <code>rig observe</code> on the GPU host. Use Refresh after resolving the reported issue.</p>
-      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Local model connection guide</a></p>
+      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Connect Gateway to Orchestration</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md" target="_blank" rel="noopener noreferrer">Set up a rig</a></p>
     </div>
     <div id="rig-content">
       <div id="rig-summary" class="rig-overview"></div>
@@ -94,6 +94,7 @@
     <p class="line">This tab is usable without a Benchmarking checkout. Gateway explains the evidence state; when connected, Orchestration supplies its last validated local snapshot. Benchmarking is an optional producer of newer test evidence.</p>
     <div id="benchmark-summary" class="rig-overview"></div>
     <section id="benchmark-connection" class="rig-panel model-connection"></section>
+    <p><a href="https://github.com/bigbertharig/benchmarking" target="_blank" rel="noopener noreferrer">Benchmarking setup and evidence</a></p>
     <h2>Model evidence</h2><div class="scroll" id="benchmark-evidence"></div>
   </section>
 

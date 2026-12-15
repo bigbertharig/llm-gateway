@@ -51,12 +51,12 @@ and API products have different credentials:
 
 - **Claude (API)** uses the Anthropic Messages API, the stored API key, and an explicit model ID.
 - **Claude Code (subscription)** uses the gateway host's Claude Code login and a persistent CLI
-  session. The Cloud tab relays Claude Code's browser authorization URL and one-time-code prompt,
+  session. The Settings tab relays Claude Code's browser authorization URL and one-time-code prompt,
   so sign-in and sign-out are managed without moving back to the Chat sidebar or an SSH terminal.
   Dashboard sessions start Claude Code in safe, restricted mode rooted at the selected workspace.
 
 Existing deployments using `CLAUDE_API_KEY_FILE` and `CLAUDE_API_MODEL` continue to work as a
-migration fallback until the Cloud tab stores a replacement. Neither Claude path consumes rig GPUs.
+migration fallback until the Settings tab stores a replacement. Neither Claude path consumes rig GPUs.
 Chat and Coding turns use the same reviewed Harness MCP catalog and mode-specific tool grants as
 local models. The initial implementation supports text and extracted document attachments. API
 response text currently appears when the answer completes; incremental streaming and image input
@@ -65,7 +65,7 @@ remain to be added.
 A Claude.ai subscription session is never treated as an Anthropic API credential. The two paths
 remain independent, so both can be configured at once.
 
-Codex exposes independent **Codex (Subscription)** and **Codex (API)** model entries. The Cloud tab
+Codex exposes independent **Codex (Subscription)** and **Codex (API)** model entries. The Settings tab
 starts the ChatGPT device flow for the subscription instance and hands a pasted OpenAI key to a
 second Codex app-server instance with an isolated private `CODEX_HOME`. Either or both can be
 configured, and signing out of one does not affect the other. The Gateway never returns a stored
