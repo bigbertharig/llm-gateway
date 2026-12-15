@@ -133,6 +133,20 @@ function renderFleet(fleet) {
     const date = new Date(stamp);
     return stamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : "";
   }
+  function monitorGpu(gpu, index) {
+    const total = gpu.total_mib, used = gpu.used_mib;
+    const percent = total > 0 && Number.isFinite(used) ? Math.min(100, Math.round(used / total * 100)) : null;
+    return `<div class="slot">
+      <div class="head"><span class="idx">${index}</span><span class="card">${esc(gpu.name)}</span></div>
+      ${percent == null ? "" : `<div class="meter" role="meter" aria-label="GPU ${index} VRAM"
+        aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><i style="width:${percent}%;background:var(--cool)"></i></div>`}
+      ${Number.isFinite(total) ? `<div class="stats"><span>VRAM <b>${Number.isFinite(used) ? `${fmt(used / 1024, 1)} / ` : ""}${fmt(total / 1024, 1)} GiB</b></span></div>` : ""}
+      <div class="stats">
+        ${Number.isFinite(gpu.temp_c) ? `<span>Temperature <b>${fmt(gpu.temp_c, 0)} ?C</b></span>` : ""}
+        ${Number.isFinite(gpu.util_pct) ? `<span>Utilization <b>${fmt(gpu.util_pct, 0)}%</b></span>` : ""}
+      </div>
+    </div>`;
+  }
   const primary = fleet.rigs.find((rig) => rig.role === "primary");
   $("#fleet-primary").hidden = !primary;
   if (primary) $("#fleet-primary-summary").innerHTML = rigSummary(primary);
@@ -141,18 +155,17 @@ function renderFleet(fleet) {
   rigs.innerHTML = fleet.rigs.filter((rig) => rig.role !== "primary").map((rig) =>
     `<details class="fleet-device" data-rig="${esc(rig.id)}" ${openRigs.has(rig.id) ? "open" : ""}>
       <summary>${rigSummary(rig)}</summary>
-      <div class="fleet-device-body line">
-        ${rig.mode ? `<div>Mode ? ${esc(rig.mode)}</div>` : ""}
-        ${rig.devices?.length ? rig.devices.map((gpu) => `<div class="fleet-gpu">
-          <strong>${esc(gpu.name)}</strong>
-          <dl class="fleet-metrics">
-            ${Number.isFinite(gpu.total_mib) ? `<div><dt>VRAM</dt><dd>${Number.isFinite(gpu.used_mib)
-              ? `${fmt(gpu.used_mib / 1024, 1)} / ` : ""}${fmt(gpu.total_mib / 1024, 1)} GiB</dd></div>` : ""}
-            ${Number.isFinite(gpu.temp_c) ? `<div><dt>Temperature</dt><dd>${fmt(gpu.temp_c, 0)} ?C</dd></div>` : ""}
-            ${Number.isFinite(gpu.util_pct) ? `<div><dt>Utilization</dt><dd>${fmt(gpu.util_pct, 0)}%</dd></div>` : ""}
-          </dl>
-        </div>`).join("") : '<div>No per-GPU readings reported.</div>'}
-        ${rig.observed_at ? `<div>Last seen ? ${esc(lastSeen(rig.observed_at))}</div>` : ""}
+      <div class="fleet-device-body">
+        <div class="rig-overview fleet-monitor-overview">
+          <div class="rig-hero"><span class="rig-kicker">Rig status</span>
+            <strong>${esc(rig.state)}</strong><small>${esc(rig.mode || "")}</small></div>
+          ${Number.isFinite(rig.gpus) ? `<div class="rig-metric"><label>GPUs detected</label><strong>${rig.gpus}</strong></div>` : ""}
+          ${Number.isFinite(rig.loaded_models) ? `<div class="rig-metric"><label>Loaded models</label><strong>${rig.loaded_models}</strong></div>` : ""}
+          ${Number.isFinite(rig.active_jobs) ? `<div class="rig-metric"><label>Queued or running jobs</label><strong>${rig.active_jobs}</strong></div>` : ""}
+        </div>
+        ${rig.devices?.length ? `<h3>GPUs</h3><div class="board">${rig.devices.map(monitorGpu).join("")}</div>`
+          : '<div class="line">No per-GPU readings reported.</div>'}
+        ${rig.observed_at ? `<div class="line">Last seen ? ${esc(lastSeen(rig.observed_at))}</div>` : ""}
       </div>
     </details>`).join("");
   if (!fleet.rigs.length) rigs.innerHTML = '<p class="line">No Orchestration devices configured.</p>';

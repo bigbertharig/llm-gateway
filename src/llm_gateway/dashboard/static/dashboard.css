@@ -545,7 +545,7 @@ a { color: var(--cool); }
 .fleet-worker > summary::marker { color: var(--cool); }
 .fleet-worker .fleet-device-status { margin-left: 8px; }
 .fleet-worker > .line { padding: 0 0 8px 12px; }
-.fleet-gpu { margin-block: 8px; }
+.fleet-monitor-overview { margin-bottom: 8px; }
 .fleet-metrics { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 4px 0 10px 12px; }
 .fleet-metrics dt { color: var(--muted); }
 .fleet-metrics dd { margin: 2px 0 0; color: var(--text); }

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..orchestration_client import ManagerError, OrchestrationClient, RigUnavailable
 from ..runtime_nodes import RuntimeNodeError, validate_node_descriptor
-from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery
+from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery, gpu_metrics
 
 
 class FleetInventory:
@@ -53,8 +53,17 @@ class FleetInventory:
             state = "limited"
         else:
             state = "online"
+        devices = []
+        for gpu in gpus:
+            observed = gpu.get("observed") or {}
+            devices.append(gpu_metrics({"name": gpu.get("name") or "GPU", "total_mib": gpu.get("vram_mb"),
+                                        "used_mib": observed.get("used_mb"), "temp_c": observed.get("temp_c"),
+                                        "util_pct": observed.get("util_pct")}))
+        plan = status.get("plan") or {}
         return {
-            "id": node_id, "role": role, "state": state,
+            "id": node_id, "role": role, "state": state, "devices": devices,
+            "loaded_models": sum(profile.get("state") == "ready" for profile in (status.get("profiles") or {}).values()),
+            "active_jobs": sum(item.get("state") in ("running", "queued") for item in plan.get("items", [])),
             "gpus": len(gpus), "free_gpus": sum(gpu.get("verdict") == "free" for gpu in gpus),
             "mode": status.get("mode"), "observed_at": status.get("observed_at"),
         }

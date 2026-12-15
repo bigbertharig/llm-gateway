@@ -123,8 +123,11 @@ class FleetDiscovery:
                 continue
             if measured:
                 devices.append(measured)
+        counts = {key: value for key in ("loaded_models", "active_jobs")
+                  if type(value := data.get(key)) is int and 0 <= value <= 100000}
         return {"id": node, "role": "monitor", "state": state, "mode": mode,
-                "gpus": gpus, "free_gpus": free_gpus, "devices": devices, "observed_at": observed_at}
+                "gpus": gpus, "free_gpus": free_gpus, "devices": devices, "observed_at": observed_at,
+                **counts}
 
     def inventory(self, service_type):
         return [row for kind, row in self.rows.values() if kind == service_type]

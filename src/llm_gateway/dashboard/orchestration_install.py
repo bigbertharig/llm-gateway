@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 log = logging.getLogger(__name__)
-ORCHESTRATION = "git+https://github.com/bigbertharig/llm_orchestration.git@0b7d5e56c6884d89221bd0b4c915d34aef4ed2aa"
+ORCHESTRATION = "git+https://github.com/bigbertharig/llm_orchestration.git@2ef5bfc6f02be0519db424f6b77d28613febca42"
 
 
 class OrchestrationInstall:
