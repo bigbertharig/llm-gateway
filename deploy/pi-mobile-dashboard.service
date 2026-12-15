@@ -1,7 +1,7 @@
 [Unit]
-Description=Private mobile dashboard route proxy (Tailscale Serve loopback target)
-After=network-online.target pi-gateway.service tailscaled.service
-Wants=network-online.target pi-gateway.service tailscaled.service
+Description=Private operator dashboard route proxy (Tailscale Serve loopback target)
+After=network-online.target pi-gateway.service
+Wants=network-online.target pi-gateway.service
 
 [Service]
 Type=simple

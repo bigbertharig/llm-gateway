@@ -112,10 +112,10 @@ async function api(path, body) {
   return data;
 }
 async function managerApi(path, body) {
-  if (dashboardSurface === "remote") throw new Error("Manager controls are unavailable through remote access");
   const opt = body === undefined ? {cache: "no-store"} :
     {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
-  const res = await fetch("/v1/manager/" + path, opt);
+  const url = dashboardSurface === "remote" ? dashboardApiUrl("manager/" + path) : "/v1/manager/" + path;
+  const res = await fetch(url, opt);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || `${res.status} ${res.statusText}`);
   return data;

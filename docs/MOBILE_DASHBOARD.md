@@ -1,12 +1,17 @@
 # Remote dashboard and Tailscale rollout
 
-This runbook configures the restricted dashboard through tailnet-only Tailscale
+This runbook configures the trusted operator dashboard through tailnet-only Tailscale
 Serve. It assumes the gateway and LAN certificate dashboard are already working;
 the remote path has its own listener, identity checks, and permissions. Both
 front doors serve the same responsive dashboard application. Start with
 the [security model](REMOTE_ACCESS_SECURITY.md), then follow the staged setup
 below. Keep deployment-specific identities and recovery details in private
 operations notes.
+
+This is the supported Tailscale adapter for the generic
+[remote operator ingress contract](REMOTE_INGRESS.md). WireGuard preparation and
+the work still required for support are documented separately in
+[REMOTE_INGRESS_WIREGUARD.md](REMOTE_INGRESS_WIREGUARD.md).
 
 Operator status (2026-11-25): the phone dashboard works over cellular, and the
 operator has continued conversations across devices in regular use. Chat/Coding
@@ -39,8 +44,7 @@ retested in this change.
   Coding conversation cannot display the previous Chat transcript during loading. Chat lists only `mode=chat`; Coding lists only `mode=coding`.
   The former Work tab was only a combined conversation list, not a separate work
   engine. Opening or continuing a conversation preserves its saved mode, workspace,
-  provider, access, and reviewer settings while retaining the mobile-only HTTP and
-  tool restrictions described below. New Chat and New Coding capture and submit
+  provider, access, and reviewer settings. New Chat and New Coding capture and submit
   their mode explicitly; Coding also requires a registered workspace selection.
   A Chat assistant reply can be saved as Markdown through the validated Transfer
   admission path, then attached to a Coding conversation. This handoff does not
@@ -61,21 +65,22 @@ retested in this change.
   run as saved background work.
 - Mobile Codex turns preserve the conversation's saved access and reviewer
   settings, so continuing the same conversation does not introduce phone-only
-  approval prompts. Mobile local model turns use `MOBILE_TOOL_SERVERS` rather
-  than a conversation's local-control grant. The default excludes host-control
-  MCP servers and gateway reset. These are independent of the local dashboard
-  settings.
+  approval prompts. The trusted-operator default admits the mode-appropriate
+  research, workspace, Git, local-agent and host-control tools. A local model's
+  Local access can command the Pi, rig and named CPU workers; Full additionally
+  admits configured private-network targets. `MOBILE_TOOL_SERVERS` can reduce
+  that set for another installation. Gateway reset is not exposed remotely.
 - The mobile UI treats the live agent status as authoritative. If a saved turn
   still says `running` after its Gateway runner disappeared, the status endpoint
   records it as interrupted and the composer returns to a normal Send action.
-- Mobile HTTP permissions are separate from tool permissions. Defaults permit
-  observation, conversation creation and continuation, interrupt, approval, and
-  workspace reads. Rig and orchestration controls, browser file writes, and
-  model-control endpoints require explicit `MOBILE_PERMISSIONS` entries.
+- Mobile HTTP permissions are separate from tool permissions. Trusted-operator
+  defaults include observation, conversations, approvals, settings, rig/model
+  control, workspace reads/writes, agent commands, and transfer/conversation
+  deletion. Every operation still has a named mapping and permission;
+  `MOBILE_PERMISSIONS` can reduce the default without changing the LAN surface.
 
-The mobile view does not yet provide every local operation in its UI. Do not
-enable privileged remote controls until an action-specific approval mechanism
-and its denial tests are implemented. Ordinary Codex approvals currently use
+Cloud credential enrollment and dashboard security configuration remain local-only.
+The CPU fleet scheduler does not yet have a complete dashboard view. Ordinary Codex approvals use
 the gateway's existing live app-server bridge; after a gateway restart a pending
 approval cannot be answered after the app-server exits: the bridge clears the
 stale prompt, and the saved turn follows the existing interrupted-turn recovery path.
@@ -110,11 +115,13 @@ run if the phone becomes the sole approval device.
 1. Deploy the tested gateway code and install `deploy/pi-mobile-dashboard.service`.
    Create `/etc/llm-gateway/mobile/environment` owned by root and the gateway
    service group, mode `0640`.
-   It must contain `MOBILE_TAILSCALE_USER`, `MOBILE_TAILSCALE_HOST` (the Pi's
-   HTTPS `*.ts.net` host), and a fresh random `MOBILE_PROXY_TOKEN` of at least
-   32 characters. The same environment file is read by `pi-gateway.service`.
-   Optional `MOBILE_PERMISSIONS` and `MOBILE_TOOL_SERVERS` entries are explicit
-   mobile-only policy. Never log or commit the token.
+   New installations should contain `REMOTE_ALLOWED_USER`, `REMOTE_ALLOWED_HOST`
+   (the Pi's HTTPS `*.ts.net` host), `REMOTE_IDENTITY_HEADER=Tailscale-User-Login`,
+   and a fresh random `REMOTE_PROXY_TOKEN` of at least 32 characters. The same
+   environment file is read by `pi-gateway.service`. Existing `MOBILE_*` names
+   remain supported. Optional `REMOTE_PERMISSIONS` and `REMOTE_TOOL_SERVERS`
+   entries reduce the trusted-operator defaults for a different threat model.
+   Never log or commit the token, account identity, or installation-specific host.
 2. Restart the gateway so it reads the token, then start the mobile service.
    Check `127.0.0.1:8844` is its only listener. Configure Tailscale Serve for
    HTTPS 443 to `http://127.0.0.1:8844`; inspect `tailscale serve status` before
@@ -137,14 +144,11 @@ Do not rely on the remote path until a test from the phone proves the actual
 mobile behavior. If a Serve or policy step fails, disable Serve, restore the
 previous tailnet policy, and keep the LAN front door operational.
 
-## Further work for full remote capability
+## Remaining operator-surface work
 
-The mobile API already names rig and orchestration actions independently so
-each can be granted or denied without changing the LAN dashboard. Their mobile
-UI and fresh approval for high-impact actions remain to be built. Codex
-conversations keep their explicitly saved access and reviewer policy when
-resumed from the phone. The mobile front door still enforces its tailnet
-identity, exact HTTP operations, and reduced MCP-server surface. Full remote
-tool parity requires action-specific, server-enforced capability checks at each
-MCP process; a broader HTML page or route allowlist alone cannot provide that
-boundary.
+The remote dashboard now provides the routine operator surface while retaining
+tailnet identity, exact HTTP operations, and explicit MCP-server selection.
+Provider/OAuth enrollment remains local-only. CPU fleet observation and job
+control still need a dashboard view. Workspace Git tools are read-only; commit,
+fetch, pull and push currently rely on the selected coding agent's command
+authority until a bounded Git mutation tool is added.

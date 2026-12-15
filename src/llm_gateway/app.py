@@ -17,6 +17,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
+from .dashboard.fleet import FleetInventory
+from .dashboard.starter_library import StarterLibrary
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
 from .dashboard.codex_bridge import CodexBridge
@@ -114,6 +116,7 @@ def create_app(
     cloud_settings = CloudSettings()
     codex_api_bridge = CodexBridge(auth_home=cloud_settings.root / "codex-api")
     claude_code_bridge = ClaudeCodeBridge()
+    starter_library = StarterLibrary()
     chat_background = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -126,7 +129,9 @@ def create_app(
         timeout = httpx.Timeout(s.request_timeout_seconds, connect=10.0)
         app.state.http = httpx.AsyncClient(timeout=timeout, transport=upstream_transport)
         auto_continue = asyncio.create_task(chat_background()) if chat_background else None
+        starter_library.restore()
         yield
+        await starter_library.close()
         if auto_continue:
             auto_continue.cancel()
             await asyncio.gather(auto_continue, return_exceptions=True)
@@ -138,11 +143,13 @@ def create_app(
     app = FastAPI(title="llm-gateway", version="0.4.0", lifespan=lifespan)
     app.include_router(context_router)
     app.state.manager = manager
+    fleet = None
     fleet_db = os.getenv("GATEWAY_FLEET_DB", "")
     if fleet_db:
         from .fleet import FleetScheduler
         from .fleet_api import router as fleet_router
-        app.include_router(fleet_router(FleetScheduler(fleet_db)))
+        fleet = FleetScheduler(fleet_db)
+        app.include_router(fleet_router(fleet))
     @app.api_route('/v1/manager/{path:path}', methods=['GET', 'POST'])
     async def manager_request(path: str, request: Request):
         if manager is None:
@@ -172,7 +179,7 @@ def create_app(
                 profiles.chat_offers = {}
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
-    app.include_router(dashboard_router(manager))
+    app.include_router(dashboard_router(manager, starter_library, FleetInventory(manager, fleet)))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router
@@ -201,12 +208,19 @@ def create_app(
     @app.middleware("http")
     async def _auth(request: Request, call_next):
         """Bearer keys, when configured. /health stays open for liveness checks."""
+        remote_token = request.headers.get("x-remote-proxy-token")
         mobile_token = request.headers.get("x-mobile-proxy-token")
-        if mobile_token is not None:
-            expected = os.getenv("MOBILE_PROXY_TOKEN", "")
-            if len(expected) < 32 or not hmac.compare_digest(mobile_token, expected):
+        proxy_token = remote_token if remote_token is not None else mobile_token
+        if proxy_token is not None:
+            expected = os.getenv("REMOTE_PROXY_TOKEN", os.getenv("MOBILE_PROXY_TOKEN", ""))
+            if len(expected) < 32 or not hmac.compare_digest(proxy_token, expected):
                 return error_response(403, "invalid mobile proxy identity", "forbidden")
-            if not request.url.path.startswith("/dashboard/api/"):
+            mobile_manager_paths = {
+                "/v1/manager/local-agent-capabilities",
+                "/v1/manager/agent-routes/release",
+            }
+            if (not request.url.path.startswith("/dashboard/api/") and
+                    request.url.path not in mobile_manager_paths):
                 return error_response(403, "mobile proxy cannot use this API", "forbidden")
             request.state.surface = "mobile"
         else:
@@ -323,7 +337,7 @@ def create_app(
     chat_routes = chat_router(manager, profiles, forward, codex_bridge,
                               shared_inference=lambda pid, body: shared_completion(pid, body),
                               cloud_settings=cloud_settings, claude_code=claude_code_bridge,
-                              codex_api=codex_api_bridge)
+                              codex_api=codex_api_bridge, starter_library=starter_library)
     chat_background = chat_routes.auto_continue_loop
     app.include_router(chat_routes)
 

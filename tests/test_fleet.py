@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -294,3 +296,44 @@ def test_drain_does_not_move_foreign_assignments_or_running_leases(tmp_path):
     fleet.complete("warm", "busy", active["claim"], {})
     fleet.complete("cool", "ours", moved["claim"], {})
     assert fleet.get("ours")["state"] == "completed"
+
+
+def test_dashboard_fleet_swarm_persistence_and_offline_members(tmp_path, monkeypatch):
+    path = tmp_path / "workers.sqlite"
+    monkeypatch.setenv("GATEWAY_FLEET_DB", str(path))
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    topology = tmp_path / "topology.json"
+    topology.write_text('{"schema":"gateway-fleet-topology/1","peers":{"Desktop":"https://desktop.example/mobile"}}')
+    monkeypatch.setenv("GATEWAY_FLEET_TOPOLOGY", str(topology))
+    scheduler = FleetScheduler(path, clock=lambda: 100)
+    scheduler.register("cpu-11", ["observe-only"], 1)
+    with pytest.raises(FleetError, match="cannot accept jobs"):
+        scheduler.submit("job", "observe-only", {})
+    with TestClient(create_app(Settings.from_env())) as client:
+        path = "/dashboard/api/fleet"
+        data = client.get(path).json()
+        assert data["peers"] == [{"name": "Desktop", "url": "https://desktop.example/mobile"}]
+        assert [worker["id"] for worker in data["workers"]["nodes"]] == ["cpu-11"]
+        swarm = {"name": "CPU lab", "members": ["cpu-11"]}
+        assert client.post(path + "/swarms", json=swarm).status_code == 200
+        assert client.post(path + "/swarms", json={**swarm, "name": "Other"}).status_code == 409
+        assert client.get(path).json()["workers"]["swarms"] == [swarm]
+        scheduler.unregister("cpu-11")
+        assert client.get(path).json()["workers"]["swarms"] == [swarm]
+        assert client.post(path + "/swarms/dissolve", json={"name": "CPU lab"}).status_code == 200
+        assert client.get(path).json()["workers"]["swarms"] == []
+
+
+def test_fleet_rejects_monitor_identity_mismatch():
+    from llm_gateway.dashboard.fleet import FleetInventory
+
+    class Controller:
+        async def call(self, operation):
+            return {"node": {"schema": "orchestration-node/1", "node_id": "rig-b",
+                             "scope": "one-machine", "runtime_route_schema": "orchestration-runtime-route/1"}}
+
+        async def status(self):
+            pytest.fail("must verify identity before reading monitor status")
+
+    result = asyncio.run(FleetInventory(None, None).observe("rig-a", Controller()))
+    assert result["state"] == "identity mismatch"

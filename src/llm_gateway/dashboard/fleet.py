@@ -1,0 +1,85 @@
+"""Operator-configured Fleet inventory and CPU swarm views."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from ..orchestration_client import ManagerError, OrchestrationClient, RigUnavailable
+from ..runtime_nodes import RuntimeNodeError, validate_node_descriptor
+
+
+class FleetInventory:
+    def __init__(self, primary, scheduler):
+        self.primary = primary
+        self.scheduler = scheduler
+        self.title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Gateway"
+        self.controllers = {}
+        self.peers = {}
+        config = os.getenv("GATEWAY_FLEET_TOPOLOGY")
+        if config:
+            path = Path(config)
+            document = json.loads(path.read_text(encoding="utf-8"))
+            if document.get("schema") != "gateway-fleet-topology/1":
+                raise ValueError("Unsupported Gateway fleet topology")
+            for node_id, entry in document.get("controllers", {}).items():
+                if node_id == getattr(primary, "node_id", None):
+                    raise ValueError("Fleet controllers must omit the primary Orchestration node")
+                token_path = path.parent / entry["token_file"]
+                self.controllers[node_id] = OrchestrationClient(
+                    entry["url"], token_path.read_text(encoding="utf-8").strip(),
+                    node_id=node_id, timeout=3,
+                )
+            for name, url in document.get("peers", {}).items():
+                parsed = urlsplit(url)
+                if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                        or parsed.password is not None or parsed.query or parsed.fragment):
+                    raise ValueError("Fleet peers require an HTTPS dashboard URL")
+                self.peers[name] = url
+
+    @staticmethod
+    def rig_summary(node_id, role, status):
+        gpus = status.get("gpus") or []
+        guard = status.get("guard") or {}
+        rig = status.get("rig") or {}
+        if status.get("from_copy") or rig.get("reachable") is False:
+            state = "offline"
+        elif guard.get("loads_admitted") is False or (status.get("gpu_scan") or {}).get("ok") is False:
+            state = "limited"
+        else:
+            state = "online"
+        return {
+            "id": node_id, "role": role, "state": state,
+            "gpus": len(gpus), "free_gpus": sum(gpu.get("verdict") == "free" for gpu in gpus),
+            "mode": status.get("mode"), "observed_at": status.get("observed_at"),
+        }
+
+    async def observe(self, node_id, controller):
+        try:
+            snapshot = await controller.call("snapshot")
+            node = validate_node_descriptor(snapshot.get("node"))
+            if node["node_id"] != node_id:
+                return {"id": node_id, "role": "monitor", "state": "identity mismatch"}
+            return self.rig_summary(node_id, "monitor", await controller.status())
+        except (AttributeError, TypeError, ManagerError, RigUnavailable, RuntimeNodeError):
+            return {"id": node_id, "role": "monitor", "state": "unreachable"}
+
+    def workers(self):
+        if self.scheduler is None:
+            return {"enabled": False, "nodes": [], "swarms": []}
+        return self.scheduler.inventory()
+
+    async def snapshot(self, primary_status):
+        workers, *monitors = await asyncio.gather(
+            asyncio.to_thread(self.workers),
+            *(self.observe(node_id, controller) for node_id, controller in self.controllers.items()),
+        )
+        if self.primary:
+            node_id = getattr(self.primary, "node_id", None) or "primary"
+            primary = (self.rig_summary(node_id, "primary", primary_status) if primary_status is not None
+                       else {"id": node_id, "role": "primary", "state": "unreachable"})
+            monitors.insert(0, primary)
+        return {"gateway": self.title, "rigs": monitors, "workers": workers,
+                "peers": [{"name": name, "url": url} for name, url in self.peers.items()]}

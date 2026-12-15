@@ -1,4 +1,4 @@
-"""The remote front door reuses the dashboard UI without inheriting LAN authority."""
+"""The remote front door gives an approved Tailscale device operator authority."""
 
 import json
 
@@ -6,10 +6,13 @@ import httpx
 from fastapi.testclient import TestClient
 
 from llm_gateway.dashboard import dashboard_mcp_servers
-from llm_gateway.mobile_dashboard import create_app, operation
+from llm_gateway.mobile_dashboard import create_app, mobile_permissions, operation
 
 
 def remote_env(monkeypatch, permissions=None):
+    for name in ("REMOTE_ALLOWED_USER", "REMOTE_ALLOWED_HOST", "REMOTE_IDENTITY_HEADER",
+                 "REMOTE_PROXY_TOKEN", "REMOTE_PERMISSIONS", "REMOTE_TOOL_SERVERS"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MOBILE_TAILSCALE_USER", "operator@example.invalid")
     monkeypatch.setenv("MOBILE_TAILSCALE_HOST", "pi.example.ts.net")
     monkeypatch.setenv("MOBILE_PROXY_TOKEN", "a" * 48)
@@ -22,6 +25,34 @@ def remote_env(monkeypatch, permissions=None):
     return identity, post
 
 
+def test_transport_neutral_trusted_proxy_settings(monkeypatch):
+    monkeypatch.setenv("REMOTE_ALLOWED_USER", "operator")
+    monkeypatch.setenv("REMOTE_ALLOWED_HOST", "gateway.private.example")
+    monkeypatch.setenv("REMOTE_IDENTITY_HEADER", "X-Authenticated-User")
+    monkeypatch.setenv("REMOTE_PROXY_TOKEN", "r" * 48)
+    seen = []
+    def upstream(request):
+        seen.append((request.url.path, request.headers.get("x-remote-proxy-token")))
+        return httpx.Response(200, json={"ok": True})
+    headers = {"host": "gateway.private.example", "x-authenticated-user": "operator"}
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        assert client.get("/mobile/api/rig", headers=headers).status_code == 200
+        assert client.get("/mobile/api/rig", headers={
+            **headers, "x-authenticated-user": "someone-else"}).status_code == 403
+    assert seen == [("/dashboard/api/rig", "r" * 48)]
+
+
+def test_transport_neutral_identity_header_rejects_security_headers(monkeypatch):
+    monkeypatch.setenv("REMOTE_ALLOWED_USER", "operator")
+    monkeypatch.setenv("REMOTE_ALLOWED_HOST", "gateway.private.example")
+    monkeypatch.setenv("REMOTE_IDENTITY_HEADER", "Authorization")
+    monkeypatch.setenv("REMOTE_PROXY_TOKEN", "r" * 48)
+    with TestClient(create_app(httpx.MockTransport(lambda _request: httpx.Response(500)))) as client:
+        response = client.get("/mobile/api/rig", headers={
+            "host": "gateway.private.example", "authorization": "operator"})
+    assert response.status_code == 503
+
+
 def test_mobile_identity_and_permissions_are_checked_before_forwarding(monkeypatch):
     calls = []
 
@@ -30,7 +61,7 @@ def test_mobile_identity_and_permissions_are_checked_before_forwarding(monkeypat
                       request.headers.get("x-mobile-proxy-token")))
         return httpx.Response(200, json={"ok": True})
 
-    identity, post = remote_env(monkeypatch)
+    identity, post = remote_env(monkeypatch, "observe,continue")
     cid = "b" * 32
     with TestClient(create_app(httpx.MockTransport(upstream))) as client:
         assert client.get("/mobile/api/chat/conversations",
@@ -63,7 +94,8 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
     with TestClient(create_app(transport)) as client:
         page = client.get("/mobile/chat", headers=identity)
         assert page.status_code == 200
-        assert "Rig dashboard" in page.text
+        assert "__DASHBOARD_TITLE__" not in page.text
+        assert "<title>" in page.text and "<h1>" in page.text
         assert 'data-surface="remote"' in page.text
         assert 'data-api-base="/mobile/api"' in page.text
         assert 'data-page-base="/mobile"' in page.text
@@ -101,12 +133,48 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert capabilities["permissions"] == ["continue", "observe", "workspace-read"]
 
 
-def test_mobile_tool_catalog_does_not_inherit_local_controls(monkeypatch):
+def test_trusted_operator_defaults_and_delete_forwarding(monkeypatch):
+    identity, mutation = remote_env(monkeypatch)
+    expected = {"rig-control", "model-control", "agent-command", "settings",
+                "workspace-write", "transfer-delete", "conversation-delete"}
+    assert expected <= mobile_permissions()
+    seen = []
+    def upstream(request):
+        seen.append((request.method, request.url.path))
+        return httpx.Response(204)
+    transfer_id = "a" * 32
+    cid = "b" * 32
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        assert client.request("DELETE", "/mobile/api/transfers/" + transfer_id,
+                              headers=mutation, json={}).status_code == 204
+        assert client.request("DELETE", "/mobile/api/chat/conversations/" + cid,
+                              headers=mutation, json={}).status_code == 204
+        assert client.request("DELETE", "/mobile/api/transfers/" + transfer_id,
+                              headers={**identity, "origin": "https://evil.invalid"},
+                              json={}).status_code == 403
+    assert seen == [
+        ("DELETE", "/dashboard/api/transfers/" + transfer_id),
+        ("DELETE", "/dashboard/api/chat/conversations/" + cid),
+    ]
+
+
+def test_mobile_tool_catalog_defaults_to_trusted_operator_tools(monkeypatch):
     monkeypatch.delenv("MOBILE_TOOL_SERVERS", raising=False)
-    assert "local_control" not in dashboard_mcp_servers.surface_servers("chat", "mobile")
-    assert "private_control" not in dashboard_mcp_servers.surface_servers("chat", "mobile")
-    assert "local_agents" not in dashboard_mcp_servers.surface_servers("chat", "mobile")
+    assert "local_agents" in dashboard_mcp_servers.surface_servers("chat", "mobile")
+    assert "rig_search" in dashboard_mcp_servers.surface_servers("chat", "mobile")
+    assert "workspace_git" in dashboard_mcp_servers.surface_servers("coding", "mobile")
+    assert dashboard_mcp_servers.surface_control_servers("mobile", "local") == {"local_control"}
+    assert dashboard_mcp_servers.surface_control_servers("mobile", "full") == {
+        "local_control", "private_control"}
     assert "local_agents" in dashboard_mcp_servers.surface_servers("chat", "local")
+
+
+def test_mobile_tool_catalog_can_still_be_reduced_per_deployment(monkeypatch):
+    monkeypatch.setenv("MOBILE_TOOL_SERVERS", "rig_info,workspace_read")
+    assert dashboard_mcp_servers.surface_servers("chat", "mobile") == {"rig_info"}
+    assert dashboard_mcp_servers.surface_servers("coding", "mobile") == {
+        "rig_info", "workspace_read"}
+    assert not dashboard_mcp_servers.surface_control_servers("mobile", "full")
 
 
 def test_mobile_streamed_turn_reaches_gateway_as_stream(monkeypatch):
@@ -155,6 +223,10 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     cid = "b" * 32
     assert operation("GET", "/mobile/api/benchmarks") == (
         "observe", "/dashboard/api/benchmarks")
+    assert operation("GET", "/mobile/api/fleet") == ("observe", "/dashboard/api/fleet")
+    assert operation("POST", "/mobile/api/fleet/swarms") == ("rig-control", "/dashboard/api/fleet/swarms")
+    assert operation("POST", "/mobile/api/models/activate") == (
+        "model-control", "/dashboard/api/models/activate")
     assert operation("GET", "/mobile/api/chat/codex/account") == (
         "workspace-read", "/dashboard/api/chat/codex/account")
     assert operation("POST", "/mobile/api/chat/conversations") == (
@@ -167,5 +239,15 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
         "transfer-write", "/dashboard/api/transfers")
     assert operation("GET", "/mobile/api/transfers/" + transfer_id) == (
         "transfer-read", "/dashboard/api/transfers/" + transfer_id)
-    assert operation("DELETE", "/mobile/api/transfers/" + transfer_id) is None
-    assert operation("DELETE", f"/mobile/api/chat/conversations/{cid}") is None
+    assert operation("DELETE", "/mobile/api/transfers/" + transfer_id) == (
+        "transfer-delete", "/dashboard/api/transfers/" + transfer_id)
+    assert operation("DELETE", f"/mobile/api/chat/conversations/{cid}") == (
+        "conversation-delete", f"/dashboard/api/chat/conversations/{cid}")
+    assert operation("POST", f"/mobile/api/chat/conversations/{cid}/local/access") == (
+        "settings", f"/dashboard/api/chat/conversations/{cid}/local/access")
+    assert operation("POST", f"/mobile/api/chat/conversations/{cid}/codex/settings") == (
+        "settings", f"/dashboard/api/chat/conversations/{cid}/codex/settings")
+    assert operation("GET", "/mobile/api/manager/local-agent-capabilities") == (
+        "observe", "/v1/manager/local-agent-capabilities")
+    assert operation("POST", "/mobile/api/manager/agent-routes/release") == (
+        "model-control", "/v1/manager/agent-routes/release")

@@ -303,6 +303,8 @@ function renderModelAvailability() {
   if (!selected) message = "Choose a model to see whether it is ready.";
   else if (isCodexChoice(selected)) message = "Codex is ready through its configured Cloud connection.";
   else if (selected === "Claude") message = "Claude is ready through its API connection.";
+  else if (selected.startsWith("local-endpoint/")) message = info?.ready
+    ? `${name} is ready on the local inference endpoint.` : "The local inference endpoint is unavailable.";
   else if (selected.startsWith("openrouter/")) message = "OpenRouter is ready through its configured API connection.";
   else if (full) message = `${name} is loaded, but all attached-chat slots are occupied. A new chat will be saved cold.`;
   else if (selectedLoaded || info?.ready) message = `${name} is loaded and ready.`;
@@ -429,7 +431,8 @@ function pickerButton(menu, label, detail, checked, disabled, action) {
 function renderCodexControls() {
   const cloud = isCodexChoice($("#chat-model").value);
   $("#chat-codex-controls").hidden = !cloud;
-  $("#chat-local-controls").hidden = cloud || !chatId || isCodexChoice(chatBoundModel) || chatBoundModel === "Claude";
+  $("#chat-local-controls").hidden = cloud || !chatId || isCodexChoice(chatBoundModel)
+    || chatBoundModel === "Claude" || chatBoundModel.startsWith("local-endpoint/");
   const localLabels = {workspace: "Workspace bound", local: "Local", full: "Full"};
   $("#chat-local-access-summary").textContent = localLabels[localAccessChoice] || "Local";
   $("#chat-local-access-menu").querySelectorAll("[data-local-access]").forEach((button) => {
@@ -852,7 +855,7 @@ async function loadUploads() {
       chatFiles = chatFiles.filter((item) => item.id !== file.id); renderPendingChatImages(); await loadUploads();
     };
     row.append(detail, copy, download);
-    if (dashboardSurface === "local") row.append(remove);
+    if (hasDashboardPermission("transfer-delete")) row.append(remove);
     list.append(row);
   }
   if (!uploadedFiles.length) list.textContent = "No uploaded files yet.";
@@ -974,7 +977,8 @@ function chatProviderChanged() {
     ? "Text and files supported. Images require Codex."
     : cloud ? "Cloud research chat."
     : claude ? "Claude API chat uses the same reviewed harness tools as local chat. No rig GPU load is needed."
-    : claudeCode ? "Claude Code research chat. No rig GPU load is needed."
+    : claudeCode ? "Claude Code uses the connected Claude subscription and the selected workspace. No rig GPU load is needed."
+    : $("#chat-model").value.startsWith("local-endpoint/") ? "Runs locally and supports text prompts."
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex.";
   $("#chat-attach-row").hidden = false;
@@ -1078,7 +1082,8 @@ async function loadChat() {
   const openingAtStart = chatOpening;
   const [opts, saved] = await Promise.all([api("chat/options"), api("chat/conversations")]);
   if (listOpening !== chatListOpening || mode !== (tab === "coding" ? "coding" : "chat")) return;
-  chatLoadInfo = new Map((opts.models || []).map((m) => [m.id, m]));
+  const choices = [...(opts.models || []), ...(opts.starter_models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
+  chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
   chatOptions = opts; chatSavedConversations = saved.conversations;
   renderLoadedChatModels();
@@ -1101,7 +1106,7 @@ async function loadChat() {
     (opts.claude_api_available ? '<option value="Claude">Claude (API)</option>' : '') +
     (opts.claude_code_available ? '<option value="Claude Code">Claude (Subscription)</option>' : '') +
     (opts.cloud_models || []).map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (OpenRouter)</option>`).join("") +
-    opts.models.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${esc(m.id)})</option>`).join("");
+    choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${m.id.startsWith("local-endpoint/") ? "Local endpoint" : esc(m.id)})</option>`).join("");
   const current = visible.find((c) => c.id === chatId);
   // A prepare or park can change the live binding without reopening the conversation.
   // Keep the open chat's placement in sync with the saved list used by the slot sidebar.
@@ -1112,10 +1117,10 @@ async function loadChat() {
   if (current && old && displayedChatId === chatId &&
       (old === "Codex" || old === "Codex API" || old === "Claude" || old === "Claude Code" ||
        (opts.cloud_models || []).some((m) => m.id === old) ||
-       opts.models.some((m) => m.id === old))) select.value = old;
+       choices.some((m) => m.id === old))) select.value = old;
   else if (current) selectSavedChatModel(current.model);
   else if (old && (old === "Codex" || old === "Codex API" || old === "Claude" || old === "Claude Code" ||
-      (opts.cloud_models || []).some((m) => m.id === old) || opts.models.some((m) => m.id === old))) select.value = old;
+      (opts.cloud_models || []).some((m) => m.id === old) || choices.some((m) => m.id === old))) select.value = old;
   else if (mode === "coding") select.value = opts.codex_subscription_available ? "Codex" :
     opts.codex_api_available ? "Codex API" : select.options[0]?.value || "";
   chatProviderChanged();
@@ -1262,7 +1267,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   const placement = placementLabel(c);
   $("#chat-placement").textContent = placement;
   $("#chat-placement").hidden = !placement;
-  $("#chat-delete").hidden = dashboardSurface === "remote";
+  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
   $("#chat-toggle-tools").hidden = false;
   const box = $("#chat-messages");
   const live = $("#chat-live");

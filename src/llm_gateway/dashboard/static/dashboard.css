@@ -368,6 +368,26 @@ textarea { width: 100%; min-height: 80px; }
 .rig-health-pill.warn { color: var(--warm); border-color: #735638; }
 .rig-health-pill.bad { color: var(--hot); border-color: #753c46; }
 .rig-alerts:not(:empty) { margin: 12px 0; padding: 10px 14px; border: 1px solid #735638; border-radius: 6px; background: #382f2d; }
+.model-connection { margin: 14px 0; }
+.model-connection h2, .empty-state h3 { margin-top: 0; }
+.model-starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
+.model-starter-card { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--panel); box-shadow: inset 0 1px var(--glow); }
+.model-starter-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.model-starter-heading h3 { margin: 5px 0 0; font-size: 17px; overflow-wrap: anywhere; }
+.model-starter-card dl { display: grid; gap: 5px; margin: 12px 0; }
+.model-starter-card dl div { display: grid; grid-template-columns: minmax(95px, .7fr) minmax(0, 1.3fr); gap: 8px;
+  padding-top: 5px; border-top: 1px solid var(--line); }
+.model-starter-card dt { color: var(--muted); font: 11px var(--mono); text-transform: uppercase; }
+.model-starter-card dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.model-card-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.act-link { display: inline-flex; align-items: center; min-height: 30px; padding: 5px 10px; border: 1px solid var(--line);
+  border-radius: 3px; color: var(--text); font: 600 12px var(--mono); text-decoration: none; }
+.act-link:hover { border-color: var(--cool); background: var(--surface-hover); }
+.model-starter-card details { margin-top: 10px; }
+.model-starter-card pre { max-width: 100%; overflow-x: auto; padding: 9px; border: 1px solid var(--line);
+  background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.empty-state { padding: 20px; border: 1px dashed var(--line); background: var(--panel); color: var(--muted); }
 .rig-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .rig-heading h2 { margin-top: 10px; }
 .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }

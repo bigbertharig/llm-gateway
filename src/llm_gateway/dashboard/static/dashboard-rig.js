@@ -118,3 +118,58 @@ function renderRig(s, health = {}) {
   $("#events").innerHTML = ev.length ? ev.map((e) => `<div class="line">${esc(e.at)} &middot; ${esc(e.event)}</div>`).join("") : '<div class="line">No events since the gateway started.</div>';
   $("#stamp").textContent = "observed " + (s.observed_at || "?");
 }
+
+
+function renderFleet(fleet) {
+  $("#fleet-gateways").innerHTML = `<li><b>${esc(fleet.gateway)}</b> <span class="tag">This Gateway</span></li>` +
+    fleet.peers.map((peer) => `<li><a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">${esc(peer.name)}</a>
+      <span class="tag">Peer Gateway</span></li>`).join("");
+  $("#fleet-rigs").innerHTML = fleet.rigs.length ? `<table><thead><tr>
+    <th>Rig</th><th>Connection</th><th>Status</th><th>GPUs free</th></tr></thead><tbody>` +
+    fleet.rigs.map((rig) => `<tr><td>${esc(rig.id)}</td><td>${rig.role === "primary" ? "Primary controller" : "Monitoring"}</td>
+      <td>${esc(rig.state)}</td><td>${rig.gpus == null ? "?" : esc(rig.free_gpus + " / " + rig.gpus)}</td></tr>`).join("") +
+    "</tbody></table>" : '<p class="line">No Orchestration devices configured.</p>';
+  const workers = $("#fleet-workers");
+  const form = $("#fleet-swarm-form");
+  const canControl = hasDashboardPermission("rig-control");
+  const checked = new Set(Array.from(workers.querySelectorAll("input:checked"), (input) => input.value));
+  const expanded = new Set(Array.from(workers.querySelectorAll("details[open]"), (section) => section.dataset.swarm));
+  const nodes = new Map(fleet.workers.nodes.map((worker) => [worker.id, worker]));
+  const grouped = new Set(fleet.workers.swarms.flatMap((swarm) => swarm.members));
+  const ungrouped = fleet.workers.nodes.filter((worker) => !grouped.has(worker.id));
+  function workerRow(worker, id, selectable) {
+    let activity = worker?.online ? `Online ? ${worker.used_slots} / ${worker.slots} slots in use` : "Offline";
+    if (worker?.online && worker.kinds.includes("observe-only")) activity = "Online · monitoring";
+    if (worker?.online && Number.isFinite(worker.cpu_package_c)) activity += " · " + worker.cpu_package_c.toFixed(1) + " °C";
+    return `<li>${selectable && canControl ? `<label><input type="checkbox" value="${esc(id)}"
+      ${checked.has(id) ? "checked" : ""}> ${esc(id)}</label>` : `<b>${esc(id)}</b>`} ? ${activity}</li>`;
+  }
+  workers.innerHTML = fleet.workers.swarms.map((swarm) => {
+    const online = swarm.members.filter((id) => nodes.get(id)?.online).length;
+    return `<details class="rig-details" data-swarm="${esc(swarm.name)}" ${expanded.has(swarm.name) ? "open" : ""}>
+      <summary>${esc(swarm.name)} ? ${online} / ${swarm.members.length} online</summary>
+      <ul>${swarm.members.map((id) => workerRow(nodes.get(id), id, false)).join("")}</ul>
+      ${canControl ? `<button class="act" type="button" data-dissolve-swarm="${esc(swarm.name)}">Dissolve swarm</button>` : ""}
+      </details>`;
+  }).join("") + (ungrouped.length ? `<ul>${ungrouped.map((node) => workerRow(node, node.id, true)).join("")}</ul>` : "");
+  if (!workers.innerHTML) workers.textContent = fleet.workers.enabled ? "No CPU workers have checked in." : "Worker registration is disabled.";
+  form.hidden = !canControl || !ungrouped.length;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const members = Array.from(workers.querySelectorAll("input:checked"), (input) => input.value);
+    if (!members.length) return toast("Select at least one CPU worker.", "bad");
+    try {
+      await api("fleet/swarms", {name: new FormData(form).get("name"), members});
+      form.reset();
+      await refresh(true);
+    } catch (error) { toast(error.message, "bad"); }
+  };
+  workers.querySelectorAll("[data-dissolve-swarm]").forEach((button) => {
+    button.onclick = async () => {
+      try {
+        await api("fleet/swarms/dissolve", {name: button.dataset.dissolveSwarm});
+        await refresh(true);
+      } catch (error) { toast(error.message, "bad"); }
+    };
+  });
+}

@@ -1,12 +1,13 @@
 // ---------------------------------------------------------------- tabs, forms, refresh
 const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
+const rigConfigured = document.body?.dataset?.runtimeEnabled !== "false";
 if (dashboardSurface === "remote") {
   dashboardTabs.delete("cloud");
   if (!hasDashboardPermission("transfer-read") && !hasDashboardPermission("transfer-write"))
     dashboardTabs.delete("upload");
   const access = $("#access-surface");
   access.hidden = false;
-  access.textContent = "Remote access · restricted controls";
+  access.textContent = "Remote operator access · Tailscale";
   document.body.classList.add("remote-dashboard");
 }
 for (const button of document.querySelectorAll("nav button[data-tab]"))
@@ -33,7 +34,6 @@ function scrollActiveChatToBottom() {
 }
 function show(name, navigation = "push") {
   if (!dashboardTabs.has(name)) name = dashboardTabs.has("rig") ? "rig" : "chat";
-  if (document.body?.dataset?.runtimeEnabled === "false" && ["rig", "models", "benchmarks"].includes(name)) name = "cloud";
   if (navigation !== "none") {
     const target = dashboardBase + "/" + name;
     if (location.pathname !== target)
@@ -98,6 +98,28 @@ let last = {};
 const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
   hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
 }).format(new Date(stamp));
+function showRigConnection(title, message) {
+  const panel = $("#rig-connection");
+  $("#rig-connection-title").textContent = title;
+  $("#rig-connection-message").textContent = message;
+  $("#rig-connection-setup").hidden = rigConfigured;
+  $("#rig-connection-troubleshooting").hidden = !rigConfigured;
+  panel.hidden = false;
+  $("#rig-content").hidden = true;
+}
+async function refreshRig() {
+  const fleet = await api("fleet");
+  renderFleet(fleet);
+  if (!fleet.primary_rig) {
+    if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");
+    else showRigConnection("Connect Orchestration", "Connect a primary Orchestration controller for model and rig controls.");
+    return false;
+  }
+  renderRig(fleet.primary_rig);
+  $("#rig-connection").hidden = true;
+  $("#rig-content").hidden = false;
+  return true;
+}
 let refreshInFlight = null;
 let refreshQueued = false, refreshQueuedNow = false;
 async function refresh(now) {
@@ -113,9 +135,9 @@ async function refresh(now) {
     const due = (k) => now || !last[k] || Date.now() - last[k] > every[k];
     try {
       if (refreshTab === "rig" && due("rig")) {
-        renderRig(await api("rig"));
+        const connected = await refreshRig();
         last.rig = Date.now();
-        if (!modelsData) renderModels(await api("models"));
+        if (connected && !modelsData) renderModels(await api("models"));
       }
       if (refreshTab === "models" && due("models")) { renderModels(await api("models")); last.models = Date.now(); }
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
@@ -144,18 +166,11 @@ async function refresh(now) {
   }
 }
 $("#dashboard-refresh").onclick = () => refresh(true);
-if (document.body?.dataset?.runtimeEnabled === "false") {
-  for (const name of ["rig", "models", "benchmarks"]) {
-    const button = document.querySelector(`[data-tab="${name}"]`);
-    if (button) button.hidden = true;
-  }
-  if (["rig", "models", "benchmarks"].includes(tab)) tab = "cloud";
-}
 if (dashboardSurface === "remote") {
-  $("#chat-delete").hidden = true;
-  $("#chat-local-access-picker").hidden = true;
-  $("#chat-access-picker").hidden = true;
-  $("#chat-permission-picker").hidden = true;
+  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
+  $("#chat-local-access-picker").hidden = !hasDashboardPermission("settings");
+  $("#chat-access-picker").hidden = !hasDashboardPermission("settings");
+  $("#chat-permission-picker").hidden = !hasDashboardPermission("settings");
   if (!hasDashboardPermission("create")) $("#chat-new").hidden = true;
   if (!hasDashboardPermission("continue")) $("#chat-form").hidden = true;
   if (!hasDashboardPermission("transfer-write")) {

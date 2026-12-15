@@ -20,11 +20,12 @@ Use this sequence for a new standalone or integrated desktop Gateway:
    not enable Funnel, subnet routes, exit-node advertising or Tailscale SSH.
 2. Create and check the Gateway profile. Keep its generated backend and mobile
    proxy keys private and unique to this installation. Set `[mobile].enabled`,
-   the exact host/login and the smallest useful permission list.
+   the exact host/login and the operator permission list. The generated profile
+   enables the routine operator surface; reduce it only for a different threat model.
 3. Start `profile dashboard` and `profile mobile`. Confirm both listeners are
    loopback-only and that an unauthenticated request to the backend is denied.
 4. Run `tailscale serve --bg http://127.0.0.1:18844`, substituting the profile's
-   restricted port, then inspect `tailscale serve status`. Never Serve the
+   operator port, then inspect `tailscale serve status`. Never Serve the
    backend port. Open the reported HTTPS URL at `/mobile/`.
 5. Review the complete tailnet policy. Grant only the intended operator/device
    path to this machine on TCP 443. A narrow new grant is ineffective if an
@@ -34,7 +35,7 @@ Use this sequence for a new standalone or integrated desktop Gateway:
    the test device. Confirm another Gateway in the tailnet is unchanged.
 
 Rollback is to remove this machine's Serve mapping or 443 grant first, then stop
-the restricted process. This does not require deleting its conversation store
+the operator front-door process. This does not require deleting its conversation store
 or changing another Gateway.
 
 The remaining deployment notes below describe the existing Pi's additional

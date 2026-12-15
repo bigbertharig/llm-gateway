@@ -3,71 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=0.67, minimum-scale=0.5, maximum-scale=5, user-scalable=yes">
-<title>Rig dashboard</title>
+<title>__DASHBOARD_TITLE__</title>
 <link rel="stylesheet" href="/dashboard/assets/dashboard.css?v=__ASSET_VERSION__">
 </head>
 <body>
 <header>
-  <h1>Rig dashboard</h1>
+  <h1>__DASHBOARD_TITLE__</h1>
   <span class="access-surface" id="access-surface" hidden></span>
   <span class="stamp" id="stamp">loading</span>
   <button class="act refresh" id="dashboard-refresh" type="button" aria-label="Refresh dashboard">Refresh</button>
 </header>
 <nav role="tablist">
-  <button role="tab" data-tab="rig" aria-selected="true">Rig</button>
+  <button role="tab" data-tab="rig" aria-selected="true">Fleet</button>
   <button role="tab" data-tab="models" aria-selected="false">Models</button>
-  <button role="tab" data-tab="benchmarks" aria-selected="false">Benchmarks</button>
+  <button role="tab" data-tab="benchmarks" aria-selected="false">Benchmarking</button>
   <button role="tab" data-tab="upload" aria-selected="false">Upload</button>
-  <button role="tab" data-tab="cloud" aria-selected="false">Cloud</button>
+  <button role="tab" data-tab="cloud" aria-selected="false">Settings</button>
   <button role="tab" data-tab="chat" aria-selected="false">Chat</button>
   <button role="tab" data-tab="coding" aria-selected="false">Coding</button>
 </nav>
 <main>
   <section id="tab-rig">
-    <div id="rig-summary" class="rig-overview"></div>
-    <div id="rig-health" class="rig-health"></div>
-    <div id="rig-alerts" class="rig-alerts"></div>
-    <div class="rig-heading"><h2>GPU fleet</h2><span id="rig-gpu-count" class="line"></span></div>
-    <div class="board" id="board"></div>
-    <div class="rig-lower">
-      <section class="rig-panel"><h2>Loaded models and chats</h2><div id="profiles"></div></section>
-      <section class="rig-panel"><h2>Current work and reservations</h2><div id="rig-active"></div></section>
+    <section class="rig-panel">
+      <h2>Gateways</h2>
+      <p class="line">Each Gateway keeps its own cloud logins, conversations and workspaces.</p>
+      <ul id="fleet-gateways"></ul>
+    </section>
+    <section class="rig-panel">
+      <h2>Rigs</h2>
+      <div id="fleet-rigs" class="scroll"></div>
+    </section>
+    <section class="rig-panel">
+      <h2>CPU workers and swarms</h2>
+      <p class="line">Combine individually enrolled workers into a group for monitoring.</p>
+      <div id="fleet-workers"></div>
+      <form id="fleet-swarm-form" class="inline" hidden>
+        <label>Swarm name <input name="name" required maxlength="64"></label>
+        <button class="act" type="submit">Create swarm</button>
+      </form>
+      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Set up rig monitoring, peers and CPU workers</a></p>
+    </section>
+    <div id="rig-connection" class="rig-panel" role="status" hidden>
+      <h2 id="rig-connection-title">Connect Orchestration</h2>
+      <p id="rig-connection-message"></p>
+      <ol id="rig-connection-setup">
+        <li>Start Orchestration with <code>rig-control serve</code> on the control host.</li>
+        <li>Set Gateway's profile to <code>integrated</code>. Configure <code>ORCHESTRATION_URL</code>, the private control token, the matching node ID, and <code>GATEWAY_RUNTIME_NODES</code> in the service environment.</li>
+        <li>Restart Gateway after a configuration change. Use Refresh to check the connection again.</li>
+      </ol>
+      <p id="rig-connection-troubleshooting" hidden>Check the control service and run <code>rig observe</code> on the GPU host. Use Refresh after resolving the reported issue.</p>
+      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Connect Gateway to Orchestration</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md" target="_blank" rel="noopener noreferrer">Install Orchestration for rig controls</a></p>
     </div>
-    <details class="rig-details"><summary>Operations and history</summary>
-      <div class="rig-operations">
-        <section><h2>Load a model</h2>
-          <form class="inline" id="load-form">
-            <label>Model <select name="model" id="load-model"></select></label>
-            <label>Use <select name="use"><option>chat</option><option>benchmark</option><option>worker</option></select></label>
-            <button class="act" type="submit">Load model</button>
-            <details><summary>Placement overrides</summary>
-              <label>Card count <input name="cards" type="number" min="1" placeholder="Automatic" size="6"></label>
-              <label>Specific GPU IDs <input name="gpu_ids" placeholder="Automatic" size="9"></label>
-              <label>Wait for busy cards (s) <input name="wait_s" value="0" size="6"></label>
-              <label>Extra runtime args <input name="args" size="18"></label>
-              <label><span><input type="checkbox" name="force"> Stop current workloads first</span></label>
-            </details>
-          </form></section>
-        <section><h2>Rig plan</h2><div class="scroll" id="plan"></div></section>
-        <section><h2>Runs</h2><div class="scroll" id="runs"></div></section>
-        <section><h2>Events</h2><div id="events"></div></section>
+    <div id="rig-content">
+      <div id="rig-summary" class="rig-overview"></div>
+      <div id="rig-health" class="rig-health"></div>
+      <div id="rig-alerts" class="rig-alerts"></div>
+      <div class="rig-heading"><h2>GPU fleet</h2><span id="rig-gpu-count" class="line"></span></div>
+      <div class="board" id="board"></div>
+      <div class="rig-lower">
+        <section class="rig-panel"><h2>Loaded models and chats</h2><div id="profiles"></div></section>
+        <section class="rig-panel"><h2>Current work and reservations</h2><div id="rig-active"></div></section>
       </div>
-    </details>
+      <details class="rig-details"><summary>Operations and history</summary>
+        <div class="rig-operations">
+          <section><h2>Load a model</h2>
+            <form class="inline" id="load-form">
+              <label>Model <select name="model" id="load-model"></select></label>
+              <label>Use <select name="use"><option>chat</option><option>benchmark</option><option>worker</option></select></label>
+              <button class="act" type="submit">Load model</button>
+              <details><summary>Placement overrides</summary>
+                <label>Card count <input name="cards" type="number" min="1" placeholder="Automatic" size="6"></label>
+                <label>Specific GPU IDs <input name="gpu_ids" placeholder="Automatic" size="9"></label>
+                <label>Wait for busy cards (s) <input name="wait_s" value="0" size="6"></label>
+                <label>Extra runtime args <input name="args" size="18"></label>
+                <label><span><input type="checkbox" name="force"> Stop current workloads first</span></label>
+              </details>
+            </form></section>
+          <section><h2>Rig plan</h2><div class="scroll" id="plan"></div></section>
+          <section><h2>Runs</h2><div class="scroll" id="runs"></div></section>
+          <section><h2>Events</h2><div id="events"></div></section>
+        </div>
+      </details>
+    </div>
   </section>
 
   <section id="tab-models" hidden>
-    <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. Reasoning scores are lenient: a correct answer counts however it is written, and uN marks N answers that could not be read at all. Speed is the latest runtime characterization.</p>
+    <div id="model-summary" class="rig-overview"></div>
+    <section id="model-connection" class="rig-panel model-connection"></section>
+    <h2>Starter models</h2>
+    <p class="line">Download a model to this Gateway and start it on the CPU. When it is ready, select it in Chat or Coding.</p>
+    <p id="starter-runtime-help" class="line" hidden><a href="https://github.com/ggml-org/llama.cpp/releases">Install llama-server</a>, put it on the Gateway service PATH or set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
+    <div id="model-starters" class="model-starters"></div>
+    <p><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration for GPU placement and managed model profiles</a></p>
+    <details class="rig-details">
+      <summary>Five model families for rig testing</summary>
+      <p class="line">These options come from our rig benchmark catalog. Use Orchestration?s fit check before loading. The download sizes cover model files only. For a sharded model, download every shard.</p>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Model</th><th scope="col">Quantization</th><th scope="col">Download</th><th scope="col">Test</th></tr></thead>
+        <tbody>
+          <tr><td><a href="https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/blob/8ad02b786ab81e33d465e1c80562640c55ab2877/MiniCPM5-2B-Q4_K_M.gguf">MiniCPM5 2B</a></td><td>Q4_K_M</td><td>1.56 GB</td><td>Small-model smoke test</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/Ministral-3-8B-Instruct-2512-GGUF/blob/3731507ec3e867db16d620f73e14d689125758f4/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf">Ministral 3 8B</a></td><td>Q4_K_M</td><td>5.20 GB</td><td>Single-card baseline</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/phi-4-GGUF/blob/5110b7771e8166d5530e73346a15aea096a8cb99/phi-4-Q4_K_M.gguf">Phi-4 14B</a></td><td>Q4_K_M</td><td>8.89 GB</td><td>First split across smaller cards</td></tr>
+          <tr><td><a href="https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/tree/3491e7cd686ae33d406931faf76db98fc6cb9c06">Qwen4 35B-A3B</a></td><td>Q4_K_M</td><td>32.90 GB, 3 shards</td><td>Single 3090 versus heterogeneous placement</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/blob/34841e360524d421c564cc3ed247aa04a865473b/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-Q3_K_XL.gguf">Nemotron 3.5 Bolt 74B-A9B</a></td><td>UD-Q3_K_XL</td><td>39.03 GB</td><td>Large split and context headroom</td></tr>
+        </tbody>
+      </table></div>
+    </details>
+    <div class="rig-heading"><h2>Installed and published models</h2><span class="line">Live Orchestration snapshot</span></div>
+    <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. uN marks unreadable answers. Speed is the latest imported runtime characterization.</p>
     <div class="scroll" id="models"></div>
   </section>
 
   <section id="tab-benchmarks" hidden>
-    <p class="line">Published test evidence from the gateway's imported model library. Benchmarking owns the tests and publishes the catalog; the dashboard reads its local snapshot.</p>
+    <p class="line">This tab is usable without a Benchmarking checkout. Gateway explains the evidence state; when connected, Orchestration supplies its last validated local snapshot. Benchmarking is an optional producer of newer test evidence.</p>
     <div id="benchmark-summary" class="rig-overview"></div>
+    <section id="benchmark-connection" class="rig-panel model-connection"></section>
+    <p><a href="https://github.com/bigbertharig/benchmarking" target="_blank" rel="noopener noreferrer">Install Benchmarking to run tests and publish evidence</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">Import results through Orchestration</a></p>
     <h2>Model evidence</h2><div class="scroll" id="benchmark-evidence"></div>
   </section>
 
   <section id="tab-upload" hidden>
-    <h2>Upload files to the Pi</h2>
+    <h2>Upload files</h2>
     <p class="line">Files are admitted through a single sanitized inbox. The dashboard stores generated IDs, verifies type, size, UTF-8/PDF structure, and SHA-256, and never accepts a destination path from the browser.</p>
     <div class="chat-attach-row">
       <button class="act" id="upload-choose" type="button">Choose files</button>
@@ -254,6 +310,7 @@
   </section>
 
   <section id="tab-coding" hidden>
+    <p class="line">Starter models answer coding questions locally. <a href="https://github.com/bigbertharig/llm-harness">Install Harness for local coding agents and tools</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">configure the Harness connection</a>.</p>
     <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
       <span id="coding-window-title" hidden>Coding workspace</span>
       <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">

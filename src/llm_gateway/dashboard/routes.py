@@ -16,7 +16,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from ..orchestration_client import OrchestrationClient as Manager
 from ..orchestration_client import ManagerError
+from ..fleet import FleetError
 from . import sources
+from .fleet import FleetInventory
+from .starter_library import StarterLibrary, starter_models
 
 STATIC = Path(__file__).parent / "static"
 DASHBOARD_ASSETS = frozenset({
@@ -40,7 +43,7 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
                    runtime_enabled: bool = True,
                    surface: str = "local",
                    permissions: set[str] | frozenset[str] = frozenset()) -> str:
-    """Render the shared dashboard shell for a trusted local or restricted remote ingress."""
+    """Render the shared dashboard shell behind an authenticated operator ingress."""
     attrs = {"runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
              "api-base": api_base, "page-base": page_base,
              "permissions": ",".join(sorted(permissions))}
@@ -51,14 +54,13 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
     theme = os.getenv("GATEWAY_DASHBOARD_THEME", "blue").strip().lower()
     if theme not in {"blue", "purple"}:
         theme = "blue"
-    title = html.escape(os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard")
+    title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard"
     return (STATIC / "index.html").read_text(encoding="utf-8").replace(
         "/dashboard/assets/", asset_base.rstrip("/") + "/").replace(
         "__ASSET_VERSION__", _asset_version()).replace(
         '<html lang="en">', f'<html lang="en" data-dashboard-theme="{theme}">').replace(
         "<body>", body).replace(
-        "<title>Rig dashboard</title>", f"<title>{title}</title>").replace(
-        "<h1>Rig dashboard</h1>", f"<h1>{title}</h1>")
+        "__DASHBOARD_TITLE__", html.escape(title))
 
 
 
@@ -95,7 +97,24 @@ def require_manager(manager):
     return manager
 
 
-def router(manager: Manager) -> APIRouter:
+def _model_catalog(manager) -> dict[str, Any]:
+    summary = manager.profiles.summary if manager is not None else {}
+    if not isinstance(summary, dict):
+        summary = {}
+    if manager is None:
+        connection = {"state": "not_configured", "message": "Activate a starter model on this Gateway, or connect Orchestration to manage a rig."}
+    elif getattr(manager, "node", None) is None:
+        connection = {"state": "configured", "message": "Orchestration is configured; waiting for a validated snapshot."}
+    else:
+        connection = {"state": "connected", "message": "Model inventory and runtime policy are supplied by Orchestration.",
+                      "node_id": manager.node.get("node_id")}
+    return {"schema": "gateway-model-catalog/1", "connection": connection,
+            "models": summary.get("models") or [], "roles": summary.get("roles") or {},
+            "key_tests": summary.get("key_tests") or [], "evidence_error": summary.get("error"),
+            "starters": starter_models()}
+
+
+def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory) -> APIRouter:
     r = APIRouter(prefix="/dashboard")
 
     @r.get("", include_in_schema=False)
@@ -120,8 +139,7 @@ def router(manager: Manager) -> APIRouter:
 
     # ---------------------------------------------------------------- rig (the manager)
 
-    @r.get("/api/rig")
-    async def rig():
+    async def rig_status():
         status = await require_manager(manager).status()
         # Shared-weight runtimes are owned by orchestration and do not appear in
         # the manager's ordinary profile list. Include their read-only status.
@@ -185,17 +203,52 @@ def router(manager: Manager) -> APIRouter:
 
     # ---------------------------------------------------------------- models and benchmarks
 
+    @r.get("/api/rig")
+    async def rig():
+        return await rig_status()
+
+    @r.get("/api/fleet")
+    async def fleet_status():
+        try:
+            primary = await asyncio.wait_for(rig_status(), timeout=5) if manager else None
+        except (ManagerError, TimeoutError):
+            primary = None
+        return {**await fleet.snapshot(primary), "primary_rig": primary}
+
+    @r.post("/api/fleet/swarms")
+    @r.post("/api/fleet/swarms/dissolve")
+    async def update_swarm(request: Request):
+        if fleet.scheduler is None:
+            raise ManagerError(503, "Enable the Gateway worker registry first")
+        body = await _body(request)
+        if not isinstance(body, dict):
+            raise ManagerError(400, "Provide swarm details")
+        try:
+            if request.url.path.endswith("/dissolve"):
+                return await asyncio.to_thread(fleet.scheduler.dissolve_swarm, body.get("name"))
+            return await asyncio.to_thread(fleet.scheduler.create_swarm, body.get("name"), body.get("members"))
+        except FleetError as exc:
+            raise ManagerError(exc.status, str(exc)) from exc
+
     @r.get("/api/models")
     async def models():
         try:
-            return require_manager(manager).profiles.summary
+            return {**_model_catalog(manager), "starter_library": library.status()}
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
+
+    @r.post("/api/models/activate", status_code=202)
+    async def activate_model(request: Request):
+        body = await _body(request)
+        model = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(model, str):
+            raise ManagerError(400, "Choose a starter model")
+        return library.activate(model)
 
     @r.get("/api/benchmarks")
     async def benchmarks():
         try:
-            return sources.benchmark_evidence_summary(require_manager(manager).profiles.summary)
+            return sources.benchmark_evidence_summary(_model_catalog(manager))
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 

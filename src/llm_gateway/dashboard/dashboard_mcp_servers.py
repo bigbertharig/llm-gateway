@@ -29,6 +29,18 @@ MODE_SERVERS = {
     "chat": frozenset({"local_agents", "rig_info", "rig_search", "google_workspace", "github_public"}),
     "coding": frozenset({"local_agents", "rig_info", "workspace_read", "workspace_git"}),
 }
+DEFAULT_MOBILE_SERVERS = frozenset({
+    "local_agents", "rig_info", "rig_search", "google_workspace", "github_public",
+    "workspace_read", "workspace_git", "local_control", "private_control",
+})
+
+
+def remote_tool_servers() -> set[str]:
+    configured = os.getenv(
+        "REMOTE_TOOL_SERVERS",
+        os.getenv("MOBILE_TOOL_SERVERS", ",".join(sorted(DEFAULT_MOBILE_SERVERS))),
+    )
+    return {name.strip() for name in configured.split(",")}
 
 
 def catalog_servers() -> dict:
@@ -55,9 +67,21 @@ def surface_servers(mode: str, surface: str = "local") -> frozenset[str]:
         return base
     if surface != "mobile":
         raise ValueError("invalid dashboard surface")
-    configured = {name.strip() for name in os.getenv(
-        "MOBILE_TOOL_SERVERS", "rig_info,rig_search,workspace_read").split(",")}
-    return base & configured
+    return base & remote_tool_servers()
+
+
+def surface_control_servers(surface: str, access: str) -> frozenset[str]:
+    """Return operator command tools while preserving the remote deployment override."""
+    if access not in ("workspace", "local", "full"):
+        raise ValueError("invalid dashboard access")
+    requested = ({"local_control"} if access in ("local", "full") else set())
+    if access == "full":
+        requested.add("private_control")
+    if surface == "local":
+        return frozenset(requested)
+    if surface != "mobile":
+        raise ValueError("invalid dashboard surface")
+    return frozenset(requested & remote_tool_servers())
 
 
 def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,

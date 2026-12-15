@@ -1,8 +1,9 @@
-"""Private Tailscale Serve front door for the mobile dashboard.
+"""Private authenticated-proxy front door for the remote operator dashboard.
 
 This is a separate process from the LAN certificate front door. It forwards only
-named operations to the loopback gateway, and each operation has its own mobile
-permission. Tailscale Serve must be the only caller of this loopback listener.
+named operations to the loopback gateway, and each operation has its own remote
+permission. A trusted authenticating proxy must be the only caller of this listener.
+Tailscale Serve is the supported adapter; generic settings prepare other adapters.
 """
 
 from __future__ import annotations
@@ -21,16 +22,42 @@ from .dashboard.routes import (DASHBOARD_ASSETS, STATIC as DASHBOARD_STATIC,
 
 
 def _upstream() -> str:
-    """Only the port is configurable. Never forward the mobile token off loopback."""
-    port = os.getenv("MOBILE_GATEWAY_PORT", "8080")
+    """Only the port is configurable. Never forward the proxy token off loopback."""
+    port = remote_env("REMOTE_GATEWAY_PORT", "MOBILE_GATEWAY_PORT", "8080")
     if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
-        raise ValueError("Invalid MOBILE_GATEWAY_PORT")
+        raise ValueError("Invalid remote Gateway port")
     return f"http://127.0.0.1:{port}"
+
+
+def remote_env(name: str, legacy: str, default: str = "") -> str:
+    """Prefer transport-neutral settings while retaining deployed mobile names."""
+    return os.getenv(name, os.getenv(legacy, default))
+
+
+def remote_identity() -> tuple[str, str, str, str]:
+    host = remote_env("REMOTE_ALLOWED_HOST", "MOBILE_TAILSCALE_HOST").strip().lower()
+    user = remote_env("REMOTE_ALLOWED_USER", "MOBILE_TAILSCALE_USER").strip().lower()
+    header = remote_env(
+        "REMOTE_IDENTITY_HEADER", "MOBILE_IDENTITY_HEADER", "Tailscale-User-Login"
+    ).strip().lower()
+    token = remote_env("REMOTE_PROXY_TOKEN", "MOBILE_PROXY_TOKEN")
+    forbidden = {
+        "authorization", "cookie", "host", "origin", "content-length", "content-type",
+        "x-mobile-proxy-token", "x-remote-proxy-token",
+    }
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", header) or header in forbidden:
+        header = ""
+    return host, user, header, token
 
 
 MAX_BODY = 1_048_576
 MAX_TURN_BODY = 15 * 1024 * 1024
 MAX_TRANSFER_BODY = 12 * 1024 * 1024
+DEFAULT_PERMISSIONS = (
+    "observe,create,continue,interrupt,approve,workspace-read,workspace-write,"
+    "transfer-read,transfer-write,transfer-delete,conversation-delete,settings,"
+    "agent-command,model-control,rig-control"
+)
 HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -44,22 +71,28 @@ HEADERS = {
 
 
 def mobile_permissions() -> set[str]:
-    return {item.strip() for item in os.getenv(
-        "MOBILE_PERMISSIONS",
-        "observe,create,continue,interrupt,approve,workspace-read,transfer-read,transfer-write",
+    return {item.strip() for item in remote_env(
+        "REMOTE_PERMISSIONS", "MOBILE_PERMISSIONS", DEFAULT_PERMISSIONS,
     ).split(",") if item.strip()}
 
 
 def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
+    if method == "POST" and path in ("/mobile/api/fleet/swarms", "/mobile/api/fleet/swarms/dissolve"):
+        return "rig-control", path.replace("/mobile/api", "/dashboard/api", 1)
+    if method == "POST" and path == "/mobile/api/models/activate":
+        return "model-control", "/dashboard/api/models/activate"
     if method == "POST" and path == "/mobile/api/conversations":
         return "create", "/dashboard/api/chat/conversations"
     if method == "POST" and path == "/mobile/api/transfers":
         return "transfer-write", "/dashboard/api/transfers"
+    if method == "DELETE" and re.fullmatch(r"/mobile/api/transfers/[0-9a-f]{32}", path):
+        return "transfer-delete", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD") and re.fullmatch(r"/mobile/api/transfers(?:/[0-9a-f]{32})?", path):
         return "transfer-read", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD"):
         static = {
+            "/mobile/api/fleet": ("observe", "/dashboard/api/fleet"),
             "/mobile/api/rig": ("observe", "/dashboard/api/rig"),
             "/mobile/api/models": ("observe", "/dashboard/api/models"),
             "/mobile/api/benchmarks": ("observe", "/dashboard/api/benchmarks"),
@@ -86,6 +119,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             return "continue", base + "/" + suffix
         if method == "POST" and suffix in ("prepare", "park", "model"):
             return "model-control", base + "/" + suffix
+        if method == "POST" and suffix in ("local/access", "codex/settings"):
+            return "settings", base + "/" + suffix
         if method == "POST" and suffix == "agent/interrupt":
             return "interrupt", base + "/" + suffix
         if method == "POST" and suffix == "agent/command":
@@ -94,6 +129,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             return "approve", base + "/" + suffix
         if method == "POST" and suffix == "workspace/file":
             return "workspace-write", base + "/" + suffix
+        if method == "DELETE" and suffix is None:
+            return "conversation-delete", base
     if method == "POST" and path == "/mobile/api/chat/conversations":
         return "create", "/dashboard/api/chat/conversations"
     if method == "POST" and path in ("/mobile/api/chat/loaded-model/reset",
@@ -105,7 +142,12 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         controls.update({f"/mobile/api/rig/run/{name}":
                          ("rig-control", f"/dashboard/api/rig/run/{name}")
                          for name in ("recover", "dismiss", "stop")})
-        return controls.get(path)
+        if path in controls:
+            return controls[path]
+    if method in ("GET", "HEAD") and path == "/mobile/api/manager/local-agent-capabilities":
+        return "observe", "/v1/manager/local-agent-capabilities"
+    if method == "POST" and path == "/mobile/api/manager/agent-routes/release":
+        return "model-control", "/v1/manager/agent-routes/release"
     return None
 
 
@@ -120,16 +162,14 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    @app.api_route("/mobile/{path:path}", methods=["GET", "HEAD", "POST"])
+    @app.api_route("/mobile/{path:path}", methods=["GET", "HEAD", "POST", "DELETE"])
     async def mobile(path: str, request: Request):
         if b"%" in request.scope.get("raw_path", b""):
             return JSONResponse({"error": "not found"}, status_code=404, headers=HEADERS)
-        user = os.getenv("MOBILE_TAILSCALE_USER", "").strip().lower()
-        host = os.getenv("MOBILE_TAILSCALE_HOST", "").strip().lower()
-        proxy_token = os.getenv("MOBILE_PROXY_TOKEN", "")
-        if not user or not host or len(proxy_token) < 32:
-            return JSONResponse({"error": "mobile access is not configured"}, status_code=503, headers=HEADERS)
-        if request.headers.get("tailscale-user-login", "").strip().lower() != user:
+        host, user, identity_header, proxy_token = remote_identity()
+        if not user or not host or not identity_header or len(proxy_token) < 32:
+            return JSONResponse({"error": "remote access is not configured"}, status_code=503, headers=HEADERS)
+        if request.headers.get(identity_header, "").strip().lower() != user:
             return JSONResponse({"error": "forbidden"}, status_code=403, headers=HEADERS)
         if request.headers.get("host", "").lower() != host:
             return JSONResponse({"error": "invalid host"}, status_code=400, headers=HEADERS)
@@ -163,10 +203,10 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
         permission, upstream = selected
         enabled = mobile_permissions()
         if permission not in enabled:
-            return JSONResponse({"error": "mobile permission denied", "permission": permission},
+            return JSONResponse({"error": "remote permission denied", "permission": permission},
                                 status_code=403, headers=HEADERS)
         body = b""
-        if request.method == "POST":
+        if request.method in ("POST", "DELETE"):
             if request.headers.get("origin", "").lower() != f"https://{host}":
                 return JSONResponse({"error": "invalid origin"}, status_code=403, headers=HEADERS)
             if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
@@ -197,7 +237,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
             if streaming:
                 outgoing = request.app.state.client.build_request(
                     request.method, upstream, params=request.url.query, content=body,
-                    headers={"X-Mobile-Proxy-Token": proxy_token,
+                    headers={"X-Remote-Proxy-Token": proxy_token,
+                             "X-Mobile-Proxy-Token": proxy_token,
                              "content-type": "application/json"}, timeout=3600)
                 response = await request.app.state.client.send(outgoing, stream=True)
                 async def relay():
@@ -214,7 +255,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
                                          headers=headers)
             response = await request.app.state.client.request(
                 request.method, upstream, params=request.url.query, content=body,
-                headers={"X-Mobile-Proxy-Token": proxy_token,
+                headers={"X-Remote-Proxy-Token": proxy_token,
+                         "X-Mobile-Proxy-Token": proxy_token,
                          **({"content-type": "application/json"} if body else {})},
                 timeout=3600 if upstream.endswith("/turn") else 35)
         except httpx.RequestError:

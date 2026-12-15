@@ -82,6 +82,10 @@ def modify(root, key, site):
         "/etc/systemd/system/bertha-deps.service":
             ((FILES / "bertha-deps.service").read_text(), "0644", 0),
     }
+    payload["/usr/local/sbin/bertha-fleet-observer"] = (
+        (FILES.parent / "fleet_cpu_probe.py").read_text(), "0755", 0)
+    payload["/etc/systemd/system/bertha-fleet-observer.service"] = (
+        (FILES / "bertha-fleet-observer.service").read_text(), "0644", 0)
     if site.get("passwordless_sudo", False):
         payload["/etc/sudoers.d/90-bertha"] = (site["account"] + " ALL=(ALL:ALL) NOPASSWD: ALL\n", "0440", 0)
     for name in ("bertha-bootstrap", "bertha-deps"):

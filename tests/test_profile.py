@@ -63,8 +63,12 @@ def test_second_gateway(config):
     (config.parent / "desktop.keys").write_text("k" * 48)
     cfg = profile.load_profile(config)
     os.environ.pop("MOBILE_PROXY_TOKEN", None)
+    os.environ.pop("REMOTE_PROXY_TOKEN", None)
     settings = profile.configure(cfg)
     assert os.environ["MOBILE_PROXY_TOKEN"] == (config.parent / "mobile-proxy.key").read_text().strip()
+    assert os.environ["REMOTE_PROXY_TOKEN"] == os.environ["MOBILE_PROXY_TOKEN"]
+    assert os.environ["REMOTE_ALLOWED_HOST"] == host
+    assert os.environ["REMOTE_IDENTITY_HEADER"] == "Tailscale-User-Login"
     assert settings.port == 19081 and settings.bind == "127.0.0.1"
     assert not settings.runtime_enabled
     assert cfg["data_dir"] == config.parent / "desktop-data"
@@ -79,5 +83,6 @@ def test_second_gateway(config):
             response = phone.get("/mobile/api/conversations", headers=identity)
             assert response.status_code == 200
             assert "k" * 48 not in response.text
-            denied = phone.post("/mobile/api/transfers", headers=identity, json={})
-            assert denied.status_code == 403 and denied.json()["permission"] == "transfer-write"
+            admitted = phone.post("/mobile/api/transfers", headers={
+                **identity, "origin": f"https://{host}", "sec-fetch-site": "same-origin"}, json={})
+            assert admitted.status_code != 403

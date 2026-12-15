@@ -1,0 +1,44 @@
+{
+  "schema": "gateway-starter-models/1",
+  "profiles": [
+    {
+      "id": "quick-smoke",
+      "model": "Qwen2.5-0.5B-Instruct",
+      "repository": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 491400032,
+      "initial_context_tokens": 1024,
+      "initial_parallel_slots": 1,
+      "purpose": "First inference check on CPU or one verified GPU",
+      "revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+      "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    {
+      "id": "small-chat",
+      "model": "Qwen2.5-1.5B-Instruct",
+      "repository": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 1117320736,
+      "initial_context_tokens": 2048,
+      "initial_parallel_slots": 1,
+      "purpose": "Small general chat on hardware with enough verified capacity",
+      "revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+    },
+    {
+      "id": "larger-chat",
+      "model": "Qwen3-4B",
+      "repository": "Qwen/Qwen3-4B-GGUF",
+      "gguf_file": "Qwen3-4B-Q4_K_M.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 2497280256,
+      "initial_context_tokens": 2048,
+      "initial_parallel_slots": 1,
+      "purpose": "Optional higher-memory single-card test or working model",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+    }
+  ]
+}
