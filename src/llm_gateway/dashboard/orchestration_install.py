@@ -54,7 +54,7 @@ class OrchestrationInstall:
                         subprocess.run([sys.executable, "-m", "venv", str(self.root / "venv")],
                                        stdout=output, stderr=output, check=True, timeout=120, creationflags=flags)
                     subprocess.run([str(self.python), "-m", "pip", "--disable-pip-version-check", "install",
-                                    "--no-input", "--upgrade", ORCHESTRATION], stdout=output, stderr=output,
+                                    "--no-input", "--force-reinstall", ORCHESTRATION], stdout=output, stderr=output,
                                    check=True, timeout=420, creationflags=flags, env=env)
                 self.state = "scanning"
                 subprocess.run([*reporter, "--once"], stdout=output, stderr=output, check=True,
