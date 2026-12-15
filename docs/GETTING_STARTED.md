@@ -123,6 +123,12 @@ To chat with an already-running model on the Gateway host without a managed
 GPU lifecycle, use the [local inference endpoint option](LOCAL_CHAT_ENDPOINT.md).
 For Orchestration-managed models, follow the integrated setup below.
 
+On a fresh rig, open Gateway's Models tab before any model is installed. It
+contains packaged starter suggestions and resumable download commands. Review
+the publisher, license, exact file, revision and checksum before running a
+command. Orchestration owns model storage, registration and the first smoke;
+follow its `docs/NEW_GPU_RIG.md` and `docs/RIG_ACCEPTANCE.md` guides.
+
 Change `mode` to `integrated`. Supply these protected process/service settings:
 
 - `ORCHESTRATION_URL`

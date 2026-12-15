@@ -2,7 +2,11 @@
 
 Gateway can use one explicitly configured OpenAI-compatible text endpoint on the Gateway host. This option uses the normal Chat picker and conversation history. You can use it with the standalone Gateway profile, or alongside Orchestration-managed inference. A local endpoint owns its own model process and resource limits. Gateway does not schedule, lease, or unload that process.
 
-Choose a model from disk or optionally download one of the suggested files in [starter models](starter-local-models.json). Begin with a small quantized model and short context. Follow the publisher's license and chat template, and check the exact GGUF's source revision and checksum. The [Orchestration acceptance guide](https://github.com/bigbertharig/llm_orchestration) describes verifying placement and runtime compatibility on a new rig.
+Choose a model from disk or use the packaged suggestions and setup commands in
+the dashboard's Models tab. Begin with a small quantized model and short
+context. Follow the publisher's license and chat template, and check the exact
+GGUF's source revision and checksum. The [Orchestration acceptance guide](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/RIG_ACCEPTANCE.md)
+describes verifying placement and runtime compatibility on a new rig.
 
 Start a compatible server bound to loopback with an API key. It must report the configured model at `GET /v1/models` and accept text at `POST /v1/chat/completions`. Configure these variables in Gateway's protected service environment:
 

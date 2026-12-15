@@ -1,10 +1,6 @@
 // ---------------------------------------------------------------- tabs, forms, refresh
 const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
 const rigConfigured = document.body?.dataset?.runtimeEnabled !== "false";
-if (!rigConfigured) {
-  dashboardTabs.delete("models");
-  dashboardTabs.delete("benchmarks");
-}
 if (dashboardSurface === "remote") {
   dashboardTabs.delete("cloud");
   if (!hasDashboardPermission("transfer-read") && !hasDashboardPermission("transfer-write"))

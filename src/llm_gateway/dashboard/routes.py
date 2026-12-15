@@ -19,6 +19,7 @@ from ..orchestration_client import ManagerError
 from . import sources
 
 STATIC = Path(__file__).parent / "static"
+STARTER_MODELS = Path(__file__).parent / "starter-local-models.json"
 DASHBOARD_ASSETS = frozenset({
     "dashboard.css", "dashboard-core.js", "dashboard-rig.js", "dashboard-models.js",
     "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js",
@@ -92,6 +93,38 @@ def require_manager(manager):
     if manager is None:
         raise ManagerError(503, 'Local runtime integration is unavailable')
     return manager
+
+
+def _starter_models() -> list[dict[str, Any]]:
+    """Packaged discovery hints; never executable installation authority."""
+    document = json.loads(STARTER_MODELS.read_text(encoding="utf-8"))
+    if document.get("schema") != "gateway-starter-models/1":
+        raise ValueError("Unsupported starter model catalog")
+    rows = document.get("profiles")
+    if not isinstance(rows, list):
+        raise ValueError("Invalid starter model catalog")
+    required = {"id", "model", "repository", "gguf_file", "quantization",
+                "approx_download_bytes", "initial_context_tokens", "purpose"}
+    if any(not isinstance(row, dict) or not required.issubset(row) for row in rows):
+        raise ValueError("Invalid starter model entry")
+    return rows
+
+
+def _model_catalog(manager) -> dict[str, Any]:
+    summary = manager.profiles.summary if manager is not None else {}
+    if not isinstance(summary, dict):
+        summary = {}
+    if manager is None:
+        connection = {"state": "not_configured", "message": "Connect Orchestration to manage local model files and runtimes."}
+    elif getattr(manager, "node", None) is None:
+        connection = {"state": "configured", "message": "Orchestration is configured; waiting for a validated snapshot."}
+    else:
+        connection = {"state": "connected", "message": "Model inventory and runtime policy are supplied by Orchestration.",
+                      "node_id": manager.node.get("node_id")}
+    return {"schema": "gateway-model-catalog/1", "connection": connection,
+            "models": summary.get("models") or [], "roles": summary.get("roles") or {},
+            "key_tests": summary.get("key_tests") or [], "evidence_error": summary.get("error"),
+            "starters": _starter_models()}
 
 
 def router(manager: Manager) -> APIRouter:
@@ -187,14 +220,14 @@ def router(manager: Manager) -> APIRouter:
     @r.get("/api/models")
     async def models():
         try:
-            return require_manager(manager).profiles.summary
+            return _model_catalog(manager)
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 
     @r.get("/api/benchmarks")
     async def benchmarks():
         try:
-            return sources.benchmark_evidence_summary(require_manager(manager).profiles.summary)
+            return sources.benchmark_evidence_summary(_model_catalog(manager))
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 

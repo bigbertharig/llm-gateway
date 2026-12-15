@@ -22,7 +22,9 @@ def menv():
 def test_page_and_rig_status(menv):  # noqa: F811
     c = menv["client"]
     page = c.get("/dashboard/")
-    assert page.status_code == 200 and "<title>" in page.text and "<h1>" in page.text
+    assert page.status_code == 200
+    assert "__DASHBOARD_TITLE__" not in page.text
+    assert "<title>" in page.text and "<h1>" in page.text
     assert "__ASSET_VERSION__" not in page.text
     assets = {name: c.get("/dashboard/assets/" + name) for name in ("dashboard.css", "dashboard-core.js",
         "dashboard-rig.js", "dashboard-models.js", "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js")}
@@ -117,8 +119,30 @@ def test_overrides_are_requests_to_orchestration(menv):
 
 def test_model_evidence_is_projected_from_owner(menv):
     c = menv['client']
-    assert c.get('/dashboard/api/models').json()['models'][0]['model'] == 'fixture'
-    assert c.get('/dashboard/api/benchmarks').json()['source'] == 'orchestration_model_catalog'
+    models = c.get('/dashboard/api/models').json()
+    assert models['schema'] == 'gateway-model-catalog/1'
+    assert models['connection']['state'] == 'connected'
+    assert models['models'][0]['model'] == 'fixture'
+    assert {row['id'] for row in models['starters']} == {'quick-smoke', 'small-chat', 'larger-chat'}
+    benchmarks = c.get('/dashboard/api/benchmarks').json()
+    assert benchmarks['schema'] == 'gateway-benchmark-evidence/1'
+    assert benchmarks['source'] == 'orchestration_model_catalog'
+
+
+def test_model_and_benchmark_tabs_are_useful_without_orchestration(monkeypatch, tmp_path):
+    monkeypatch.setenv('CHAT_DATA_ROOT', str(tmp_path / 'chat'))
+    monkeypatch.setenv('GATEWAY_MODE', 'cloud')
+    settings = Settings.from_env()
+    with TestClient(create_app(settings, orchestration=None)) as client:
+        models = client.get('/dashboard/api/models').json()
+        assert models['connection']['state'] == 'not_configured'
+        assert models['models'] == [] and len(models['starters']) == 3
+        benchmarks = client.get('/dashboard/api/benchmarks').json()
+        assert benchmarks['connection']['state'] == 'not_configured'
+        assert benchmarks['models'] == []
+        app = client.get('/dashboard/assets/dashboard-app.js').text
+        assert 'dashboardTabs.delete("models")' not in app
+        assert 'dashboardTabs.delete("benchmarks")' not in app
 
 
 def test_retired_queue_routes_are_absent(menv):  # noqa: F811

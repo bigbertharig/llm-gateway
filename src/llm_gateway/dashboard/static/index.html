@@ -69,13 +69,31 @@
   </section>
 
   <section id="tab-models" hidden>
-    <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. Reasoning scores are lenient: a correct answer counts however it is written, and uN marks N answers that could not be read at all. Speed is the latest runtime characterization.</p>
+    <p class="line">Gateway includes a small starter catalog for a fresh machine. Orchestration remains the authority for local files, registration, placement, loading and validation.</p>
+    <div id="model-summary" class="rig-overview"></div>
+    <section id="model-connection" class="rig-panel model-connection"></section>
+    <div class="rig-heading"><h2>Starter models</h2><span class="line">Suggestions, not automatic downloads</span></div>
+    <div id="model-starters" class="model-starters"></div>
+    <details class="rig-details" id="model-onboarding">
+      <summary>Fresh-rig download and installation steps</summary>
+      <ol>
+        <li>Run Orchestration's new-rig preflight and choose a private model directory.</li>
+        <li>Review the model license, publisher repository, exact filename, revision and expected checksum.</li>
+        <li>Use a starter card's resumable download command on the rig. Replace <code>/absolute/path/to/models</code>.</li>
+        <li>Register the downloaded GGUF through Orchestration's immutable <code>profile.register</code> lifecycle operation.</li>
+        <li>Run the quick smoke on one verified device before increasing context, concurrency or placement.</li>
+      </ol>
+      <p class="line">Gateway does not execute an arbitrary download URL. A future one-click installer requires a reviewed catalog entry with an immutable source revision and SHA-256, and an Orchestration-owned installation operation.</p>
+    </details>
+    <div class="rig-heading"><h2>Installed and published models</h2><span class="line">Live Orchestration snapshot</span></div>
+    <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. uN marks unreadable answers. Speed is the latest imported runtime characterization.</p>
     <div class="scroll" id="models"></div>
   </section>
 
   <section id="tab-benchmarks" hidden>
-    <p class="line">Published test evidence from the gateway's imported model library. Benchmarking owns the tests and publishes the catalog; the dashboard reads its local snapshot.</p>
+    <p class="line">This tab is usable without a Benchmarking checkout. Gateway explains the evidence state; when connected, Orchestration supplies its last validated local snapshot. Benchmarking is an optional producer of newer test evidence.</p>
     <div id="benchmark-summary" class="rig-overview"></div>
+    <section id="benchmark-connection" class="rig-panel model-connection"></section>
     <h2>Model evidence</h2><div class="scroll" id="benchmark-evidence"></div>
   </section>
 
