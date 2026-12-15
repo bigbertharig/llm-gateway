@@ -88,12 +88,12 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert "historical_turns" in source and "renderHistoricalTurn" in source
     assert 'name === "coding" ? "Start new coding conversation" : "Start new chat"' in source
     # Transcript/capacity polling must not replace an in-progress composer draft.
-    assert "const refreshingDisplayedChat = sameChat && displayedChatId === id" in source
+    assert "const refreshingDisplayedChat = displayedChatId === id" in source
     assert "clearChatView()" in source
     assert "chatListOpening" in source
     assert "showChatModeLoading" in source and '$("#chat-tabs").replaceChildren()' in source
-    assert 'transcript.replaceChildren(live)' in source
-    assert '$("#chat-title").textContent = "Opening conversation..."' in source
+    assert 'showChatModeLoading(expectedMode, {keepList: true})' in source
+    assert 'showChatSnapshot(cached)' in source
     assert "expectedMode !== tab" in source
     assert '(c.mode || "chat") !== expectedMode' in source
     assert "refreshQueued" in source and "Promise.resolve().then(() => refresh(rerunNow))" in source
@@ -123,7 +123,7 @@ def test_model_evidence_is_projected_from_owner(menv):
     assert models['schema'] == 'gateway-model-catalog/1'
     assert models['connection']['state'] == 'connected'
     assert models['models'][0]['model'] == 'fixture'
-    assert {row['id'] for row in models['starters']} == {'quick-smoke', 'small-chat', 'larger-chat'}
+    assert {row['id'] for row in models['starters']} == {'quick-smoke', 'small-chat', 'larger-chat', 'minicpm5-2b'}
     benchmarks = c.get('/dashboard/api/benchmarks').json()
     assert benchmarks['schema'] == 'gateway-benchmark-evidence/1'
     assert benchmarks['source'] == 'orchestration_model_catalog'
@@ -136,7 +136,7 @@ def test_model_and_benchmark_tabs_are_useful_without_orchestration(monkeypatch, 
     with TestClient(create_app(settings, orchestration=None)) as client:
         models = client.get('/dashboard/api/models').json()
         assert models['connection']['state'] == 'not_configured'
-        assert models['models'] == [] and len(models['starters']) == 3
+        assert models['models'] == [] and len(models['starters']) == 4
         assert models['starter_library']['installed'] == []
         assert client.post('/dashboard/api/models/activate', json={'id': 'https://example.com/model.gguf'}).status_code == 404
         assert client.post('/dashboard/api/models/activate', json={'id': []}).status_code == 400
@@ -211,12 +211,12 @@ const storage = new Map([["dash-chat-id-chat", "chat-a"], ["dash-chat-id-coding"
 const localStorage = {getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value)};
 const dashboardTabs = new Set(["chat", "coding", "rig", "models", "cloud"]);
 const narrowChatLayout = {matches: false}, narrowCodingLayout = {matches: false};
-const showCodingSidebar = () => {}, refresh = () => {};
+const showCodingSidebar = () => {}, refresh = () => {}, watchCodexEvents = () => {};
 let tab = "chat", shownTab = null, chatId = "", displayedChatId = "", chatBoundModel = "";
 let currentChatSnapshot = null, activeChatWorkspace = null, forceChatScrollBottom, chatNoSelection;
 let chatOpening = 0, chatListOpening = 0;
 """ + composer + show + """
-function showChatModeLoading(mode) { showChatComposer(mode, chatId); }
+function restoreChatView(mode) { showChatComposer(mode, chatId); }
 show("chat", "none");
 $("#chat-input").value = "unfinished chat";
 chatImages.push({name: "diagram.png"});
@@ -261,7 +261,7 @@ const starters = [
   {id: "tiny", model: "Tiny", repository: "Qwen/Tiny", revision: "pinned", gguf_file: "tiny.gguf"},
   {id: "small", model: "Small", repository: "Qwen/Small", revision: "pinned", gguf_file: "small.gguf"},
 ];
-const library = {installed: ["small"], runtime_available: true};
+const library = {installed: ["small"], runtime_available: true, installable_ids: ["tiny", "small"]};
 const rows = modelRows({models: catalog, starters, starter_library: library});
 const byName = new Map(rows.map(row => [row.model, row]));
 assert.equal(rows.filter(row => row.model === "phi-4:14b").length, 1);
@@ -270,5 +270,27 @@ assert.equal(byName.get("minicpm5:2b").status, "candidate");
 assert.match(modelStatus(byName.get("Tiny"), library), /data-starter-activate="tiny".*>Install/);
 assert.match(modelStatus(byName.get("Small"), library), /Installed.*Activate/);
 assert.match(modelStatus(byName.get("qwen4:35b-a3b"), library), /href="https:.*>Install/);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_active_codex_timeline_displays_attached_image():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    renderer = source[source.index("function renderCodexTurnTimeline"):source.index("function syncChatLive")]
+    script = """
+const assert = require("node:assert/strict");
+const make = () => ({kids: [], append(...kids) {this.kids.push(...kids);}, replaceChildren() {this.kids = [];}});
+const document = {createElement: make};
+const renderChatMarkdown = (node, value) => { node.textContent = value; };
+const renderChatImages = (node, attachments) => { node.attachments = attachments; };
+""" + renderer + """
+const target = make();
+const image = {name: "photo.png", data_url: "data:image/png;base64,AAA="};
+renderCodexTurnTimeline(target, {prompt: "Check this", attachments: [image]}, []);
+assert.equal(target.kids[0].kids[2].attachments[0], image);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

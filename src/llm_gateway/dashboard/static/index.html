@@ -162,27 +162,12 @@
         <li>Refresh Settings to check provider availability and subscription limits.</li>
       </ol>
     </details>
-    <section id="remote-provider-settings" class="rig-panel" hidden>
-      <h2>Cloud accounts on this Gateway</h2>
-      <p class="line">To connect accounts or change credentials, open this Gateway’s local Settings page.</p>
-      <ul id="remote-provider-status" role="status"></ul>
-      <div class="cloud-grid">
-        <section class="cloud-card">
-          <h3>Claude subscription limits</h3>
-          <div id="claude-subscription-limits-remote" class="scroll" role="status">Loading usage limits…</div>
-        </section>
-        <section class="cloud-card">
-          <h3>Codex subscription limits</h3>
-          <div id="codex-subscription-limits-remote" class="scroll" role="status">Loading usage limits…</div>
-        </section>
-      </div>
-    </section>
-    <p id="cloud-key-info" class="line">Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
+    <p id="cloud-key-info" class="line" data-local-provider-control>Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
     <div id="cloud-provider-forms" class="cloud-grid">
       <section class="cloud-card cloud-card-full">
         <h2>OpenRouter</h2>
-        <form id="cloud-openrouter-form" class="cloud-form">
-          <div id="cloud-openrouter-status" class="line">Loading configuration...</div>
+        <div id="cloud-openrouter-status" class="line">Loading configuration...</div>
+        <form id="cloud-openrouter-form" class="cloud-form" data-local-provider-control>
           <label>API key
             <span class="cloud-secret"><input id="cloud-openrouter-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
               <button class="act" type="button" data-secret-toggle="cloud-openrouter-key" aria-label="Show OpenRouter API key" title="Show API key">◉</button></span>
@@ -204,8 +189,8 @@
       <section class="cloud-card">
         <h2>Claude</h2>
         <h3>Anthropic API</h3>
-        <form id="cloud-claude-form" class="cloud-form">
-          <div id="cloud-claude-status" class="line">Loading configuration...</div>
+        <div id="cloud-claude-status" class="line">Loading configuration...</div>
+        <form id="cloud-claude-form" class="cloud-form" data-local-provider-control>
           <label>API key
             <span class="cloud-secret"><input id="cloud-claude-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
               <button class="act" type="button" data-secret-toggle="cloud-claude-key" aria-label="Show Claude API key" title="Show API key">◉</button></span>
@@ -221,14 +206,14 @@
         <h3>Claude subscription</h3>
         <div id="cloud-claude-code-status" class="line">Checking Claude Code login...</div>
         <p class="line">Claude subscription access runs through Claude Code on the Gateway.</p>
-        <div id="cloud-claude-code-auth" hidden>
+        <div id="cloud-claude-code-auth" data-local-provider-control hidden>
           <a id="cloud-claude-code-auth-link" target="_blank" rel="noopener noreferrer">Open Claude authorization</a>
           <label>One-time authorization code
             <input id="cloud-claude-code-auth-code" type="text" autocomplete="one-time-code" placeholder="Paste the code returned by Claude">
           </label>
           <button class="act" id="cloud-claude-code-complete" type="button">Complete Claude login</button>
         </div>
-        <div class="chat-actions">
+        <div class="chat-actions" data-local-provider-control>
           <button class="act" id="cloud-claude-code-login" type="button">Connect Claude account</button>
           <button class="act" id="cloud-claude-code-refresh" type="button">Refresh login status</button>
           <button class="act danger" id="cloud-claude-code-logout" type="button" hidden>Sign out Claude Code</button>
@@ -238,17 +223,17 @@
       </section>
       <section class="cloud-card">
         <h2>Codex</h2>
-        <p class="line">ChatGPT subscription and OpenAI API billing are independent. Configure either one or both.</p>
+        <p class="line" data-local-provider-control>ChatGPT subscription and OpenAI API billing are independent. Configure either one or both.</p>
         <h3>ChatGPT subscription</h3>
         <div id="chat-account" class="chat-account">
           <div id="chat-account-state">Checking Codex login...</div>
-          <button class="act" id="chat-connect" type="button">Connect ChatGPT account</button>
-          <button class="act danger" id="chat-disconnect" type="button" hidden>Sign out Codex</button>
-          <div id="chat-device-code" hidden></div>
+          <button class="act" id="chat-connect" data-local-provider-control type="button">Connect ChatGPT account</button>
+          <button class="act danger" id="chat-disconnect" data-local-provider-control type="button" hidden>Sign out Codex</button>
+          <div id="chat-device-code" data-local-provider-control hidden></div>
         </div>
         <h3>OpenAI API</h3>
         <div id="cloud-codex-api-status" class="line">Checking Codex API login...</div>
-        <form id="cloud-codex-api-form" class="cloud-form">
+        <form id="cloud-codex-api-form" data-local-provider-control class="cloud-form">
           <label>OpenAI API key
             <span class="cloud-secret"><input id="cloud-codex-api-key" type="password" autocomplete="new-password" placeholder="sk-...">
               <button class="act" type="button" data-secret-toggle="cloud-codex-api-key" aria-label="Show OpenAI API key" title="Show API key">◉</button></span>

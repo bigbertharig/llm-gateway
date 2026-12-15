@@ -566,3 +566,5 @@ a { color: var(--cool); }
   body.coding-active #tab-coding .coding-workbench { flex: 1; height: auto; margin-top: 0; }
   .setup-panel { padding: 10px 12px; margin-bottom: 12px; }
 }
+
+.remote-dashboard [data-local-provider-control] { display: none !important; }

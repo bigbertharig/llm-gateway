@@ -64,21 +64,22 @@ function modelRows(data) {
   const library = data.starter_library || {};
   const installed = new Set(library.installed || []);
   const models = new Map((data.models || []).map((model) => [model.model.toLowerCase(), model]));
-  for (const [model, repo, revision] of rigModelSources) {
-    if (!models.has(model)) models.set(model, {
-      model, status: "install", placement: "Orchestration",
-      source_url: "https://huggingface.co/" + repo + "/tree/" + revision,
-      install_url: "https://huggingface.co/" + repo + "/tree/" + revision,
-    });
-  }
   for (const starter of data.starters || []) {
-    const key = starter.model.toLowerCase();
+    if (starter.legacy && !installed.has(starter.id) && library.job?.id !== starter.id) continue;
+    const key = (starter.catalog_id || starter.model).toLowerCase();
     if (!models.has(key)) models.set(key, {
       model: starter.model, placement: "Gateway CPU", starter,
       source_url: "https://huggingface.co/" + starter.repository,
       install_url: "https://huggingface.co/" + starter.repository + "/resolve/" +
         starter.revision + "/" + encodeURIComponent(starter.gguf_file),
       status: library.active === starter.id ? "active" : installed.has(starter.id) ? "installed" : "install",
+    });
+  }
+  for (const [model, repo, revision] of rigModelSources) {
+    if (!models.has(model)) models.set(model, {
+      model, status: "install", placement: "Orchestration",
+      source_url: "https://huggingface.co/" + repo + "/tree/" + revision,
+      install_url: "https://huggingface.co/" + repo + "/tree/" + revision,
     });
   }
   return [...models.values()];
@@ -98,7 +99,7 @@ function modelStatus(row, library) {
         ? "Downloading " + Math.floor(job.received / job.size * 100) + "%" : "Preparing runtime…";
       return `<span class="model-status" role="status">${esc(label)}</span>`;
     }
-    const canActivate = library.runtime_available && hasDashboardPermission("model-control");
+    const canActivate = library.runtime_available && library.installable_ids?.includes(id) && hasDashboardPermission("model-control");
     const busy = job && !["error", "ready"].includes(job.state);
     const action = (label) => `<button class="act model-install" type="button" data-starter-activate="${esc(id)}" ${busy ? "disabled" : ""}>${label}</button>`;
     const error = job?.id === id && job.state === "error"

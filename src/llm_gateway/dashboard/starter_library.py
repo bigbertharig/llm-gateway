@@ -69,6 +69,7 @@ class StarterLibrary:
     def status(self):
         return {
             "runtime_available": bool(self.runtime or self.runtime_asset),
+            "installable_ids": list(self.catalog),
             "installed": [key for key, row in self.catalog.items() if self.path(row).is_file()],
             "active": self.endpoint.backend_model if self.process and self.process.poll() is None else None,
             "job": self.job,

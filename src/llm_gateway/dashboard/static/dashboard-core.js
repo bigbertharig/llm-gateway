@@ -224,7 +224,7 @@ function renderOpenRouterModels() {
 }
 async function loadSubscriptionLimits(provider) {
   const name = provider === "claude" ? "Claude" : "Codex";
-  const target = $("#" + provider + "-subscription-limits" + (dashboardSurface === "remote" ? "-remote" : ""));
+  const target = $("#" + provider + "-subscription-limits");
   try {
     const status = await api("chat/" + provider + "/status");
     if (!status.windows.length) {
@@ -264,28 +264,19 @@ async function loadSubscriptionLimits(provider) {
 }
 
 async function loadCloud() {
-  const remote = dashboardSurface === "remote";
-  $("#remote-provider-settings").hidden = !remote;
-  $("#cloud-key-info").hidden = remote;
-  $("#cloud-provider-forms").hidden = remote;
-  if (remote) {
-    const target = $("#remote-provider-status");
+  if (dashboardSurface === "remote") {
+    const providers = [
+      ["chat-account-state", (options) => options.codex_subscription_available],
+      ["cloud-codex-api-status", (options) => options.codex_api_available],
+      ["cloud-claude-code-status", (options) => options.claude_code_available],
+      ["cloud-claude-status", (options) => options.claude_api_available],
+      ["cloud-openrouter-status", (options) => options.cloud_models?.length > 0],
+    ];
     try {
       const options = await api("chat/options");
-      const providers = [
-        ["Codex (Subscription)", options.codex_subscription_available],
-        ["Codex (API)", options.codex_api_available],
-        ["Claude (Subscription)", options.claude_code_available],
-        ["Claude (API)", options.claude_api_available],
-        ["OpenRouter", options.cloud_models?.length > 0],
-      ];
-      target.replaceChildren(...providers.map(([name, ready]) => {
-        const item = document.createElement("li");
-        item.textContent = name + " · " + (ready ? "Available" : "Unavailable");
-        return item;
-      }));
-    } catch (error) {
-      target.textContent = "Could not load provider availability: " + error.message;
+      for (const [id, available] of providers) $("#" + id).textContent = available(options) ? "Available" : "Unavailable";
+    } catch (_) {
+      for (const [id] of providers) $("#" + id).textContent = "Could not check availability.";
     }
     return;
   }

@@ -42,19 +42,15 @@ function show(name, navigation = "push") {
     saveChatComposer();
     chatOpening++;
     chatListOpening++;
+    watchCodexEvents("");
   }
-  if ((name === "coding" || name === "chat") && shownTab !== name) {
-    forceChatScrollBottom = true;
-    currentChatSnapshot = null;
-    chatBoundModel = "";
-    activeChatWorkspace = null;
+  const enteringChat = (name === "coding" || name === "chat") && shownTab !== name;
+  if (enteringChat) {
     try {
       const saved = localStorage.getItem("dash-chat-id-" + name);
       chatNoSelection = saved === "";
       chatId = saved || "";
     } catch (e) { chatId = ""; chatNoSelection = false; }
-    displayedChatId = "";
-    showChatModeLoading(name);
   }
   shownTab = name;
   tab = name;
@@ -75,6 +71,7 @@ function show(name, navigation = "push") {
   try { localStorage.setItem("dash-tab", name); } catch (e) { /* private window */ }
   document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
   document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + name);
+  if (enteringChat) restoreChatView(name);
   refresh(true);
 }
 document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
@@ -144,8 +141,11 @@ async function refresh(now) {
         last.cloud = Date.now();
       }
       if ((refreshTab === "chat" || refreshTab === "coding") && due(refreshTab) && !chatBusy) {
-        await Promise.all([loadChat(), loadUploads()]);
-        if (refreshTab === "coding" && tab === refreshTab) await loadCodingWorkspace();
+        await loadChat();
+        if (tab === refreshTab) {
+          loadUploads().catch(() => {});
+          if (refreshTab === "coding") loadCodingWorkspace().catch(() => {});
+        }
         if (tab === refreshTab) last[refreshTab] = Date.now();
       }
       if (tab === refreshTab && last[refreshTab]) $("#stamp").textContent = "updated " + localClock(last[refreshTab]);

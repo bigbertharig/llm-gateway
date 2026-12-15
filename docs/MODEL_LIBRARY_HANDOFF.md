@@ -1,9 +1,10 @@
 # Local model library and benchmark evidence
 
-Gateway's **Models** tab offers three pinned GGUF starters. **Download model**
-downloads directly to the Gateway host, checks the publisher's SHA-256 and size,
-and activates the model. The Hugging Face link also offers a direct file download.
-**Activate model** reuses a verified download. Gateway restores the last active
+Gateway's **Models** tab offers five suggestions when a rig library is absent.
+**Install** on MiniCPM5 downloads the pinned GGUF to the Gateway host, verifies
+the publisher's SHA-256 and size, and activates the model for CPU inference.
+Larger suggestions link to their publisher's files for setup in Orchestration.
+**Activate** reuses a verified CPU download. Gateway restores the last active
 starter when it restarts.
 
 Gateway uses an installed llama-server from PATH or the executable at
