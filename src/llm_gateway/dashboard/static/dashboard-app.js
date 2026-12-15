@@ -129,7 +129,7 @@ async function refreshRig() {
   renderFleet(fleet);
   if (!fleet.primary_rig) {
     if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");
-    else showRigConnection("Connect Orchestration", "Connect a primary Orchestration controller for model and rig controls.");
+    else showRigConnection("Fleet setup", "Orchestration devices appear automatically. Connect a primary controller to manage workloads from this Gateway.");
     return false;
   }
   renderRig(fleet.primary_rig);

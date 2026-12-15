@@ -21,6 +21,9 @@ Fleet tab discovers Orchestration controllers and CPU observers on the local
 network through DNS-SD (IPv4 mDNS). Each discovered rig appears as a
 monitoring device. Configure a controller explicitly when Gateway needs
 workload controls or when multicast cannot cross the network.
+Windows networks with a Public firewall profile may block incoming mDNS.
+On a trusted network, an administrator can allow UDP 5353 for the Gateway
+process on that interface. Known Gateways can still be listed explicitly.
 
 Set GATEWAY_FLEET_TOPOLOGY to a local JSON file and restart Gateway. Keep the
 controller token files readable only by the Gateway service account. The
