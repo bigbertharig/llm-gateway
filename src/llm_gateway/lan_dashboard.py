@@ -94,11 +94,14 @@ def _allowed(method: str, path: str) -> bool:
     return False
 
 
-def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(transport: httpx.AsyncBaseTransport | None = None, *,
+               upstream_url: str = UPSTREAM, gateway_key: str | None = None) -> FastAPI:
+    upstream_headers = {"Authorization": f"Bearer {gateway_key}"} if gateway_key else None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with httpx.AsyncClient(base_url=UPSTREAM, timeout=35, transport=transport,
-                                     trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(base_url=upstream_url, timeout=35, transport=transport,
+                                     headers=upstream_headers, trust_env=False, follow_redirects=False) as client:
             app.state.client = client
             yield
 

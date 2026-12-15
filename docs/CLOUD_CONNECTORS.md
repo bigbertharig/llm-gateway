@@ -3,7 +3,9 @@
 ## Desktop Cloud settings
 
 The desktop dashboard's **Cloud** tab owns direct API-provider configuration. It stores provider
-keys under `~/.config/llm-gateway/cloud/` by default, with a private directory and `0600` key files.
+keys in its configured Cloud data directory. Linux uses a private directory and
+`0600` key files. Windows profiles use the user's protected Cloud directory with
+an owner-only ACL.
 The browser may replace or remove a key, but Gateway never returns a stored key. Set
 `CLOUD_SETTINGS_ROOT` only when the service needs a different private location.
 

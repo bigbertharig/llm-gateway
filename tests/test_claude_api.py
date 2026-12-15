@@ -1,6 +1,7 @@
 """Claude API provider uses private API keys and the shared harness tool runtime."""
 
 import asyncio
+import os
 
 import pytest
 from fastapi import FastAPI
@@ -32,18 +33,35 @@ class FakeClient:
 
 
 def _configured(monkeypatch, tmp_path):
+    if os.name == "nt":
+        from llm_gateway.windows_acl import create_private_directory
+        tmp_path = tmp_path / "private"
+        create_private_directory(tmp_path)
     key = tmp_path / "api_key"
     key.write_text("test-key\n")
-    key.chmod(0o600)
+    if os.name != "nt":
+        key.chmod(0o600)
     monkeypatch.setenv("CLAUDE_API_KEY_FILE", str(key))
     monkeypatch.setenv("CLAUDE_API_MODEL", "claude-test")
+    return key
 
 
 def test_claude_requires_private_key(monkeypatch, tmp_path):
-    _configured(monkeypatch, tmp_path)
+    key = _configured(monkeypatch, tmp_path)
     api = claude_api.ClaudeApi()
     assert api.available()
-    (tmp_path / "api_key").chmod(0o644)
+    if os.name == "nt":
+        import ntsecuritycon
+        import win32security
+        flags = win32security.DACL_SECURITY_INFORMATION
+        descriptor = win32security.GetNamedSecurityInfo(str(key), win32security.SE_FILE_OBJECT, flags)
+        acl = descriptor.GetSecurityDescriptorDacl()
+        acl.AddAccessAllowedAce(win32security.ACL_REVISION, ntsecuritycon.FILE_GENERIC_READ,
+                               win32security.CreateWellKnownSid(win32security.WinWorldSid, None))
+        win32security.SetNamedSecurityInfo(str(key), win32security.SE_FILE_OBJECT, flags,
+                                          None, None, acl, None)
+    else:
+        key.chmod(0o644)
     assert not api.available()
 
 

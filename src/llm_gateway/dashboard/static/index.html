@@ -165,7 +165,9 @@
     <div class="chat-layout" id="chat-shell">
       <aside class="chat-sidebar">
         <label>Model <select id="chat-model" aria-label="Chat model"></select></label>
-        <select id="chat-workspace" aria-hidden="true" tabindex="-1" hidden></select>
+        <label id="chat-workspace-picker" hidden>Workspace
+          <select id="chat-workspace" aria-label="Coding workspace" disabled></select>
+        </label>
         <div class="line" id="chat-model-note">Loading models...</div>
         <section class="chat-loaded" aria-label="Model availability">
           <h2>Availability</h2><div id="chat-rig-summary">Checking the rig...</div>
@@ -256,6 +258,7 @@
       <span id="coding-window-title" hidden>Coding workspace</span>
       <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">
         <button type="button" data-mobile-coding-view="chat" role="tab" aria-selected="true">Chat</button>
+        <button type="button" data-mobile-coding-view="setup" role="tab" aria-selected="false">Setup</button>
         <button type="button" data-mobile-coding-view="files" role="tab" aria-selected="false">Files</button>
       </div>
       <div class="coding-layout" id="coding-layout">

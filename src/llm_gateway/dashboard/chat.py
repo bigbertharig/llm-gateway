@@ -1499,10 +1499,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     @r.get("/codex/account")
     async def codex_account():
+        workspaces = [str(path) for path in codex.workspaces if path.is_dir()]
         try:
-            return {**await codex.account(), "workspaces": [str(p) for p in codex.workspaces if p.is_dir()]}
+            account = await codex.account()
         except CodexBridgeError as exc:
-            return {"connected": False, "error": str(exc), "workspaces": []}
+            account = {"connected": False, "error": str(exc)}
+        return {**account, "workspaces": workspaces}
 
     @r.get("/codex/models")
     async def codex_models(auth: str = "subscription"):
@@ -1637,24 +1639,29 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             raise ManagerError(400, 'Choose a Coding conversation for workspace access')
         return codex.workspace(conversation['cwd'])
 
+    def browser_workspace_root(cid: str) -> Path:
+        if os.name == "nt":
+            raise ManagerError(503, "The browser file explorer is unavailable on Windows Gateway")
+        return coding_root(cid)
+
     @r.get('/conversations/{cid}/workspace/tree')
     async def workspace_tree(cid: str, path: str = '.'):
         try:
-            return await asyncio.to_thread(list_files, coding_root(cid), path)
+            return await asyncio.to_thread(list_files, browser_workspace_root(cid), path)
         except (ValueError, OSError, CodexBridgeError) as exc:
             raise ManagerError(400, str(exc)) from exc
 
     @r.get('/conversations/{cid}/workspace/file')
     async def workspace_file(cid: str, path: str):
         try:
-            return await asyncio.to_thread(read_file, coding_root(cid), path)
+            return await asyncio.to_thread(read_file, browser_workspace_root(cid), path)
         except (ValueError, OSError, UnicodeError, CodexBridgeError) as exc:
             raise ManagerError(400, str(exc)) from exc
 
     @r.get('/conversations/{cid}/workspace/image')
     async def workspace_image(cid: str, path: str):
         try:
-            data, media_type = await asyncio.to_thread(read_image, coding_root(cid), path)
+            data, media_type = await asyncio.to_thread(read_image, browser_workspace_root(cid), path)
             return Response(data, media_type=media_type,
                             headers={'Cache-Control': 'private, max-age=60',
                                      'X-Content-Type-Options': 'nosniff'})
@@ -1664,7 +1671,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.get('/conversations/{cid}/workspace/search')
     async def workspace_search(cid: str, q: str):
         try:
-            return await asyncio.to_thread(search_files, coding_root(cid), q)
+            return await asyncio.to_thread(search_files, browser_workspace_root(cid), q)
         except (ValueError, OSError, CodexBridgeError) as exc:
             raise ManagerError(400, str(exc)) from exc
 
@@ -1674,7 +1681,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             raise ManagerError(409, 'Wait for the active Codex turn before editing in the browser')
         body = await _json_body(request)
         try:
-            return await asyncio.to_thread(save_file, coding_root(cid), body.get('path'),
+            return await asyncio.to_thread(save_file, browser_workspace_root(cid), body.get('path'),
                                            body.get('content'), body.get('expected_sha256'))
         except FileExistsError as exc:
             raise ManagerError(409, str(exc)) from exc

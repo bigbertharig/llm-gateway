@@ -96,8 +96,9 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert '(c.mode || "chat") !== expectedMode' in source
     assert "refreshQueued" in source and "Promise.resolve().then(() => refresh(rerunNow))" in source
     assert "due(refreshTab)" in source and "last[refreshTab] = Date.now()" in source
-    assert '#tab-chat { --panel: #211631' in source
-    assert 'nav button[data-tab="chat"][aria-selected="true"]' in source
+    assert 'data-dashboard-theme="blue"' in page.text
+    assert ':root[data-dashboard-theme="purple"]' in source
+    assert 'nav button[data-tab="chat"][aria-selected="true"]' not in source
     assert "stopActiveCodexTurn" in source
     assert 'event.key !== "Escape"' in source and 'tab === "chat" || tab === "coding"' in source
     assert c.get("/dashboard", follow_redirects=False).status_code in (301, 302, 307)

@@ -62,11 +62,13 @@ function show(name, navigation = "push") {
   shownTab = name;
   tab = name;
   document.body.classList.toggle("coding-active", name === "coding");
+  $("#chat-workspace-picker").hidden = name !== "coding";
   if (name === "chat" || name === "coding")
     $("#chat-new").textContent = name === "coding" ? "Start new coding conversation" : "Start new chat";
   if (name === "chat" && narrowChatLayout.matches) setMobileChatSidebar(!chatId);
   if (name === "coding") {
-    if (narrowCodingLayout.matches) setMobileCodingView("chat");
+    if (narrowCodingLayout.matches) setMobileCodingView(chatId ? "chat" : "setup");
+    else if (!chatId) showCodingSidebar("models");
     $("#coding-models-panel").append($(".chat-sidebar"));
     $("#coding-chat-host").append($("#chat-shell"));
   } else if (name === "chat") {

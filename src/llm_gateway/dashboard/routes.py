@@ -6,6 +6,7 @@ import asyncio
 import html
 import hashlib
 import json
+import os
 import shlex
 from pathlib import Path
 from typing import Any
@@ -47,9 +48,17 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
         "<body " + " ".join(
             f'data-{name}="{html.escape(value, quote=True)}"' for name, value in attrs.items()) + ">"
     )
+    theme = os.getenv("GATEWAY_DASHBOARD_THEME", "blue").strip().lower()
+    if theme not in {"blue", "purple"}:
+        theme = "blue"
+    title = html.escape(os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard")
     return (STATIC / "index.html").read_text(encoding="utf-8").replace(
         "/dashboard/assets/", asset_base.rstrip("/") + "/").replace(
-        "__ASSET_VERSION__", _asset_version()).replace("<body>", body)
+        "__ASSET_VERSION__", _asset_version()).replace(
+        '<html lang="en">', f'<html lang="en" data-dashboard-theme="{theme}">').replace(
+        "<body>", body).replace(
+        "<title>Rig dashboard</title>", f"<title>{title}</title>").replace(
+        "<h1>Rig dashboard</h1>", f"<h1>{title}</h1>")
 
 
 

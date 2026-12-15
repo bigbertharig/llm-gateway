@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 import pytest
 from fastapi import FastAPI
@@ -34,7 +35,12 @@ def test_cloud_api_stores_keys_without_returning_them(tmp_path):
     assert body["openrouter"] == {"api_key_configured": True,
                                   "models": ["qwen/qwen4-max", "google/gemini-4-neon"]}
     assert "or-secret" not in json.dumps(body)
-    assert (tmp_path / "cloud/openrouter.key").stat().st_mode & 0o077 == 0
+    key_path = tmp_path / "cloud/openrouter.key"
+    if os.name == "nt":
+        from llm_gateway.windows_acl import require_private_acl
+        require_private_acl(key_path)
+    else:
+        assert key_path.stat().st_mode & 0o077 == 0
 
 
 def test_claude_cloud_settings_override_environment(tmp_path, monkeypatch):

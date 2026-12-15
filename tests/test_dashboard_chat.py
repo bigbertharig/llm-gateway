@@ -29,17 +29,20 @@ from llm_gateway.orchestration_client import RigUnavailable
 from llm_gateway.orchestration_client import ManagerError
 
 
-def test_dashboard_hides_internal_workspace_routing_from_chat_sidebars():
-    page = (Path(__file__).parents[1] / "src/llm_gateway/dashboard/static/index.html").read_text()
+def test_dashboard_exposes_workspace_selection_only_in_coding():
+    page = (Path(__file__).parents[1] / "src/llm_gateway/dashboard/static/index.html").read_text(encoding="utf-8")
     static = Path(__file__).parents[1] / "src/llm_gateway/dashboard/static"
-    page += "\n" + "\n".join(path.read_text() for path in static.glob("dashboard-*.js"))
-    page += "\n" + (static / "dashboard.css").read_text()
+    page += "\n" + "\n".join(path.read_text(encoding="utf-8") for path in static.glob("dashboard-*.js"))
+    page += "\n" + (static / "dashboard.css").read_text(encoding="utf-8")
     assert 'data-tab="upload"' in page and 'id="tab-upload"' in page
     assert "File located here:" in page and "Copy path" in page
     assert 'timeZoneName: "short"' in page
     assert "Automatic Continue scheduled for" in page
     assert "Agent workspace" not in page
-    assert 'id="chat-workspace" aria-hidden="true" tabindex="-1" hidden' in page
+    assert 'id="chat-workspace-picker" hidden' in page
+    assert 'id="chat-workspace" aria-label="Coding workspace"' in page
+    assert '$("#chat-workspace-picker").hidden = name !== "coding";' in page
+    assert 'data-mobile-coding-view="setup"' in page
     assert '<h2>Availability</h2><div id="chat-rig-summary">' in page
     assert "Currently loaded" not in page
     assert "Local agent capacity" not in page

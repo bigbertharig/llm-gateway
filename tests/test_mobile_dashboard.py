@@ -88,7 +88,9 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert "body.coding-active" in css.text and "overscroll-behavior: contain" in css.text
         assert "setMobileChatSidebar(!chatId)" in app.text
         assert 'classList.toggle("coding-active", name === "coding")' in app.text
-        assert 'setMobileCodingView("chat")' in app.text
+        assert 'setMobileCodingView(chatId ? "chat" : "setup")' in app.text
+        assert 'data-mobile-coding-view="setup"' in page.text
+        assert '.mobile-coding-setup .coding-sidebar-panel' in css.text
         assert "narrowChatLayout" in chat.text and "setMobileChatSidebar(false)" in chat.text
         assert "setMobileCodingFileOpen(true)" in chat.text
         assert 'savedToolVisibility === null ? !window.matchMedia("(max-width: 700px)").matches' in chat.text

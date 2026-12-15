@@ -104,6 +104,38 @@ Windows deployment still needs an operator-owned service wrapper and protected
 account with an intentional update and rollback procedure. Prove the foreground
 flow before adding automatic startup.
 
+## Local Windows Cloud settings
+
+Run the profile-backed admin front door after enrolling an operator certificate.
+
+```powershell
+.\.venv\Scripts\python.exe -m llm_gateway.desktop_admin --tls-dir PATH
+```
+
+The TLS directory contains a localhost server certificate, its private key,
+and the CA that issued the operator client certificate, named `server.crt`,
+`server.key`, and `ca.crt`. Restrict private files to the service user. Enroll
+the client certificate in the browser user's own store and trust the dedicated
+localhost CA in that user's store. The listener requires a client certificate
+and binds to Windows loopback. Open `https://localhost:18443/gpurig/cloud` to
+configure the desktop's providers. Tailscale Serve targets the restricted remote
+listener.
+
+Provider API keys inherit the owner-only Windows ACL from the Cloud data
+directory. Gateway checks these permissions when it writes or loads a key.
+For an existing installation, check ownership and set an inheritable
+owner-only ACL on the Cloud data directory before saving keys. On Windows,
+point subscription bridges at the native executables if the tools are
+installed through shell shims.
+
+For Coding, set `CODEX_CHAT_WORKSPACES` to the approved folders, using semicolons
+on Windows and colons on Linux. The Coding sidebar lists those folders under
+**Models and conversations** on larger screens and **Setup** on phones. Regular
+Chat uses its managed research directory. The restricted Tailscale dashboard
+requires `workspace-read` to list workspaces and uses the same server allowlist.
+Windows supports launching Coding conversations in registered folders. The
+browser file explorer requires a POSIX Gateway.
+
 ## Desktop acceptance sequence
 
 1. Inventory occupied ports and confirm the Pi Gateway remains independently

@@ -122,9 +122,12 @@ class CodexBridge:
         self.write_lock = asyncio.Lock()
         self.start_lock = asyncio.Lock()
         self._closing = False
-        self.workspaces = [Path(p).resolve() for p in os.getenv(
-            "CODEX_CHAT_WORKSPACES", "/home/bryan/llm-gateway:/home/bryan/llm_orchestration:/home/bryan/llm-harness"
-        ).split(":") if p]
+        default_workspaces = (
+            "" if os.name == "nt" else
+            "/home/bryan/llm-gateway:/home/bryan/llm_orchestration:/home/bryan/llm-harness"
+        )
+        self.workspaces = [Path(p).resolve() for p in
+                           os.getenv("CODEX_CHAT_WORKSPACES", default_workspaces).split(os.pathsep) if p]
         self.research_root = Path(os.getenv("CODEX_CHAT_RESEARCH_ROOT") or
                                   (Path(os.getenv("CHAT_DATA_ROOT", str(Path.home() / ".local/share/llm-gateway/chat"))) /
                                    "codex-chat-research"))

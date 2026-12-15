@@ -974,14 +974,14 @@ function chatProviderChanged() {
     ? "Text and files supported. Images require Codex."
     : cloud ? "Cloud research chat."
     : claude ? "Claude API chat uses the same reviewed harness tools as local chat. No rig GPU load is needed."
-    : claudeCode ? "Claude Code uses the connected Claude subscription and the selected workspace. No rig GPU load is needed."
+    : claudeCode ? "Claude Code research chat. No rig GPU load is needed."
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex.";
   $("#chat-attach-row").hidden = false;
   $("#chat-attach").hidden = !cloud;
   renderCodexControls();
   renderPendingChatImages();
-  if (tab === "coding" && !$("#chat-workspace").options.length) loadCodexAccount();
+  if (tab === "coding" && $("#chat-workspace").disabled) loadCodexAccount();
   else if (cloud) loadCodexAccount();
   if ($("#chat-model").value === "Codex API" || (cloud && codexConnected)) loadCodexModels();
 }
@@ -991,10 +991,18 @@ async function loadCodexAccount() {
     renderCodexAccount(state);
     if ($("#chat-model").value === "Codex API" ||
         (codexConnected && $("#chat-model").value === "Codex")) loadCodexModels();
-    const workspace = $("#chat-workspace"), wanted = activeChatWorkspace || workspace.value;
+    const workspace = $("#chat-workspace"), wanted = workspace.value || activeChatWorkspace;
     workspace.replaceChildren(...(state.workspaces || []).map((path) => {
       const option = document.createElement("option"); option.value = path; option.textContent = path; return option;
     }));
+    if (!(state.workspaces || []).length) {
+      const option = document.createElement("option");
+      option.value = ""; option.textContent = "No coding workspace registered";
+      workspace.append(option);
+      workspace.disabled = true;
+    } else {
+      workspace.disabled = false;
+    }
     if (wanted && !(state.workspaces || []).includes(wanted) && activeChatWorkspace) {
       const option = document.createElement("option"); option.value = wanted;
       option.textContent = wanted + " (saved workspace)"; workspace.append(option);
@@ -1529,17 +1537,19 @@ async function prepareChat(id, model) {
 $("#chat-retry").onclick = () => prepareChat(chatId, chatBoundModel);
 $("#chat-new").onclick = async () => {
   try {
-    if (isCodexChoice($("#chat-model").value)) {
-      if (!codexConnected) { toast("Connect a ChatGPT account first.", "bad"); return; }
+    const selected = $("#chat-model").value;
+    if (isCodexChoice(selected)) {
+      if (selected === "Codex" && !codexConnected) { toast("Connect a ChatGPT account first.", "bad"); return; }
       const cwd = $("#chat-workspace").value;
       if (tab === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
-      const c = await api("chat/conversations", {model: "Codex",
+      const c = await api("chat/conversations", {model: selected,
         cwd: tab === "coding" ? cwd : undefined, mode: tab === "coding" ? "coding" : "chat"});
       if (dashboardSurface === "local") await saveCodexSettings(c.id);
-      await openChat(c.id); $("#chat-input").focus(); return;
+      await openChat(c.id);
+      if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
+      $("#chat-input").focus(); return;
     }
-    if (!$("#chat-model").value) { toast("Choose a chat model first.", "bad"); return; }
-    const selected = $("#chat-model").value;
+    if (!selected) { toast("Choose a chat model first.", "bad"); return; }
     const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== selected);
     if (selected !== "Claude" && loaded.length && !chatLoadInfo.get(selected)?.ready) {
       if (loaded.some((m) => !chatLoadInfo.has(m.id))) {
@@ -1556,6 +1566,7 @@ $("#chat-new").onclick = async () => {
     if (mode === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
     const c = await api("chat/conversations", {model: selected, mode, cwd});
     await openChat(c.id);
+    if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
     $("#chat-input").focus();
     if (sharedSlotsFull(selected)) {
       $("#chat-status").textContent = "Saved as a cold chat. Park an idle attached chat to free a GPU slot, then activate this chat.";
@@ -1630,7 +1641,11 @@ $("#chat-form").onsubmit = async (event) => {
   const cloud = isCodexChoice($("#chat-model").value);
   const steering = !!(cloud && chatId && busyChats.has(chatId));
   if (busyChats.has(chatId) && !steering) return;
-  const model = cloud ? "Codex" : $("#chat-model").value;
+  const model = $("#chat-model").value;
+  if (!chatId && tab === "coding" && !$("#chat-workspace").value) {
+    toast("Choose a coding workspace before sending a message.", "bad");
+    return;
+  }
   if (!cloud && chatImages.length) {
     chatImageWarning = "This local model cannot read images. Start a Codex chat, or remove the image to send text only.";
     $("#chat-status").textContent = "This local model cannot read the attached image. Start a Codex chat, or remove the image to send text only.";
@@ -1741,12 +1756,9 @@ $("#chat-form").onsubmit = async (event) => {
   let streamingAnswer = null;
   try {
     if (!chatId) {
-      const c = cloud ? await api("chat/conversations", {model: "Codex",
-            cwd: tab === "coding" ? $("#chat-workspace").value : undefined,
-            mode: tab === "coding" ? "coding" : "chat"})
-        : await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
-            cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
-      if (cloud) await saveCodexSettings(c.id);
+      const c = await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
+          cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
+      if (cloud && dashboardSurface === "local") await saveCodexSettings(c.id);
       chatId = c.id;
       chatBoundModel = c.model;
       try { localStorage.setItem("dash-chat-id-" + c.mode, c.id); } catch (e) { /* private window */ }
@@ -2167,7 +2179,10 @@ async function loadCodingWorkspace(force = false) {
   $("#coding-root").textContent = conversation.cwd || "Workspace";
   $("#coding-status-workspace").textContent = conversation.cwd || "Workspace";
   $("#coding-status-agent").textContent = conversation.model || "Coding conversation";
-  if (force || changed || !$("#coding-tree").firstChild) await loadCodingTree();
+  if (force || changed || !$("#coding-tree").firstChild) {
+    try { await loadCodingTree(); }
+    catch (error) { $("#coding-tree").textContent = error.message; }
+  }
 }
 $("#coding-refresh").onclick = () => loadCodingWorkspace(true).catch((error) => toast(error.message, "bad"));
 $("#coding-diff").onclick = async () => {
@@ -2187,10 +2202,14 @@ function setMobileCodingFileOpen(open) {
   $("#coding-workbench").classList.toggle("mobile-coding-file-open", !!open);
 }
 function setMobileCodingView(view) {
-  const files = view === "files", workbench = $("#coding-workbench");
-  workbench.classList.toggle("mobile-coding-chat", !files);
+  const files = view === "files", setup = view === "setup", workbench = $("#coding-workbench");
+  workbench.classList.toggle("mobile-coding-chat", view === "chat");
   workbench.classList.toggle("mobile-coding-files", files);
-  if (files) setMobileCodingFileOpen(false);
+  workbench.classList.toggle("mobile-coding-setup", setup);
+  if (files || setup) {
+    setMobileCodingFileOpen(false);
+    showCodingSidebar(setup ? "models" : "workspace");
+  }
   for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
     button.setAttribute("aria-selected", String(button.dataset.mobileCodingView === view));
   if (files && chatId) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
@@ -2200,7 +2219,7 @@ for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
 $("#coding-mobile-back").onclick = () => setMobileCodingFileOpen(false);
 narrowCodingLayout.addEventListener("change", (event) => {
   if (!event.matches) {
-    $("#coding-workbench").classList.remove("mobile-coding-file-open", "mobile-coding-files");
+    $("#coding-workbench").classList.remove("mobile-coding-file-open", "mobile-coding-files", "mobile-coding-setup");
     $("#coding-workbench").classList.add("mobile-coding-chat");
   }
 });

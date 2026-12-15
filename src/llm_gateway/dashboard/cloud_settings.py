@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
+
+if os.name == "nt":
+    from ..windows_acl import create_private_directory, require_private_acl
 
 
 class CloudSettingsError(RuntimeError):
@@ -27,8 +31,11 @@ class CloudSettings:
     def _ensure_root(self) -> None:
         if self.root.exists() and self.root.is_symlink():
             raise CloudSettingsError("Cloud settings directory cannot be a symlink")
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
+        if os.name == "nt":
+            create_private_directory(self.root)
+        else:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(self.root, 0o700)
 
     def _read_settings(self) -> dict:
         try:
@@ -45,13 +52,15 @@ class CloudSettings:
         self._ensure_root()
         fd, temporary = tempfile.mkstemp(prefix=".cloud-", dir=self.root)
         try:
-            os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as handle:
+                if os.name == "nt":
+                    require_private_acl(Path(temporary))
+                else:
+                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(value)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, path)
-            os.chmod(path, 0o600)
         except Exception:
             try:
                 os.unlink(temporary)
@@ -68,11 +77,20 @@ class CloudSettings:
             raise CloudSettingsError("Unknown cloud provider")
         return self.root / f"{provider}.key"
 
+    @staticmethod
+    def _require_private_secret(path: Path, provider: str) -> None:
+        file_stat = path.lstat()
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise CloudSettingsError(f"{provider} API key must be a regular file")
+        if os.name == "nt":
+            require_private_acl(path)
+        elif file_stat.st_mode & 0o077:
+            raise CloudSettingsError(f"{provider} API key permissions are too broad")
+
     def _stored_secret(self, provider: str) -> str | None:
         path = self._secret_path(provider)
         try:
-            if path.is_symlink() or path.stat().st_mode & 0o077:
-                raise CloudSettingsError(f"{provider} API key permissions are too broad")
+            self._require_private_secret(path, provider)
             value = path.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             return None
@@ -143,8 +161,10 @@ class CloudSettings:
         model = os.getenv("CLAUDE_API_MODEL", "").strip()
         if not path.is_absolute() or not path.is_file() or path.is_symlink() or not model:
             raise CloudSettingsError("Claude is not configured; add an API key and model in Cloud")
-        if path.stat().st_mode & 0o077:
-            raise CloudSettingsError("Claude API key permissions are too broad")
+        try:
+            self._require_private_secret(path, "Claude")
+        except OSError as exc:
+            raise CloudSettingsError("Cannot verify Claude API key permissions") from exc
         key = path.read_text(encoding="utf-8").strip()
         if not key or "\n" in key:
             raise CloudSettingsError("Claude API key file is invalid")
