@@ -35,6 +35,7 @@ from .claude_api import ClaudeApi, ClaudeApiError
 from .claude_code import ClaudeCodeBridge, ClaudeCodeError
 from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
+from .local_chat_endpoint import LocalChatEndpoint
 from .coding_workspace import list_files, read_file, read_image, search_files, save_file
 from .transfers import selected_items
 from . import dashboard_mcp_servers, tool_runtime
@@ -1273,6 +1274,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     claude = ClaudeApi(cloud_settings)
     claude_code = claude_code or ClaudeCodeBridge()
     openrouter = OpenRouterApi(cloud_settings)
+    local_endpoint = LocalChatEndpoint()
     active_codex: set[str] = set()
     codex_turn_locks: dict[str, asyncio.Lock] = {}
     active_local: set[str] = set()
@@ -1480,6 +1482,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "cloud_models": [{"id": "openrouter/" + model, "model": model,
                                   "provider": "openrouter", "description": "OpenRouter cloud model"}
                                  for model in openrouter.models()],
+                "local_endpoint_models": [{"id": local_endpoint.model_id, "model": local_endpoint.label,
+                                            "ready": await local_endpoint.ready()}] if local_endpoint.url else [],
                 "codex_attachment_capabilities": {"native_inputs": ["text", "image/png", "image/jpeg", "image/webp"],
                     "converted_inputs": ["pdf", "text_file"]},
                 "chat_placements": chat_placements,
@@ -1586,6 +1590,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 except (CodexBridgeError, TypeError, ValueError) as exc:
                     raise ManagerError(400, str(exc)) from exc
             return await asyncio.to_thread(target.create, model, "openrouter", cwd, mode)
+        if local_endpoint.matches(model):
+            if mode != "chat":
+                raise ManagerError(400, "This local endpoint is available in Chat")
+            if not await local_endpoint.ready():
+                raise ManagerError(503, "The local model is unavailable")
+            return await asyncio.to_thread(target.create, model, local_endpoint.provider, None, mode)
         if model not in offered():
             raise ManagerError(400, "choose a listed chat model")
         cwd = None
@@ -1834,6 +1844,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 raise ManagerError(503, "OpenRouter model is no longer enabled in Cloud")
             return {"state": "ready", "profile": conversation["model"],
                     "context_length": None, "gpu_ids": []}
+        if conversation["provider"] == local_endpoint.provider:
+            if not local_endpoint.matches(conversation["model"]) or not await local_endpoint.ready():
+                raise ManagerError(503, "The local model is unavailable")
+            return {"state": "ready", "profile": conversation["model"], "context_length": None, "gpu_ids": []}
         if is_codex(conversation):
             raise ManagerError(400, "Codex sessions do not load rig models")
         model = conversation["model"]
@@ -2076,6 +2090,26 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                     completion_tokens=usage.get("output_tokens"),
                                     duration_ms=round((time.monotonic() - started) * 1000))
             return {"answer": result["answer"], "model": "Claude"}
+        if conversation["provider"] == local_endpoint.provider:
+            if model != conversation["model"] or not local_endpoint.matches(model):
+                raise ManagerError(409, "This chat uses a different or unavailable local endpoint model")
+            if images or files:
+                raise ManagerError(400, "This local model supports text messages")
+            if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_MESSAGE:
+                raise ManagerError(400, f"provide a message of up to {MAX_MESSAGE} characters")
+            started = time.monotonic()
+            prompt = prompt.strip()
+            history = [{"role": row["role"], "content": _message_content(row)}
+                       for row in conversation["messages"] if row["role"] in ("user", "assistant", "system")]
+            answer, usage = await local_endpoint.turn([*history, {"role": "user", "content": prompt}])
+            await asyncio.to_thread(
+                get_store(cid).append_exchange, cid, len(conversation["messages"]), model, prompt, answer,
+                turn_id=getattr(request.state, "local_turn_id", None),
+                prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+                total_tokens=usage.get("total_tokens"), duration_ms=round((time.monotonic() - started) * 1000))
+            if on_delta:
+                await on_delta(answer)
+            return {"answer": answer, "model": model}
         if conversation["provider"] == "openrouter":
             if model != conversation["model"]:
                 raise ManagerError(409, "This conversation uses another OpenRouter model")
@@ -2695,7 +2729,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         body = await _json_body(request)
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
         request.state.previous_local_turn = conversation.get("last_turn")
-        if conversation["provider"] in ("local", "claude", "claude_code", "openrouter") and isinstance(body.get("model"), str) and isinstance(body.get("message"), str):
+        if conversation["provider"] in ("local", "claude", "claude_code", "openrouter", local_endpoint.provider) and isinstance(body.get("model"), str) and isinstance(body.get("message"), str):
             request.state.local_turn_started = time.monotonic()
             request.state.local_turn_id = await asyncio.to_thread(
                 get_store(cid).begin_turn, cid, len(conversation["messages"]),
@@ -2722,7 +2756,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                         round((time.monotonic() - request.state.local_turn_started) * 1000))
         if body.get("stream"):
             conversation = await asyncio.to_thread(get_store(cid).get, cid)
-            if conversation["provider"] not in ("local", "claude", "claude_code", "openrouter"):
+            if conversation["provider"] not in ("local", "claude", "claude_code", "openrouter", local_endpoint.provider):
                 raise ManagerError(400, "This route does not support streamed turns")
             async def events():
                 queue = asyncio.Queue()

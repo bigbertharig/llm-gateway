@@ -119,6 +119,10 @@ foreground acceptance flow so rollback remains obvious.
 
 ## Connect local models
 
+To chat with an already-running model on the Gateway host without a managed
+GPU lifecycle, use the [local inference endpoint option](LOCAL_CHAT_ENDPOINT.md).
+For Orchestration-managed models, follow the integrated setup below.
+
 Change `mode` to `integrated`. Supply these protected process/service settings:
 
 - `ORCHESTRATION_URL`

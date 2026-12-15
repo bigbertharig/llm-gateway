@@ -51,14 +51,13 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
     theme = os.getenv("GATEWAY_DASHBOARD_THEME", "blue").strip().lower()
     if theme not in {"blue", "purple"}:
         theme = "blue"
-    title = html.escape(os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard")
+    title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard"
     return (STATIC / "index.html").read_text(encoding="utf-8").replace(
         "/dashboard/assets/", asset_base.rstrip("/") + "/").replace(
         "__ASSET_VERSION__", _asset_version()).replace(
         '<html lang="en">', f'<html lang="en" data-dashboard-theme="{theme}">').replace(
         "<body>", body).replace(
-        "<title>Rig dashboard</title>", f"<title>{title}</title>").replace(
-        "<h1>Rig dashboard</h1>", f"<h1>{title}</h1>")
+        "__DASHBOARD_TITLE__", html.escape(title))
 
 
 

@@ -1,0 +1,39 @@
+{
+  "schema": "starter-local-models-draft/1",
+  "download_policy": "explicit_opt_in",
+  "profiles": [
+    {
+      "id": "quick-smoke",
+      "model": "Qwen2.5-0.5B-Instruct",
+      "publisher_files": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/main",
+      "gguf_file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 491000000,
+      "initial_context_tokens": 1024,
+      "initial_parallel_slots": 1,
+      "purpose": "First inference check on CPU or one verified GPU"
+    },
+    {
+      "id": "small-chat",
+      "model": "Qwen2.5-1.5B-Instruct",
+      "publisher_files": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/main",
+      "gguf_file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 1120000000,
+      "initial_context_tokens": 2048,
+      "initial_parallel_slots": 1,
+      "purpose": "Small general chat on hardware with enough verified capacity"
+    },
+    {
+      "id": "larger-chat",
+      "model": "Qwen3-4B",
+      "publisher_files": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/main",
+      "gguf_file": "Qwen3-4B-Q4_K_M.gguf",
+      "quantization": "Q4_K_M",
+      "approx_download_bytes": 2500000000,
+      "initial_context_tokens": 2048,
+      "initial_parallel_slots": 1,
+      "purpose": "Optional higher-memory single-card test or working model"
+    }
+  ]
+}
