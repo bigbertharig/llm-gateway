@@ -247,6 +247,8 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
         "transfer-read", "/dashboard/api/transfers/" + transfer_id)
     assert operation("DELETE", "/mobile/api/transfers/" + transfer_id) == (
         "transfer-delete", "/dashboard/api/transfers/" + transfer_id)
+    assert operation("POST", f"/mobile/api/chat/conversations/{cid}/display-name") == (
+        "continue", f"/dashboard/api/chat/conversations/{cid}/display-name")
     assert operation("DELETE", f"/mobile/api/chat/conversations/{cid}") == (
         "conversation-delete", f"/dashboard/api/chat/conversations/{cid}")
     assert operation("POST", f"/mobile/api/chat/conversations/{cid}/local/access") == (

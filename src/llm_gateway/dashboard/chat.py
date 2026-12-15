@@ -659,7 +659,7 @@ class ChatStore:
                                       ("local_access", "TEXT NOT NULL DEFAULT 'local'")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} {definition}")
-            for name in ("shared_chat_id", "shared_instance_id"):
+            for name in ("shared_chat_id", "shared_instance_id", "display_name"):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} TEXT")
             if 'mode' not in columns:
@@ -749,6 +749,19 @@ class ChatStore:
                 "ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_turn_state, "
                 "(SELECT MAX(created_at) FROM messages WHERE conversation_id=conversations.id) AS last_message_at "
                 "FROM conversations ORDER BY updated_at DESC, id DESC")]
+
+    def rename(self, cid: str, value: str) -> dict:
+        if not isinstance(value, str):
+            raise ManagerError(400, "Enter a display name or leave it blank")
+        name = value.strip()
+        if len(name) > 120 or (name and not name.isprintable()):
+            raise ManagerError(400, "Display names must fit on one line and be at most 120 characters")
+        with self._db() as db:
+            changed = db.execute("UPDATE conversations SET display_name=? WHERE id=?",
+                                 (name or None, cid)).rowcount
+            if not changed:
+                raise ManagerError(404, "conversation not found")
+        return {"id": cid, "display_name": name or None}
 
     def has(self, cid: str) -> bool:
         with self._db() as db:
@@ -1690,6 +1703,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         current['_turn_token'] = transcript_token(current['last_turn'])
         return current
 
+    @r.post("/conversations/{cid}/display-name")
+    async def rename(cid: str, request: Request):
+        body = await _json_body(request)
+        return await asyncio.to_thread(get_store(cid).rename, cid, body.get("display_name"))
+
     @r.get("/conversations/{cid}/delta")
     async def get_delta(cid: str, after_message_id: int = 0,
                         after_event_id: int = 0, history_token: str = '',
@@ -1702,7 +1720,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         next_history_token = transcript_token([row['id'] for row in history])
         next_turn_token = transcript_token(current['last_turn'])
         return {
-            'id': cid, 'title': current['title'], 'updated_at': current['updated_at'],
+            'id': cid, 'title': current['title'], 'display_name': current['display_name'],
+            'updated_at': current['updated_at'],
             'messages': [row for row in current['messages'] if row['id'] > after_message_id],
             'events': [row for row in current['events'] if row['id'] > after_event_id],
             'historical_turns': history if next_history_token != history_token else [],

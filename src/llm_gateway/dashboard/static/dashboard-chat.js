@@ -265,7 +265,7 @@ function renderLoadedChatModels() {
       `${chats.length + free} reported slots · ${chats.length} hot · ${free} free`;
     const occupied = chats.map((c, index) => {
       const working = c.working || busyChats.has(c.conversation_id);
-      return `<div class="chat-slot"><b>Slot ${index + 1} · ${esc(c.title)}</b>` +
+      return `<div class="chat-slot"><b>Slot ${index + 1} · ${esc(conversationName(c))}</b>` +
         `<small>GPU ${esc(c.gpu_ids.join(", "))} · ${c.working === null ? "status unknown" : working ?
           "working" : c.chat_id === "main" ? "idle · main slot pinned" : "idle"} · ` +
           `${esc(c.context_cap || "?")} tokens reserved · ${esc(c.used_tokens || 0)} occupied</small>` +
@@ -778,16 +778,16 @@ async function runCodexSlashCommand(prompt) {
   } else if (command === "resume") {
     const saved = (await api("chat/conversations")).conversations.filter((c) =>
       c.provider === "codex" && c.mode === (tab === "coding" ? "coding" : "chat"));
-    if (!argument) showChatCommandOutput(saved.map((c) => c.title + " · " + c.id).join("\n") || "No saved Codex chats.");
+    if (!argument) showChatCommandOutput(saved.map((c) => conversationName(c) + " · " + c.id).join("\n") || "No saved Codex chats.");
     else {
-      const matches = saved.filter((c) => c.id === argument || c.title.toLowerCase().includes(argument.toLowerCase()));
+      const matches = saved.filter((c) => c.id === argument || conversationName(c).toLowerCase().includes(argument.toLowerCase()));
       if (matches.length !== 1) throw new Error(matches.length ? "More than one chat matches; use its ID." : "No saved Codex chat matches.");
       await openChat(matches[0].id); showChatCommandOutput("");
     }
   } else if (command === "status") {
     if (!chatId || !isCodexChoice(chatBoundModel)) throw new Error("Open a Codex chat first.");
     const c = await api("chat/conversations/" + encodeURIComponent(chatId));
-    showChatCommandOutput("Chat: " + c.title + "\nWorkspace: " + c.cwd + "\nThread: " + (c.thread_id || "not started") +
+    showChatCommandOutput("Chat: " + conversationName(c) + "\nWorkspace: " + c.cwd + "\nThread: " + (c.thread_id || "not started") +
       "\nModel: " + (c.codex_model || "Codex default") +
       "\nLast turn: " + (c.last_turn?.state || "none") + (c.last_turn?.error ? "\nError: " + c.last_turn.error : ""));
   } else if (command === "compact" || command === "diff" || command === "model") {
@@ -990,6 +990,39 @@ function clearChatView() {
   syncChatLive();
   if (tab === "coding") loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
 }
+function conversationName(conversation) {
+  return conversation.display_name || conversation.title;
+}
+
+function updateCachedConversationName(id, name) {
+  const cached = chatSnapshots.get(id);
+  if (cached) cached.display_name = name;
+  if (currentChatSnapshot?.id === id) {
+    currentChatSnapshot.display_name = name;
+    if (displayedChatId === id) $("#chat-title").textContent = conversationName(currentChatSnapshot);
+  }
+}
+
+async function renameSavedConversation(conversation) {
+  const entered = prompt("Display name for this conversation. Clear the name to use the automatic title.",
+    conversationName(conversation));
+  if (entered === null || entered === conversationName(conversation)) return;
+  try {
+    const result = await api("chat/conversations/" + encodeURIComponent(conversation.id) + "/display-name",
+      {display_name: entered});
+    chatListOpening++;
+    const saved = chatSavedConversations.find((row) => row.id === result.id);
+    if (saved) saved.display_name = result.display_name;
+    updateCachedConversationName(result.id, result.display_name);
+    if (tab === "chat" || tab === "coding") {
+      renderSavedConversationList(tab);
+      $("#chat-conversations").querySelector(`[data-rename-chat-id="${CSS.escape(result.id)}"]`)?.focus();
+    }
+  } catch (error) {
+    toast(error.message, "bad");
+  }
+}
+
 function renderChatTabs(conversations, mode) {
   const known = new Map(conversations.map((c) => [c.id, c]));
   openChatTabs = openChatTabs.filter((id) => known.has(id));
@@ -1004,12 +1037,12 @@ function renderChatTabs(conversations, mode) {
     button.type = "button"; button.className = "chat-tab" + (busyChats.has(id) ? " busy" : "");
     button.setAttribute("role", "tab"); button.setAttribute("aria-selected", id === chatId ? "true" : "false");
     const placement = chatPlacement(c);
-    button.textContent = (c.provider === "codex" ? "Codex: " : "Local: ") + c.title +
+    button.textContent = (c.provider === "codex" ? "Codex: " : "Local: ") + conversationName(c) +
       (placement ? " · GPU " + placement.gpu_ids.join(", ") : "");
     button.onclick = () => openSavedChat(id, false);
     wrap.append(button);
     const close = document.createElement("button"); close.type = "button"; close.className = "chat-tab-close";
-    close.setAttribute("aria-label", "Close " + c.title + " tab"); close.textContent = "×";
+    close.setAttribute("aria-label", "Close " + conversationName(c) + " tab"); close.textContent = "×";
     close.onclick = () => {
       if (chatId === id && tab === "coding" && codingHasDirtyDocuments() &&
           !confirm("Discard unsaved edits in the open workspace files?")) return;
@@ -1150,8 +1183,18 @@ function selectSavedChatModel(model) {
 function renderSavedConversationList(mode) {
   const visible = chatSavedConversations.filter((conversation) => (conversation.mode || "chat") === mode);
   const list = $("#chat-conversations");
-  list.innerHTML = visible.map((c) => `<button type="button" class="chat-conversation" data-chat-id="${esc(c.id)}" aria-current="${c.id === chatId}">${esc(c.title)}<small>${esc(c.model)}${chatPlacement(c) ? " · hot · GPU " + esc(chatPlacement(c).gpu_ids.join(", ")) : c.model.startsWith("shared-") ? " · cold" : ""} · ${esc(c.updated_at)}${c.last_turn_state && c.last_turn_state !== "completed" ? " · " + esc(c.last_turn_state) : ""}</small></button>`).join("") || '<div class="line">No conversations yet.</div>';
+  const canRename = hasDashboardPermission("continue");
+  list.innerHTML = visible.map((c) => `<div class="chat-conversation-row">
+    <button type="button" class="chat-conversation" data-chat-id="${esc(c.id)}" aria-current="${c.id === chatId}">
+      ${esc(conversationName(c))}<small>${esc(c.model)}${chatPlacement(c) ? " · hot · GPU " + esc(chatPlacement(c).gpu_ids.join(", ")) : c.model.startsWith("shared-") ? " · cold" : ""} · ${esc(c.updated_at)}${c.last_turn_state && c.last_turn_state !== "completed" ? " · " + esc(c.last_turn_state) : ""}</small>
+    </button>
+    ${canRename ? `<button type="button" class="chat-rename" data-rename-chat-id="${esc(c.id)}"
+      title="Rename conversation" aria-label="Rename ${esc(conversationName(c))}">✎</button>` : ""}
+    </div>`).join("") || '<div class="line">No conversations yet.</div>';
   list.querySelectorAll("[data-chat-id]").forEach((b) => b.onclick = () => openSavedChat(b.dataset.chatId));
+  list.querySelectorAll("[data-rename-chat-id]").forEach((button) => {
+    button.onclick = () => renameSavedConversation(visible.find((c) => c.id === button.dataset.renameChatId));
+  });
   renderChatTabs(chatSavedConversations, mode);
 }
 
@@ -1238,6 +1281,7 @@ async function loadChat() {
     displayedChatId = "";
   }
   for (const c of saved.conversations) {
+    updateCachedConversationName(c.id, c.display_name);
     if (c.last_turn_state === "running") busyChats.add(c.id);
     else busyChats.delete(c.id);
   }
@@ -1346,6 +1390,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     }
   }
   const prior = currentChatSnapshot;
+  const priorName = chatSavedConversations.find((row) => row.id === id)?.display_name;
   let c;
   try {
     c = await api("chat/conversations/" + encodeURIComponent(id));
@@ -1360,9 +1405,12 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   }
   if ((c.mode || "chat") !== expectedMode) return;
   if (opening !== chatOpening || expectedMode !== tab) return;
+  const savedName = chatSavedConversations.find((row) => row.id === id)?.display_name;
+  if (savedName !== priorName) c.display_name = savedName;
   rememberChatSnapshot(c);
   if (displayedChatId !== id || chatSnapshotChanged(prior, c))
     showChatSnapshot(c, preserveSelection);
+  else updateCachedConversationName(id, c.display_name);
   connectChatActivity(c);
   if (reloadList) await loadChat();
   if (tab === "coding" && chatId === id) await loadCodingWorkspace();
@@ -1404,7 +1452,7 @@ function showChatSnapshot(c, preserveSelection = false) {
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
   $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
   $("#chat-model").disabled = chatBusy;
-  $("#chat-title").textContent = c.title;
+  $("#chat-title").textContent = conversationName(c);
   const placement = placementLabel(c);
   $("#chat-placement").textContent = placement;
   $("#chat-placement").hidden = !placement;

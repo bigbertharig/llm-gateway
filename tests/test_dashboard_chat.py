@@ -512,11 +512,42 @@ def test_chat_store_migrates_existing_conversations(tmp_path):
     db.close()
     store = ChatStore(root)
     assert store.get("older")["last_total_tokens"] is None
+    assert store.get("older")["display_name"] is None
     assert store.create("small")["context_length"] is None
     saved = store.append_exchange("older", 0, "small", "hi", "hello", 16384, 12, 4, 16)
     assert (saved["context_length"], saved["last_total_tokens"]) == (16384, 16)
 
 
+
+
+def test_display_name_survives_first_reply_without_changing_transcript_revision(tmp_path, monkeypatch):
+    from llm_gateway.app import create_app
+    from llm_gateway.settings import Settings
+
+    root = tmp_path / "chat"
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(root))
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    store = ChatStore(root)
+    original = store.create("small", mode="coding")
+    cid = original["id"]
+    base = "/dashboard/api/chat/conversations"
+    with TestClient(create_app(Settings.from_env(), orchestration=None)) as client:
+        path = f"{base}/{cid}/display-name"
+        assert client.post(path, json={"display_name": "  Debug the rig  "}).json() == {
+            "id": cid, "display_name": "Debug the rig",
+        }
+        summary = client.get(base).json()["conversations"][0]
+        assert summary["updated_at"] == original["updated_at"]
+        assert client.post(path, json={"display_name": "multiline\nname"}).status_code == 400
+        saved = store.append_exchange(cid, 0, "small", "First prompt", "First answer")
+        assert saved["title"] == "First prompt"
+        assert saved["display_name"] == "Debug the rig"
+        before = client.get(f"{base}/{cid}").json()
+        assert client.post(path, json={"display_name": ""}).json()["display_name"] is None
+        after = client.get(f"{base}/{cid}").json()
+        assert after == {**before, "display_name": None}
+        assert client.get(f"{base}/{cid}/delta").json()["display_name"] is None
+    assert _allowed("POST", path)
 
 
 def test_chat_tool_intent_keeps_ordinary_question_conversational():
