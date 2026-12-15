@@ -77,16 +77,16 @@
     <div id="model-starters" class="model-starters"></div>
     <p><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration for GPU placement and managed model profiles</a></p>
     <details class="rig-details">
-      <summary>Five model sizes for rig testing</summary>
-      <p class="line">These Qwen2.5 Instruct tiers use Q4_K_M weights. Run Orchestration?s fit check for your cards and context before loading. Download every shard for the chosen size.</p>
+      <summary>Five model families for rig testing</summary>
+      <p class="line">These options come from our rig benchmark catalog. Use Orchestration?s fit check before loading. The download sizes cover model files only. For a sharded model, download every shard.</p>
       <div class="scroll"><table>
-        <thead><tr><th scope="col">Model</th><th scope="col">Weights</th><th scope="col">Test</th></tr></thead>
+        <thead><tr><th scope="col">Model</th><th scope="col">Quantization</th><th scope="col">Download</th><th scope="col">Test</th></tr></thead>
         <tbody>
-          <tr><td>0.5B starter</td><td>0.49 GB</td><td>Quick smoke test</td></tr>
-          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/tree/bb5d59e06d9551d752d08b292a50eb208b07ab1f">7B</a></td><td>4.68 GB</td><td>Single-card baseline</td></tr>
-          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/tree/b466e1f8c07172155743e8e1307507d8a4f91fbd">14B</a></td><td>8.99 GB</td><td>Single-card limit or first split</td></tr>
-          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-32B-Instruct-GGUF/tree/a15e3cc10f8bbb2c0af6f8f1f34a32e3b060c09d">32B</a></td><td>19.85 GB</td><td>Multi-card placement</td></tr>
-          <tr><td><a href="https://huggingface.co/Qwen/Qwen2.5-72B-Instruct-GGUF/tree/7ca3bc388f97b264c4283bc9bf1055e2abc38441">72B</a></td><td>44.01 GB</td><td>Large split and context headroom</td></tr>
+          <tr><td><a href="https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/blob/8ad02b786ab81e33d465e1c80562640c55ab2877/MiniCPM5-2B-Q4_K_M.gguf">MiniCPM5 2B</a></td><td>Q4_K_M</td><td>1.56 GB</td><td>Small-model smoke test</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/Ministral-3-8B-Instruct-2512-GGUF/blob/3731507ec3e867db16d620f73e14d689125758f4/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf">Ministral 3 8B</a></td><td>Q4_K_M</td><td>5.20 GB</td><td>Single-card baseline</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/phi-4-GGUF/blob/5110b7771e8166d5530e73346a15aea096a8cb99/phi-4-Q4_K_M.gguf">Phi-4 14B</a></td><td>Q4_K_M</td><td>8.89 GB</td><td>First split across smaller cards</td></tr>
+          <tr><td><a href="https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/tree/3491e7cd686ae33d406931faf76db98fc6cb9c06">Qwen4 35B-A3B</a></td><td>Q4_K_M</td><td>32.90 GB, 3 shards</td><td>Single 3090 versus heterogeneous placement</td></tr>
+          <tr><td><a href="https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/blob/34841e360524d421c564cc3ed247aa04a865473b/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-Q3_K_XL.gguf">Nemotron 3.5 Bolt 74B-A9B</a></td><td>UD-Q3_K_XL</td><td>39.03 GB</td><td>Large split and context headroom</td></tr>
         </tbody>
       </table></div>
     </details>
