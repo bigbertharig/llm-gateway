@@ -551,6 +551,29 @@ def _now() -> str:
 
 def _process_identity(pid: int) -> str | None:
     """Identify one process lifetime so a second gateway cannot steal its running turns."""
+    if os.name == "nt":
+        from ctypes import WinDLL, byref
+        from ctypes.wintypes import BOOL, DWORD, FILETIME, HANDLE, LPFILETIME
+
+        kernel = WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (DWORD, BOOL, DWORD)
+        kernel.OpenProcess.restype = HANDLE
+        kernel.GetProcessTimes.argtypes = (HANDLE, LPFILETIME, LPFILETIME, LPFILETIME, LPFILETIME)
+        kernel.GetProcessTimes.restype = BOOL
+        kernel.CloseHandle.argtypes = (HANDLE,)
+        kernel.CloseHandle.restype = BOOL
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        try:
+            created, exited, system, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+            if not kernel.GetProcessTimes(handle, byref(created), byref(exited), byref(system), byref(user)):
+                return None
+            if exited.dwHighDateTime or exited.dwLowDateTime:
+                return None
+            return f"windows:{created.dwHighDateTime:08x}{created.dwLowDateTime:08x}"
+        finally:
+            kernel.CloseHandle(handle)
     try:
         boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
         # Field 22 is process start time. Split after the parenthesized command because it may contain spaces.
