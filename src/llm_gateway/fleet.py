@@ -6,6 +6,7 @@ This module never selects devices within a node.
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 import sqlite3
 import time
@@ -35,6 +36,9 @@ class FleetScheduler:
                 CREATE TABLE IF NOT EXISTS nodes (
                     id TEXT PRIMARY KEY, kinds TEXT NOT NULL, slots INTEGER NOT NULL,
                     seen REAL NOT NULL, telemetry TEXT);
+                CREATE TABLE IF NOT EXISTS fleet_rigs (
+                    id TEXT PRIMARY KEY, state TEXT NOT NULL, mode TEXT NOT NULL,
+                    gpus INTEGER, free_gpus INTEGER, seen REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS swarms (name TEXT PRIMARY KEY COLLATE NOCASE);
                 CREATE TABLE IF NOT EXISTS swarm_members (
                     node TEXT PRIMARY KEY, swarm TEXT NOT NULL COLLATE NOCASE);
@@ -321,6 +325,35 @@ class FleetScheduler:
                 })
         return {"schema": "gateway-fleet-observation/1", "nodes": result}
 
+    def announce_rig(self, node_id: str, status: dict):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", node_id):
+            raise FleetError(400, "invalid rig ID")
+        state, mode = status.get("state"), status.get("mode")
+        gpus, free = status.get("gpus"), status.get("free_gpus")
+        if state not in ("online", "limited", "unreachable") or mode not in ("hardware monitor", "controller"):
+            raise FleetError(400, "invalid rig status or mode")
+        if gpus is not None and (type(gpus) is not int or not 0 <= gpus <= 256):
+            raise FleetError(400, "invalid GPU count")
+        if free is not None and (type(free) is not int or gpus is None or not 0 <= free <= gpus):
+            raise FleetError(400, "invalid free GPU count")
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO fleet_rigs(id,state,mode,gpus,free_gpus,seen) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET state=excluded.state,mode=excluded.mode,gpus=excluded.gpus,"
+                "free_gpus=excluded.free_gpus,seen=excluded.seen",
+                (node_id, state, mode, gpus, free, self.clock()),
+            )
+        return {"id": node_id}
+
+    def rig_inventory(self):
+        with self._db() as db:
+            now = self.clock()
+            return [dict(row) for row in db.execute(
+                "SELECT id, 'monitor' AS role, CASE WHEN seen < ? THEN 'offline' ELSE state END AS state, "
+                "mode, gpus, free_gpus, seen FROM fleet_rigs ORDER BY id",
+                (now - self.node_ttl,),
+            )]
+
     def inventory(self):
         with self._db() as db:
             db.execute("BEGIN")
@@ -345,7 +378,7 @@ class FleetScheduler:
         return {"enabled": True, "nodes": nodes,
                 "swarms": [{"name": name, "members": members} for name, members in swarms.items()]}
 
-    def create_swarm(self, name, members):
+    def create_swarm(self, name, members, discovered=()):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or not name.isprintable():
             raise FleetError(400, "Enter a swarm name of up to 64 printable characters")
         if (not isinstance(members, list) or not 1 <= len(members) <= 128
@@ -355,7 +388,7 @@ class FleetScheduler:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             for node in members:
-                if db.execute("SELECT id FROM nodes WHERE id = ?", (node,)).fetchone() is None:
+                if node not in discovered and db.execute("SELECT id FROM nodes WHERE id = ?", (node,)).fetchone() is None:
                     raise FleetError(400, "Select enrolled workers")
                 if db.execute("SELECT node FROM swarm_members WHERE node = ?", (node,)).fetchone():
                     raise FleetError(409, "A selected worker already belongs to a swarm")

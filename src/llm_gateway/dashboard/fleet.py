@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..orchestration_client import ManagerError, OrchestrationClient, RigUnavailable
 from ..runtime_nodes import RuntimeNodeError, validate_node_descriptor
+from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery
 
 
 class FleetInventory:
@@ -16,6 +18,7 @@ class FleetInventory:
         self.primary = primary
         self.scheduler = scheduler
         self.title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Gateway"
+        self.discovery = FleetDiscovery(self.title)
         self.controllers = {}
         self.peers = {}
         config = os.getenv("GATEWAY_FLEET_TOPOLOGY")
@@ -66,14 +69,18 @@ class FleetInventory:
         except (AttributeError, TypeError, ManagerError, RigUnavailable, RuntimeNodeError):
             return {"id": node_id, "role": "monitor", "state": "unreachable"}
 
+    def discovered_worker_ids(self):
+        return {node['id'] for node in self.discovery.inventory(CPU)}
+
     def workers(self):
         if self.scheduler is None:
             return {"enabled": False, "nodes": [], "swarms": []}
         return self.scheduler.inventory()
 
     async def snapshot(self, primary_status):
-        workers, *monitors = await asyncio.gather(
+        workers, announced, *monitors = await asyncio.gather(
             asyncio.to_thread(self.workers),
+            asyncio.to_thread(self.scheduler.rig_inventory) if self.scheduler else asyncio.sleep(0, result=[]),
             *(self.observe(node_id, controller) for node_id, controller in self.controllers.items()),
         )
         if self.primary:
@@ -81,5 +88,18 @@ class FleetInventory:
             primary = (self.rig_summary(node_id, "primary", primary_status) if primary_status is not None
                        else {"id": node_id, "role": "primary", "state": "unreachable"})
             monitors.insert(0, primary)
+        configured = {rig["id"] for rig in monitors}
+        for rig in announced:
+            if rig["id"] not in configured:
+                rig["observed_at"] = datetime.fromtimestamp(rig.pop("seen"), timezone.utc).isoformat()
+                monitors.append(rig)
+        configured = {rig["id"] for rig in monitors}
+        discovered = {rig["id"]: rig for rig in self.discovery.inventory(RIG)}
+        monitors.extend(rig for node, rig in sorted(discovered.items()) if node not in configured)
+        node_ids = {worker["id"] for worker in workers["nodes"]}
+        discovered_workers = {node["id"]: node for node in self.discovery.inventory(CPU)}
+        workers["nodes"].extend(node for node_id, node in sorted(discovered_workers.items()) if node_id not in node_ids)
+        peers = {peer["name"]: peer["url"] for peer in self.discovery.inventory(GATEWAY)}
+        peers.update(self.peers)
         return {"gateway": self.title, "rigs": monitors, "workers": workers,
-                "peers": [{"name": name, "url": url} for name, url in self.peers.items()]}
+                "peers": [{"name": name, "url": url} for name, url in sorted(peers.items())]}

@@ -17,7 +17,10 @@ hosts.
 Start with one Gateway per isolated network. Set up each GPU rig with
 [Orchestration](https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md).
 A Gateway's integrated profile connects to its primary rig controller. The
-Fleet tab can also monitor explicitly configured Orchestration controllers.
+Fleet tab discovers Orchestration controllers and CPU observers on the local
+network through DNS-SD (IPv4 mDNS). Each discovered rig appears as a
+monitoring device. Configure a controller explicitly when Gateway needs
+workload controls or when multicast cannot cross the network.
 
 Set GATEWAY_FLEET_TOPOLOGY to a local JSON file and restart Gateway. Keep the
 controller token files readable only by the Gateway service account. The
@@ -55,27 +58,25 @@ release and requires your site's configuration and controller public key.
 Build the customized image for your own site. There is currently no
 prebuilt Gateway worker image release.
 
-Enable `GATEWAY_FLEET_DB` on the Gateway and give each worker a trusted SSH
-reverse tunnel from a loopback port on the worker to the Gateway listener.
-On an existing Linux worker, copy `tools/fleet_cpu_probe.py` from Gateway to
-the worker and run this command there, using its tunnel port:
+On an existing Debian or Armbian worker, install `python3-zeroconf`, copy
+`tools/fleet_cpu_probe.py` from Gateway, and run
+`python3 fleet_cpu_probe.py --observe`. A newly built worker image starts its
+observer at boot. The Gateway can receive these announcements on any shared
+multicast-enabled network. Enable `GATEWAY_FLEET_DB` to save swarm membership.
+
+For a routed network, give the worker a trusted SSH reverse tunnel from a
+loopback port on the worker to the Gateway listener. Run the observer with
+that tunnel port to register explicitly:
 
 ```bash
 python3 fleet_cpu_probe.py --observe --gateway http://127.0.0.1:18082
 ```
 
-On an image made with the Gateway builder, the observer is already installed:
-
-```bash
-/usr/local/sbin/bertha-fleet-observer --observe --gateway http://127.0.0.1:18082
-```
-
-The worker uses its hostname as its node ID. Hosts whose hostname changes can
-pass --node with a stable ID. On new images, set GATEWAY_TUNNEL_URL in
-/etc/bertha-fleet-observer.conf and enable bertha-fleet-observer.service once
-the tunnel is working. The image contains the observer and service without
-activating either on first boot. To try an existing board without rebuilding
-its image, use tools/fleet_cpu_probe.py with the same --observe arguments.
+The worker uses its hostname as its node ID. Pass `--node` for a stable name
+if the hostname changes. On a built image, set `GATEWAY_TUNNEL_URL` in
+`/etc/bertha-fleet-observer.conf` and restart `bertha-fleet-observer.service`
+to use a tunnel. On existing workers you can install the same systemd unit
+to make discovery survive reboot.
 
 The observer reports liveness and available thermal readings and does not
 accept tasks. In Fleet, select checked-in workers, name the group, and choose

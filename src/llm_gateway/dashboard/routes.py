@@ -19,6 +19,7 @@ from ..orchestration_client import ManagerError
 from ..fleet import FleetError
 from . import sources
 from .fleet import FleetInventory
+from .orchestration_install import OrchestrationInstall
 from .starter_library import StarterLibrary, starter_models
 
 STATIC = Path(__file__).parent / "static"
@@ -114,7 +115,8 @@ def _model_catalog(manager) -> dict[str, Any]:
             "starters": starter_models()}
 
 
-def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory) -> APIRouter:
+def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory,
+           installer: OrchestrationInstall) -> APIRouter:
     r = APIRouter(prefix="/dashboard")
 
     @r.get("", include_in_schema=False)
@@ -207,6 +209,17 @@ def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory) -> 
     async def rig():
         return await rig_status()
 
+    @r.get("/api/fleet/install-orchestration")
+    @r.post("/api/fleet/install-orchestration")
+    async def install_orchestration(request: Request):
+        if getattr(request.state, "surface", "local") != "local":
+            raise HTTPException(status_code=403, detail="Open local Fleet to install Orchestration")
+        if request.method == "POST":
+            if not request.headers.get("content-type", "").startswith("application/json"):
+                raise HTTPException(status_code=415, detail="Use the local Fleet install button")
+            return installer.start()
+        return installer.status()
+
     @r.get("/api/fleet")
     async def fleet_status():
         try:
@@ -226,7 +239,8 @@ def router(manager: Manager, library: StarterLibrary, fleet: FleetInventory) -> 
         try:
             if request.url.path.endswith("/dissolve"):
                 return await asyncio.to_thread(fleet.scheduler.dissolve_swarm, body.get("name"))
-            return await asyncio.to_thread(fleet.scheduler.create_swarm, body.get("name"), body.get("members"))
+            return await asyncio.to_thread(fleet.scheduler.create_swarm, body.get("name"), body.get("members"),
+                                           fleet.discovered_worker_ids())
         except FleetError as exc:
             raise ManagerError(exc.status, str(exc)) from exc
 

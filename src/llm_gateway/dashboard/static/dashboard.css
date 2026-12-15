@@ -525,6 +525,8 @@ a { color: var(--cool); }
 .setup-compact { padding-block: 9px; }
 
 #tab-rig > .rig-panel + .rig-panel { margin-top: 12px; }
+.act.installing::before { content: ''; display: inline-block; width: .75em; height: .75em; margin-right: .5em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: fleet-spinner .8s linear infinite; }
+@keyframes fleet-spinner { to { transform: rotate(360deg); } }
 .fleet-device { margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .fleet-device > summary { padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
 .fleet-device > summary::marker { color: var(--cool); }

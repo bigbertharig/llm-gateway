@@ -9,6 +9,7 @@ import re
 import socket
 import sys
 import time
+from uuid import uuid4
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -20,20 +21,47 @@ def request(base, method, path, body=None):
         return json.load(response)
 
 
+def telemetry():
+    temperature = []
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        try:
+            if "cpu" in (zone / "type").read_text().strip().lower():
+                temperature.append(int((zone / "temp").read_text()) / 1000)
+        except (OSError, ValueError):
+            continue
+    return {"schema": "cpu-worker-telemetry/1", "cpu_count": os.cpu_count(),
+            "cpu_package_c": max(temperature, default=None)}
+
+
+def discover(node):
+    from zeroconf import IPVersion, ServiceInfo, Zeroconf
+
+    service_type = "_llm-cpu._tcp.local."
+    instance = uuid4().hex
+    publisher = Zeroconf(ip_version=IPVersion.V4Only)
+    first = True
+    try:
+        while True:
+            info = ServiceInfo(service_type, f"{instance}.{service_type}", port=0,
+                               properties={"node": node, "report": json.dumps(telemetry()),
+                                           "tick": str(int(time.monotonic()))},
+                               server=f"{instance}.local.", host_ttl=45, other_ttl=45)
+            if first:
+                publisher.register_service(info)
+                first = False
+            else:
+                publisher.update_service(info)
+            time.sleep(10)
+    finally:
+        publisher.close()
+
+
 def observe(base, node):
     path = "/nodes/" + node + "/heartbeat"
     while True:
-        temperature = []
-        for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
-            try:
-                if "cpu" in (zone / "type").read_text().strip().lower():
-                    temperature.append(int((zone / "temp").read_text()) / 1000)
-            except (OSError, ValueError):
-                continue
         try:
             request(base, "POST", path, {"kinds": ["observe-only"], "slots": 1,
-                    "telemetry": {"schema": "cpu-worker-telemetry/1", "cpu_count": os.cpu_count(),
-                                  "cpu_package_c": max(temperature, default=None)}})
+                    "telemetry": telemetry()})
         except OSError as exc:
             print(f"Fleet heartbeat failed: {exc}", file=sys.stderr, flush=True)
         time.sleep(10)
@@ -42,11 +70,15 @@ def observe(base, node):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--node", default=socket.gethostname())
-    ap.add_argument("--gateway", default="http://127.0.0.1:18082")
+    ap.add_argument("--gateway", default=os.getenv("GATEWAY_TUNNEL_URL"))
     ap.add_argument("--observe", action="store_true", help="Send heartbeats without accepting jobs")
     args = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", args.node):
         ap.error("invalid node ID")
+    if args.observe and not args.gateway:
+        discover(args.node)
+        return
+    args.gateway = args.gateway or "http://127.0.0.1:18082"
     url = urlsplit(args.gateway)
     if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1", "localhost")
             or url.username or url.password or url.query or url.fragment or url.path not in ("", "/")):

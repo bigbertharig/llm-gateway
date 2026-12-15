@@ -2,13 +2,12 @@
 Description=Report Orange Pi health to Gateway Fleet
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists=/etc/bertha-fleet-observer.conf
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/bertha-fleet-observer.conf
+EnvironmentFile=-/etc/bertha-fleet-observer.conf
 DynamicUser=yes
-ExecStart=/usr/bin/python3 /usr/local/sbin/bertha-fleet-observer --observe --gateway ${GATEWAY_TUNNEL_URL}
+ExecStart=/usr/bin/python3 /usr/local/sbin/bertha-fleet-observer --observe
 Restart=on-failure
 RestartSec=10s
 

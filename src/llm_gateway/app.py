@@ -18,6 +18,7 @@ from .orchestration_client import OrchestrationClient as Manager, ManagerError, 
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
 from .dashboard.fleet import FleetInventory
+from .dashboard.orchestration_install import OrchestrationInstall
 from .dashboard.starter_library import StarterLibrary
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
@@ -130,7 +131,11 @@ def create_app(
         app.state.http = httpx.AsyncClient(timeout=timeout, transport=upstream_transport)
         auto_continue = asyncio.create_task(chat_background()) if chat_background else None
         starter_library.restore()
+        await fleet_inventory.discovery.start()
+        orchestration_install.restore()
         yield
+        await fleet_inventory.discovery.close()
+        await orchestration_install.close()
         await starter_library.close()
         if auto_continue:
             auto_continue.cancel()
@@ -179,7 +184,9 @@ def create_app(
                 profiles.chat_offers = {}
                 profiles.summary = {'models': [], 'roles': {}, 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
-    app.include_router(dashboard_router(manager, starter_library, FleetInventory(manager, fleet)))
+    fleet_inventory = FleetInventory(manager, fleet)
+    orchestration_install = OrchestrationInstall()
+    app.include_router(dashboard_router(manager, starter_library, fleet_inventory, orchestration_install))
     # The optional connector requires POSIX file modes and advisory locks.
     if os.name == "posix":
         from .dashboard.google_workspace import router as google_workspace_router

@@ -3,7 +3,7 @@
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=2 -o DPkg::Lock::Timeout=120 update --error-on=any
-apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends nfs-common python3-venv
+apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends nfs-common python3-venv python3-zeroconf
 systemctl daemon-reload
 systemctl start @UNIT@
 timeout 25 runuser -u @ACCOUNT@ -- test -r @PROBE@

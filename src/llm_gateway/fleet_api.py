@@ -24,6 +24,10 @@ def router(scheduler: FleetScheduler) -> APIRouter:
             body.get("telemetry"),
         )
 
+    @api.post("/rigs/{node_id}/heartbeat")
+    def rig_heartbeat(node_id: str, body: dict):
+        return invoke(scheduler.announce_rig, node_id, body)
+
     @api.get("/nodes")
     def nodes():
         return invoke(scheduler.nodes)

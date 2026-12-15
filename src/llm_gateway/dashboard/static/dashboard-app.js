@@ -97,6 +97,33 @@ function showRigConnection(title, message, connected = false) {
   $("#rig-content").hidden = !connected;
   $("#fleet-primary-unavailable").hidden = connected;
 }
+const fleetInstall = $("#fleet-install");
+if (dashboardSurface !== "remote" && !rigConfigured) {
+  fleetInstall.hidden = false;
+  const installButton = $("#fleet-install-orchestration");
+  const status = $("#fleet-install-status");
+  let installPoll;
+  function showInstall(result) {
+    clearTimeout(installPoll);
+    const busy = ["installing", "scanning"].includes(result.state);
+    installButton.disabled = busy || result.state === "ready";
+    installButton.classList.toggle("installing", busy);
+    installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware?" : "Installing?")
+      : result.state === "ready" ? "Orchestration installed" : "Install Orchestration on this machine";
+    status.textContent = result.message || "";
+    if (busy) installPoll = setTimeout(() => checkInstall(false), 1000);
+  }
+  async function checkInstall(start) {
+    try {
+      if (start) showInstall({state: "installing"});
+      showInstall(await api("fleet/install-orchestration", start ? {} : undefined));
+    } catch (error) {
+      showInstall({state: "error", message: error.message});
+    }
+  }
+  installButton.onclick = () => checkInstall(true);
+  checkInstall(false);
+}
 async function refreshRig() {
   const fleet = await api("fleet");
   renderFleet(fleet);

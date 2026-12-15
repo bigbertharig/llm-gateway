@@ -108,6 +108,7 @@ def modify(root, key, site):
                      f"set_inode_field {path} uid 0", f"set_inode_field {path} gid {group}"])
     link = "/etc/systemd/system/multi-user.target.wants/bertha-deps.service"
     cmds.append("symlink " + link + " ../bertha-deps.service")
+    cmds.append("symlink /etc/systemd/system/multi-user.target.wants/bertha-fleet-observer.service ../bertha-fleet-observer.service")
     proc = subprocess.run(["/usr/sbin/debugfs", "-w", "-f", "-", root],
                           text=True, input="\n".join(cmds) + "\n", capture_output=True, check=True)
     if proc.stderr.splitlines()[1:]:

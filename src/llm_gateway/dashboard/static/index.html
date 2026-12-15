@@ -29,9 +29,13 @@
       <p id="rig-connection-message" class="setup-status" role="status"></p>
       <details id="rig-connection-setup">
         <summary>Install instructions</summary>
+        <div id="fleet-install" hidden>
+          <button type="button" class="act" id="fleet-install-orchestration">Install Orchestration on this machine</button>
+          <span id="fleet-install-status" class="setup-status" role="status"></span>
+        </div>
         <ol>
-          <li><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration</a> on the rig and start its controller.</li>
-          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models">Connect it to Gateway</a> as the primary rig, then refresh Fleet.</li>
+          <li>On another rig, <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">install Orchestration there</a>. Compatible Gateways discover it on the local network.</li>
+          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models">Connect a primary controller</a> when you want this Gateway to load and manage workloads.</li>
           <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Add another rig or Gateway</a> when you need them.</li>
         </ol>
       </details>
