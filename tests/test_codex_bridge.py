@@ -64,7 +64,8 @@ def test_existing_codex_thread_resumes_without_experimental_capability(tmp_path)
     ]
 
 
-def test_usage_limit_is_a_structured_error_and_reset_time_becomes_utc(tmp_path):
+def test_usage_limit_is_a_structured_error_and_reset_time_becomes_utc(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_AUTO_CONTINUE_GRACE_SECONDS", raising=False)
     bridge = CodexBridge()
     bridge.workspaces = [tmp_path]
 
@@ -82,19 +83,19 @@ def test_usage_limit_is_a_structured_error_and_reset_time_becomes_utc(tmp_path):
         asyncio.run(bridge.turn("saved-thread", "Continue", str(tmp_path)))
     due = usage_limit_resume_at(
         caught.value, now=datetime(2026, 11, 22, 18, 0, tzinfo=timezone.utc),
-        zone_name="America/Vancouver")
-    assert due == datetime(2026, 11, 22, 22, 27, tzinfo=timezone.utc)
+        zone_name="America/Los_Angeles")
+    assert due == datetime(2026, 11, 22, 22, 23, tzinfo=timezone.utc)
     assert usage_limit_resume_at(CodexBridgeError(str(caught.value))) is None
 
     same_day = CodexUsageLimitError("You've hit your usage limit. Try again at 8:36 PM.",
                                     {"codexErrorInfo": "usageLimitExceeded"})
     assert usage_limit_resume_at(
         same_day, now=datetime(2026, 11, 22, 2, 27, tzinfo=timezone.utc),
-        zone_name="America/Denver") == datetime(2026, 11, 22, 3, 41, tzinfo=timezone.utc)
+        zone_name="America/Denver") == datetime(2026, 11, 22, 3, 37, tzinfo=timezone.utc)
     assert usage_limit_resume_at(
         same_day, rate_limits={"primary": {"usedPercent": 100, "resetsAt": 1800000000}},
         now=datetime(2026, 11, 22, 2, 27, tzinfo=timezone.utc),
-        zone_name="Invalid/Unused") == datetime.fromtimestamp(1800000300, timezone.utc)
+        zone_name="Invalid/Unused") == datetime.fromtimestamp(1800000060, timezone.utc)
 
 
 def test_active_turn_can_be_steered_and_interrupted():

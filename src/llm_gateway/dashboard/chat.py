@@ -52,7 +52,7 @@ FILE_DATA_URL = re.compile(r"^data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$"
 MAX_DASHBOARD_TOOL_STEPS = 64  # Emergency ceiling; normal turns stop on failed progress.
 MAX_CONSECUTIVE_TOOL_FAILURES = 3
 MAX_READS_PER_FILE = 8
-AUTO_CONTINUE_GRACE_SECONDS = 300
+AUTO_CONTINUE_GRACE_SECONDS = 60
 log = logging.getLogger(__name__)
 _RESET_AT = re.compile(r"\btry again at\s+(.+?)[.]?$", re.IGNORECASE)
 _ORDINAL = re.compile(r"(?<=\d)(?:st|nd|rd|th)\b", re.IGNORECASE)
