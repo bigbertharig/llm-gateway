@@ -1539,6 +1539,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             account = {"connected": False, "error": str(exc)}
         return {**account, "workspaces": workspaces}
 
+    @r.get("/claude/status")
+    async def claude_subscription_status():
+        return await claude_code.subscription_limits()
+
     @r.get("/codex/status")
     async def codex_subscription_status():
         try:

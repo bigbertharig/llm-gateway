@@ -24,7 +24,7 @@ GET_PATHS = frozenset({
     "/dashboard/api/benchmarks", "/dashboard/api/fleet",
     "/dashboard/api/chat/options", "/dashboard/api/chat/conversations",
     "/dashboard/api/chat/codex/account",
-    "/dashboard/api/chat/codex/models", "/dashboard/api/chat/codex/status",
+    "/dashboard/api/chat/codex/models", "/dashboard/api/chat/codex/status", "/dashboard/api/chat/claude/status",
     "/dashboard/api/cloud/settings", "/dashboard/api/cloud/openrouter/models",
     "/v1/manager/local-agent-capabilities",
 })

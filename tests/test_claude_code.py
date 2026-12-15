@@ -38,3 +38,39 @@ def test_new_and_resumed_turns_use_persistent_claude_session(tmp_path, monkeypat
     assert "--session-id" in calls[0] and "--resume" not in calls[0]
     assert "--resume" in calls[1]
     assert second["answer"] == "Done."
+
+
+def test_subscription_usage_reads_only_meter_data_without_a_prompt():
+    bridge = ClaudeCodeBridge()
+    calls = []
+
+    async def run(*args, **kwargs):
+        calls.append(args)
+        assert "--no-session-persistence" in args
+        requests = [json.loads(line) for line in kwargs["input_data"].splitlines()]
+        assert requests[1]["request"] == {"subtype": "get_usage", "skip_behaviors": True}
+        assert all(request["type"] == "control_request" for request in requests)
+        return 0, json.dumps({"type": "control_response", "response": {
+            "request_id": "usage", "subtype": "success", "response": {"rate_limits": {
+                "extra_usage": {"used_credits": 100},
+                "limits": [
+                    {"kind": "session", "group": "session", "percent": 24, "resets_at": None},
+                    {"kind": "weekly_all", "group": "weekly", "percent": 31,
+                     "resets_at": "2026-12-22T00:00:00Z"},
+                    {"kind": "weekly_scoped", "group": "weekly", "percent": 17,
+                     "scope": {"model": {"display_name": "Sonnet"}}},
+                ],
+            }}
+        }}), ""
+
+    bridge._run = run
+    async def check():
+        status = await bridge.subscription_limits()
+        assert status == {"state": "available", "windows": [
+            {"label": "5-hour", "used_percent": 24, "resets_at": None},
+            {"label": "Weekly", "used_percent": 31, "resets_at": 1797897600},
+            {"label": "Weekly · Sonnet", "used_percent": 17, "resets_at": None},
+        ]}
+        assert await bridge.subscription_limits() == status
+    asyncio.run(check())
+    assert len(calls) == 1

@@ -134,14 +134,20 @@
   </section>
 
   <section id="tab-cloud" hidden>
-    <section class="rig-panel">
-      <h2>Codex subscription limits</h2>
-      <div id="codex-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
-    </section>
     <section id="remote-provider-settings" class="rig-panel" hidden>
       <h2>Cloud accounts on this Gateway</h2>
       <p class="line">To connect accounts or change credentials, open this Gateway’s local Settings page.</p>
       <ul id="remote-provider-status" role="status"></ul>
+      <div class="cloud-grid">
+        <section class="cloud-card">
+          <h3>Claude subscription limits</h3>
+          <div id="claude-subscription-limits-remote" class="scroll" role="status">Loading usage limits…</div>
+        </section>
+        <section class="cloud-card">
+          <h3>Codex subscription limits</h3>
+          <div id="codex-subscription-limits-remote" class="scroll" role="status">Loading usage limits…</div>
+        </section>
+      </div>
     </section>
     <p id="cloud-key-info" class="line">Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
     <div id="cloud-provider-forms" class="cloud-grid">
@@ -199,6 +205,8 @@
           <button class="act" id="cloud-claude-code-refresh" type="button">Refresh login status</button>
           <button class="act danger" id="cloud-claude-code-logout" type="button" hidden>Sign out Claude Code</button>
         </div>
+        <h3>Subscription limits</h3>
+        <div id="claude-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
       </section>
       <section class="cloud-card">
         <h2>Codex</h2>
@@ -222,6 +230,8 @@
             <button class="act danger" id="cloud-codex-api-logout" type="button" hidden>Remove Codex API key</button>
           </div>
         </form>
+        <h3>Subscription limits</h3>
+        <div id="codex-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
       </section>
     </div>
   </section>

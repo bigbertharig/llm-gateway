@@ -222,14 +222,15 @@ function renderOpenRouterModels() {
   }
   table.append(body); target.replaceChildren(table);
 }
-async function loadCodexSubscriptionLimits() {
-  const target = $("#codex-subscription-limits");
+async function loadSubscriptionLimits(provider) {
+  const name = provider === "claude" ? "Claude" : "Codex";
+  const target = $("#" + provider + "-subscription-limits" + (dashboardSurface === "remote" ? "-remote" : ""));
   try {
-    const status = await api("chat/codex/status");
+    const status = await api("chat/" + provider + "/status");
     if (!status.windows.length) {
       target.textContent = status.state === "disconnected"
-        ? "Connect a Codex subscription in local Settings to see its limits."
-        : "Codex usage limits are currently unavailable.";
+        ? "Connect a " + name + " subscription in local Settings to see its limits."
+        : name + " usage limits are currently unavailable.";
       return;
     }
     const resetClock = new Intl.DateTimeFormat(undefined, {
@@ -253,12 +254,12 @@ async function loadCodexSubscriptionLimits() {
       else if (duration) label = duration % 60 === 0 ? (duration / 60) + "-hour" : duration + "-minute";
       const reset = window.resets_at ? resetClock.format(new Date(window.resets_at * 1000)) : "Unknown";
       const row = rows.insertRow();
-      for (const value of [label, percent.format((100 - window.used_percent) / 100), reset])
+      for (const value of [window.label || label, percent.format((100 - window.used_percent) / 100), reset])
         row.insertCell().textContent = value;
     }
     target.replaceChildren(table);
   } catch (_) {
-    target.textContent = "Codex usage limits are currently unavailable.";
+    target.textContent = name + " usage limits are currently unavailable.";
   }
 }
 

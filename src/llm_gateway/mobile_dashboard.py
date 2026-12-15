@@ -102,6 +102,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             "/mobile/api/chat/conversations": ("observe", "/dashboard/api/chat/conversations"),
             "/mobile/api/chat/options": ("observe", "/dashboard/api/chat/options"),
             "/mobile/api/chat/codex/account": ("workspace-read", "/dashboard/api/chat/codex/account"),
+            "/mobile/api/chat/claude/status": ("observe", "/dashboard/api/chat/claude/status"),
             "/mobile/api/chat/codex/status": ("observe", "/dashboard/api/chat/codex/status"),
             "/mobile/api/chat/codex/models": ("observe", "/dashboard/api/chat/codex/models"),
         }

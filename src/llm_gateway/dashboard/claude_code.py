@@ -8,7 +8,9 @@ import os
 import re
 import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
 from . import dashboard_mcp_servers
 
@@ -22,15 +24,19 @@ class ClaudeCodeBridge:
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
         self.login_process: asyncio.subprocess.Process | None = None
         self.login_lock = asyncio.Lock()
+        self.usage_lock = asyncio.Lock()
+        self.usage_cache: tuple[float, dict] | None = None
 
-    async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900) -> tuple[int, str, str]:
+    async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900,
+                   input_data: bytes | None = None) -> tuple[int, str, str]:
         if not shutil.which(self.command):
             raise ClaudeCodeError("Claude Code is not installed on the gateway host")
         try:
             process = await asyncio.create_subprocess_exec(
                 self.command, *args, cwd=str(cwd) if cwd else None,
+                stdin=asyncio.subprocess.PIPE if input_data is not None else None,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+            stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
         except asyncio.TimeoutError as exc:
             process.kill()
             await process.communicate()
@@ -54,11 +60,86 @@ class ClaudeCodeBridge:
                 "organization": value.get("orgName") if connected else None,
                 "subscription": value.get("subscriptionType") if connected else None}
 
+    async def subscription_limits(self) -> dict:
+        """Read Claude Code's structured /usage reply without starting a model turn."""
+        async with self.usage_lock:
+            if self.usage_cache is not None and monotonic() - self.usage_cache[0] < 60:
+                return self.usage_cache[1]
+            result = await self._subscription_limits()
+            self.usage_cache = monotonic(), result
+            return result
+
+    async def _subscription_limits(self) -> dict:
+        unavailable = {"state": "unavailable", "windows": []}
+        requests = (
+            {"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}},
+            {"type": "control_request", "request_id": "usage",
+             "request": {"subtype": "get_usage", "skip_behaviors": True}},
+        )
+        payload = "".join(json.dumps(request) + "\n" for request in requests).encode()
+        try:
+            code, stdout, _ = await self._run(
+                "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+                "--verbose", "--safe-mode", "--restricted", "--no-session-persistence",
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                input_data=payload, timeout=15,
+            )
+        except ClaudeCodeError:
+            return unavailable
+        if code:
+            return unavailable
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("type") != "control_response":
+                continue
+            response = event.get("response")
+            if (not isinstance(response, dict) or response.get("request_id") != "usage"
+                    or response.get("subtype") != "success"):
+                continue
+            result = response.get("response")
+            usage = result.get("rate_limits") if isinstance(result, dict) else None
+            rows = usage.get("limits") if isinstance(usage, dict) else None
+            if not isinstance(rows, list):
+                return unavailable
+            windows = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                used = row.get("percent")
+                kind = row.get("kind")
+                if type(used) not in (int, float) or not 0 <= used <= 100 or not isinstance(kind, str):
+                    continue
+                label = {"session": "5-hour", "weekly_all": "Weekly"}.get(kind, "Weekly" if row.get("group") == "weekly" else "Usage")
+                scope = row.get("scope")
+                scoped_name = None
+                if isinstance(scope, dict):
+                    for item in (scope.get("model"), scope.get("surface")):
+                        if isinstance(item, dict) and isinstance(item.get("display_name"), str):
+                            scoped_name = item["display_name"].strip()[:80]
+                            if scoped_name:
+                                break
+                reset = row.get("resets_at")
+                try:
+                    when = datetime.fromisoformat(reset.replace("Z", "+00:00"))
+                    resets_at = int(when.timestamp()) if when.tzinfo is not None else None
+                except (AttributeError, ValueError, OverflowError, OSError):
+                    resets_at = None
+                windows.append({"label": label + (" · " + scoped_name if scoped_name else ""),
+                                "used_percent": used, "resets_at": resets_at})
+            if windows:
+                return {"state": "available", "windows": windows}
+        return unavailable
+
     async def logout(self) -> None:
         await self.cancel_login()
         code, _stdout, stderr = await self._run("auth", "logout", timeout=30)
         if code != 0:
             raise ClaudeCodeError((stderr.strip() or "Claude Code sign-out failed")[:300])
+        async with self.usage_lock:
+            self.usage_cache = None
 
     async def start_login(self) -> dict:
         async with self.login_lock:
@@ -103,6 +184,8 @@ class ClaudeCodeBridge:
             if process.returncode != 0:
                 raise ClaudeCodeError((stdout.decode(errors="replace").strip() or
                                        "Claude Code rejected the authorization code")[-500:])
+            async with self.usage_lock:
+                self.usage_cache = None
             return await self.account()
 
     async def cancel_login(self) -> None:
