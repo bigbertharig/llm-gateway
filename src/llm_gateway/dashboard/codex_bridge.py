@@ -14,6 +14,7 @@ import re
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 
 from . import dashboard_mcp_servers
 
@@ -114,6 +115,7 @@ class CodexBridge:
         self._skip_pending_clear: set[str] = set()
         self.status_subscribers: dict[str, set[asyncio.Queue]] = {}
         self.rate_limits: dict = {}
+        self.rate_limits_read_at = float('-inf')
         self.approvals: dict[str, dict] = {}
         self.login_event: dict | None = None
         self.account_state: dict | None = None
@@ -313,6 +315,8 @@ class CodexBridge:
                 if method == "account/login/completed":
                     self.login_event = params
                     self.account_state = None
+                    self.rate_limits.clear()
+                    self.rate_limits_read_at = float("-inf")
                 if method == "account/rateLimits/updated":
                     update = params.get("rateLimits") or {}
                     if isinstance(update, dict):
@@ -410,19 +414,32 @@ class CodexBridge:
                               "auth_method": account_type,
                               "email": account.get("email"), "plan": account.get("planType")}
         if account_type == "chatgpt":
-            try:
-                limits = await self._call("account/rateLimits/read", {})
-                snapshot = limits.get("rateLimits") or {}
-                if isinstance(snapshot, dict):
-                    self.rate_limits = snapshot
-            except CodexBridgeError:
-                # Older app-server versions may not expose rate-limit reads.
-                pass
-        return {**self.account_state, "login": self.login_event}
+            await self.read_rate_limits()
+        return {**(self.account_state or {}), "login": self.login_event}
+
+    async def read_rate_limits(self) -> dict:
+        """Read the subscription windows, with a short cache for dashboard polls."""
+        account = self.account_state
+        if not account or account.get("auth_method") != "chatgpt":
+            return {}
+        if monotonic() - self.rate_limits_read_at < 15:
+            return self.rate_limits
+        try:
+            response = await self._call("account/rateLimits/read", {})
+        except CodexBridgeError:
+            return {}
+        snapshot = response.get("rateLimits")
+        if self.account_state is not account or not isinstance(snapshot, dict):
+            return {}
+        self.rate_limits = snapshot
+        self.rate_limits_read_at = monotonic()
+        return snapshot
 
     async def start_login(self) -> dict:
         self.login_event = None
         self.account_state = None
+        self.rate_limits.clear()
+        self.rate_limits_read_at = float("-inf")
         result = await self._call("account/login/start", {"type": "chatgptDeviceCode"})
         return {"login_id": result.get("loginId"),
                 "verification_url": result.get("verificationUrl"),
@@ -434,12 +451,16 @@ class CodexBridge:
             raise CodexBridgeError("OpenAI API key must be one nonempty line")
         self.login_event = None
         self.account_state = None
+        self.rate_limits.clear()
+        self.rate_limits_read_at = float("-inf")
         await self._call("account/login/start", {"type": "apiKey", "apiKey": api_key})
         return await self.account()
 
     async def logout(self) -> None:
         await self._call("account/logout")
         self.account_state = None
+        self.rate_limits.clear()
+        self.rate_limits_read_at = float("-inf")
 
     async def delete_thread(self, thread_id: str) -> None:
         await self._call("thread/delete", {"threadId": thread_id})

@@ -224,6 +224,9 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     assert operation("GET", "/mobile/api/benchmarks") == (
         "observe", "/dashboard/api/benchmarks")
     assert operation("GET", "/mobile/api/fleet") == ("observe", "/dashboard/api/fleet")
+    assert operation("GET", "/mobile/api/chat/codex/status") == (
+        "observe", "/dashboard/api/chat/codex/status")
+    assert operation("POST", "/mobile/api/chat/codex/status") is None
     assert operation("POST", "/mobile/api/fleet/swarms") == ("rig-control", "/dashboard/api/fleet/swarms")
     assert operation("POST", "/mobile/api/models/activate") == (
         "model-control", "/dashboard/api/models/activate")

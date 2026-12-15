@@ -139,7 +139,10 @@ async function refresh(now) {
       if (refreshTab === "models" && due("models")) { renderModels(await api("models")); last.models = Date.now(); }
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
       if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
-      if (refreshTab === "cloud" && due("cloud")) { await loadCloud(); last.cloud = Date.now(); }
+      if (refreshTab === "cloud" && due("cloud")) {
+        await Promise.all([loadCloud(), loadCodexSubscriptionLimits()]);
+        last.cloud = Date.now();
+      }
       if ((refreshTab === "chat" || refreshTab === "coding") && due(refreshTab) && !chatBusy) {
         await Promise.all([loadChat(), loadUploads()]);
         if (refreshTab === "coding" && tab === refreshTab) await loadCodingWorkspace();

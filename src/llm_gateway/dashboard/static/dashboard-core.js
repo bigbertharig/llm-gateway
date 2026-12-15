@@ -222,6 +222,46 @@ function renderOpenRouterModels() {
   }
   table.append(body); target.replaceChildren(table);
 }
+async function loadCodexSubscriptionLimits() {
+  const target = $("#codex-subscription-limits");
+  try {
+    const status = await api("chat/codex/status");
+    if (!status.windows.length) {
+      target.textContent = status.state === "disconnected"
+        ? "Connect a Codex subscription in local Settings to see its limits."
+        : "Codex usage limits are currently unavailable.";
+      return;
+    }
+    const resetClock = new Intl.DateTimeFormat(undefined, {
+      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      timeZoneName: "short",
+    });
+    const percent = new Intl.NumberFormat(undefined, {style: "percent", maximumFractionDigits: 1});
+    const table = document.createElement("table");
+    const heading = table.createTHead().insertRow();
+    for (const label of ["Limit", "Remaining", "Resets"]) {
+      const cell = document.createElement("th");
+      cell.scope = "col"; cell.textContent = label;
+      heading.append(cell);
+    }
+    const rows = table.createTBody();
+    for (const window of status.windows) {
+      const duration = window.window_minutes;
+      let label = window.name === "primary" ? "Primary window" : "Secondary window";
+      if (duration === 300) label = "5-hour";
+      else if (duration === 10080) label = "Weekly";
+      else if (duration) label = duration % 60 === 0 ? (duration / 60) + "-hour" : duration + "-minute";
+      const reset = window.resets_at ? resetClock.format(new Date(window.resets_at * 1000)) : "Unknown";
+      const row = rows.insertRow();
+      for (const value of [label, percent.format((100 - window.used_percent) / 100), reset])
+        row.insertCell().textContent = value;
+    }
+    target.replaceChildren(table);
+  } catch (_) {
+    target.textContent = "Codex usage limits are currently unavailable.";
+  }
+}
+
 async function loadCloud() {
   const remote = dashboardSurface === "remote";
   $("#remote-provider-settings").hidden = !remote;

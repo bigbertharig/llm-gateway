@@ -1553,3 +1553,34 @@ def test_unchanged_turn_progress_does_not_invalidate_mobile_delta(tmp_path):
     time.sleep(0.005)
     store.set_turn_progress(pending, activity + [{'type': 'tool', 'name': 'search_files'}])
     assert store.get(cid)['last_turn']['updated_at'] != first
+
+
+def test_codex_status_reports_subscription_windows_without_account_details(monkeypatch, tmp_path):
+    from llm_gateway.dashboard.codex_bridge import CodexBridge
+
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    bridge = CodexBridge()
+    calls = []
+
+    async def call(method, params):
+        calls.append(method)
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "email": "owner@example.test"}}
+        assert method == "account/rateLimits/read"
+        return {"rateLimits": {
+            "primary": {"usedPercent": 23, "windowDurationMins": 300, "resetsAt": 1797314400},
+            "secondary": {"usedPercent": 41.5, "windowDurationMins": 10080, "resetsAt": 1797919200},
+            "credits": {"balance": "12"},
+        }}
+
+    bridge._call = call
+    app = FastAPI()
+    app.include_router(router(None, None, None, codex=bridge))
+    with TestClient(app) as client:
+        status = client.get("/dashboard/api/chat/codex/status")
+        assert status.json() == {"state": "available", "windows": [
+            {"name": "primary", "used_percent": 23, "window_minutes": 300, "resets_at": 1797314400},
+            {"name": "secondary", "used_percent": 41.5, "window_minutes": 10080, "resets_at": 1797919200},
+        ]}
+        assert client.get("/dashboard/api/chat/codex/status").json() == status.json()
+    assert calls == ["account/read", "account/rateLimits/read"]

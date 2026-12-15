@@ -1539,6 +1539,33 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             account = {"connected": False, "error": str(exc)}
         return {**account, "workspaces": workspaces}
 
+    @r.get("/codex/status")
+    async def codex_subscription_status():
+        try:
+            account = await codex.account()
+        except CodexBridgeError:
+            return {"state": "unavailable", "windows": []}
+        if account.get("auth_method") != "chatgpt":
+            return {"state": "disconnected", "windows": []}
+        windows = []
+        snapshot = await codex.read_rate_limits()
+        for name in ("primary", "secondary"):
+            window = snapshot.get(name)
+            if not isinstance(window, dict):
+                continue
+            used = window.get("usedPercent")
+            if type(used) not in (int, float) or not 0 <= used <= 100:
+                continue
+            duration = window.get("windowDurationMins")
+            reset = window.get("resetsAt")
+            windows.append({
+                "name": name,
+                "used_percent": used,
+                "window_minutes": duration if type(duration) is int and duration > 0 else None,
+                "resets_at": reset if type(reset) is int and 0 < reset <= 253402300799 else None,
+            })
+        return {"state": "available" if windows else "unavailable", "windows": windows}
+
     @r.get("/codex/models")
     async def codex_models(auth: str = "subscription"):
         try:
