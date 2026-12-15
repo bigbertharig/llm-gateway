@@ -95,14 +95,15 @@ let last = {};
 const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
   hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
 }).format(new Date(stamp));
-function showRigConnection(title, message) {
-  const panel = $("#rig-connection");
+function showRigConnection(title, message, connected = false) {
   $("#rig-connection-title").textContent = title;
   $("#rig-connection-message").textContent = message;
-  $("#rig-connection-setup").hidden = rigConfigured;
-  $("#rig-connection-troubleshooting").hidden = !rigConfigured;
-  panel.hidden = false;
-  $("#rig-content").hidden = true;
+  $("#rig-connection-troubleshooting").hidden = connected || !rigConfigured;
+  if (!connected && !rigConfigured && !$("#rig-connection-setup").dataset.initialized) {
+    $("#rig-connection-setup").open = true;
+    $("#rig-connection-setup").dataset.initialized = "true";
+  }
+  $("#rig-content").hidden = !connected;
 }
 async function refreshRig() {
   const fleet = await api("fleet");
@@ -113,8 +114,7 @@ async function refreshRig() {
     return false;
   }
   renderRig(fleet.primary_rig);
-  $("#rig-connection").hidden = true;
-  $("#rig-content").hidden = false;
+  showRigConnection("Orchestration connected", "Fleet is receiving rig status.", true);
   return true;
 }
 let refreshInFlight = null;

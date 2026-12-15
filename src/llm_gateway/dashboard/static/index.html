@@ -24,6 +24,19 @@
 </nav>
 <main>
   <section id="tab-rig">
+    <section id="rig-connection" class="setup-panel">
+      <h2 id="rig-connection-title">Fleet setup</h2>
+      <p id="rig-connection-message" class="setup-status" role="status"></p>
+      <details id="rig-connection-setup">
+        <summary>Install instructions</summary>
+        <ol>
+          <li><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration</a> on the rig and start its controller.</li>
+          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models">Connect it to Gateway</a> as the primary rig, then refresh Fleet.</li>
+          <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Enroll workers or add another rig or Gateway</a> when you need them.</li>
+        </ol>
+      </details>
+      <p id="rig-connection-troubleshooting" class="setup-status" hidden>Check the control service and run <code>rig observe</code> on the GPU host.</p>
+    </section>
     <section class="rig-panel">
       <h2>Gateways</h2>
       <p class="line">Each Gateway keeps its own cloud logins, conversations and workspaces.</p>
@@ -41,19 +54,7 @@
         <label>Swarm name <input name="name" required maxlength="64"></label>
         <button class="act" type="submit">Create swarm</button>
       </form>
-      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup">Set up rig monitoring, peers and CPU workers</a></p>
     </section>
-    <div id="rig-connection" class="rig-panel" role="status" hidden>
-      <h2 id="rig-connection-title">Connect Orchestration</h2>
-      <p id="rig-connection-message"></p>
-      <ol id="rig-connection-setup">
-        <li>Start Orchestration with <code>rig-control serve</code> on the control host.</li>
-        <li>Set Gateway's profile to <code>integrated</code>. Configure <code>ORCHESTRATION_URL</code>, the private control token, the matching node ID, and <code>GATEWAY_RUNTIME_NODES</code> in the service environment.</li>
-        <li>Restart Gateway after a configuration change. Use Refresh to check the connection again.</li>
-      </ol>
-      <p id="rig-connection-troubleshooting" hidden>Check the control service and run <code>rig observe</code> on the GPU host. Use Refresh after resolving the reported issue.</p>
-      <p><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/GETTING_STARTED.md#connect-local-models" target="_blank" rel="noopener noreferrer">Connect Gateway to Orchestration</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md" target="_blank" rel="noopener noreferrer">Install Orchestration for rig controls</a></p>
-    </div>
     <div id="rig-content">
       <div id="rig-summary" class="rig-overview"></div>
       <div id="rig-health" class="rig-health"></div>
@@ -88,52 +89,79 @@
   </section>
 
   <section id="tab-models" hidden>
-    <div id="model-summary" class="rig-overview"></div>
-    <section id="model-connection" class="rig-panel model-connection"></section>
-    <h2>Starter models</h2>
-    <p class="line">Download a model to this Gateway and start it on the CPU. When it is ready, select it in Chat or Coding.</p>
-    <p id="starter-runtime-help" class="line" hidden><a href="https://github.com/ggml-org/llama.cpp/releases">Install llama-server</a>, put it on the Gateway service PATH or set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
-    <div id="model-starters" class="model-starters"></div>
-    <p><a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">Install Orchestration for GPU placement and managed model profiles</a></p>
-    <details class="rig-details">
-      <summary>Five model families for rig testing</summary>
-      <p class="line">These options come from our rig benchmark catalog. Use Orchestration?s fit check before loading. The download sizes cover model files only. For a sharded model, download every shard.</p>
-      <div class="scroll"><table>
-        <thead><tr><th scope="col">Model</th><th scope="col">Quantization</th><th scope="col">Download</th><th scope="col">Test</th></tr></thead>
-        <tbody>
-          <tr><td><a href="https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/blob/8ad02b786ab81e33d465e1c80562640c55ab2877/MiniCPM5-2B-Q4_K_M.gguf">MiniCPM5 2B</a></td><td>Q4_K_M</td><td>1.56 GB</td><td>Small-model smoke test</td></tr>
-          <tr><td><a href="https://huggingface.co/unsloth/Ministral-3-8B-Instruct-2512-GGUF/blob/3731507ec3e867db16d620f73e14d689125758f4/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf">Ministral 3 8B</a></td><td>Q4_K_M</td><td>5.20 GB</td><td>Single-card baseline</td></tr>
-          <tr><td><a href="https://huggingface.co/unsloth/phi-4-GGUF/blob/5110b7771e8166d5530e73346a15aea096a8cb99/phi-4-Q4_K_M.gguf">Phi-4 14B</a></td><td>Q4_K_M</td><td>8.89 GB</td><td>First split across smaller cards</td></tr>
-          <tr><td><a href="https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/tree/3491e7cd686ae33d406931faf76db98fc6cb9c06">Qwen4 35B-A3B</a></td><td>Q4_K_M</td><td>32.90 GB, 3 shards</td><td>Single 3090 versus heterogeneous placement</td></tr>
-          <tr><td><a href="https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/blob/34841e360524d421c564cc3ed247aa04a865473b/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-Q3_K_XL.gguf">Nemotron 3.5 Bolt 74B-A9B</a></td><td>UD-Q3_K_XL</td><td>39.03 GB</td><td>Large split and context headroom</td></tr>
-        </tbody>
-      </table></div>
-    </details>
-    <div class="rig-heading"><h2>Installed and published models</h2><span class="line">Live Orchestration snapshot</span></div>
-    <p class="line">Best run per test: a limit-50 run (V) over a smoke run (S), then the newest. uN marks unreadable answers. Speed is the latest imported runtime characterization.</p>
-    <div class="scroll" id="models"></div>
+    <section id="model-connection" class="setup-panel">
+      <h2 id="model-connection-title">Models setup</h2>
+      <p id="model-connection-message" class="setup-status" role="status"></p>
+      <details id="model-install-instructions">
+        <summary>Install instructions</summary>
+        <ul>
+          <li>Choose <b>Install</b> on a Gateway CPU model to download and activate it for Chat and Coding. Gateway can install llama-server on supported hosts.</li>
+          <li>For a rig model, open its publisher files from the table, download every required shard and <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/docs/NEW_GPU_RIG.md">register the model in Orchestration</a>.</li>
+        </ul>
+      </details>
+      <p id="starter-runtime-help" class="setup-status" hidden><a href="https://github.com/ggml-org/llama.cpp/releases">Install llama-server</a>, set <code>GATEWAY_LLAMA_SERVER</code> to its executable path, and restart Gateway.</p>
+    </section>
+    <section class="directory-panel">
+      <div class="directory-heading">
+        <h2>Models</h2>
+        <p id="model-evidence-legend" class="line" hidden>S means smoke, V means validated, and uN counts unreadable answers. Speed comes from the latest recorded runtime test.</p>
+      </div>
+      <div class="scroll" id="models" tabindex="0" aria-label="Models table"></div>
+    </section>
   </section>
 
   <section id="tab-benchmarks" hidden>
-    <p class="line">This tab is usable without a Benchmarking checkout. Gateway explains the evidence state; when connected, Orchestration supplies its last validated local snapshot. Benchmarking is an optional producer of newer test evidence.</p>
+    <section class="setup-panel">
+      <h2>Benchmarking setup</h2>
+      <p id="benchmark-connection" class="setup-status" role="status"></p>
+      <details id="benchmark-install-instructions">
+        <summary>Install instructions</summary>
+        <ol>
+          <li><a href="https://github.com/bigbertharig/benchmarking">Install Benchmarking</a> on the machine that runs your evaluations.</li>
+          <li>Run a suite, publish the evidence, then <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">import it through Orchestration</a> and refresh this tab.</li>
+        </ol>
+      </details>
+    </section>
     <div id="benchmark-summary" class="rig-overview"></div>
-    <section id="benchmark-connection" class="rig-panel model-connection"></section>
-    <p><a href="https://github.com/bigbertharig/benchmarking" target="_blank" rel="noopener noreferrer">Install Benchmarking to run tests and publish evidence</a> · <a href="https://github.com/bigbertharig/llm_orchestration/blob/main/shared/model_library/MODEL_LIBRARY_SYNC.md">Import results through Orchestration</a></p>
-    <h2>Model evidence</h2><div class="scroll" id="benchmark-evidence"></div>
+    <section class="directory-panel">
+      <div class="directory-heading"><h2>Model evidence</h2></div>
+      <div class="scroll" id="benchmark-evidence" tabindex="0" aria-label="Benchmark evidence table"></div>
+    </section>
   </section>
 
   <section id="tab-upload" hidden>
-    <h2>Upload files</h2>
-    <p class="line">Files are admitted through a single sanitized inbox. The dashboard stores generated IDs, verifies type, size, UTF-8/PDF structure, and SHA-256, and never accepts a destination path from the browser.</p>
-    <div class="chat-attach-row">
-      <button class="act" id="upload-choose" type="button">Choose files</button>
-      <input id="upload-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.html,.xml,.py,.js,.ts,.css,.log" multiple hidden>
-      <span id="upload-status" class="line">Up to 3 files, 8 MiB each.</span>
-    </div>
-    <div id="upload-list" class="scroll"></div>
+    <section class="setup-panel">
+      <h2>Upload setup</h2>
+      <p class="setup-status">Upload saves a document to this Gateway’s inbox. You can reuse it in multiple conversations.</p>
+      <details open>
+        <summary>Install instructions and how to use Upload</summary>
+        <ol>
+          <li>Gateway includes the inbox. Pick a PDF, text file, code file, or log with <b>Choose files</b>.</li>
+          <li>In Chat or Coding, pick it from <b>Choose uploaded file</b>, then select <b>Attach uploaded</b>. Send your message to share the attachment with the selected model.</li>
+          <li>For screenshots, select Codex and use <b>Attach images</b> in the composer.</li>
+        </ol>
+        <p>For remote uploads, enable transfer permissions in the <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/REMOTE_INGRESS.md">Gateway access profile</a>.</p>
+      </details>
+    </section>
+    <section class="directory-panel upload-inbox">
+      <div class="directory-heading"><h2>Uploaded files</h2></div>
+      <div class="chat-attach-row">
+        <button class="act" id="upload-choose" type="button">Choose files</button>
+        <input id="upload-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.html,.xml,.py,.js,.ts,.css,.log" multiple hidden>
+        <span id="upload-status" class="line">Up to 3 files, 8 MiB each.</span>
+      </div>
+      <div id="upload-list" class="scroll"></div>
+    </section>
   </section>
 
   <section id="tab-cloud" hidden>
+    <details class="setup-panel setup-compact">
+      <summary>Settings setup · Install instructions</summary>
+      <ol>
+        <li>Use the local Gateway dashboard to <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/CLOUD_CONNECTORS.md">connect cloud accounts or API keys</a>.</li>
+        <li>Refresh Settings to check provider availability and subscription limits.</li>
+      </ol>
+    </details>
     <section id="remote-provider-settings" class="rig-panel" hidden>
       <h2>Cloud accounts on this Gateway</h2>
       <p class="line">To connect accounts or change credentials, open this Gateway’s local Settings page.</p>
@@ -237,6 +265,13 @@
   </section>
 
   <section id="tab-chat" hidden>
+    <details class="setup-panel setup-compact">
+      <summary>Chat setup · Install instructions</summary>
+      <ol>
+        <li>Install a CPU model from Models, or connect a cloud provider in local Settings.</li>
+        <li>Return to Chat, select the model, and start a conversation.</li>
+      </ol>
+    </details>
     <div class="chat-layout" id="chat-shell">
       <aside class="chat-sidebar">
         <label>Model <select id="chat-model" aria-label="Chat model"></select></label>
@@ -329,7 +364,14 @@
   </section>
 
   <section id="tab-coding" hidden>
-    <p class="line">Starter models answer coding questions locally. <a href="https://github.com/bigbertharig/llm-harness">Install Harness for local coding agents and tools</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">configure the Harness connection</a>.</p>
+    <details class="setup-panel setup-compact">
+      <summary>Coding setup · Install instructions</summary>
+      <ol>
+        <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/DESKTOP_ACCESS.md#local-windows-cloud-settings">Add a workspace</a> to Gateway’s allowlist and select it for Coding.</li>
+        <li>Select a local model or a connected cloud provider.</li>
+        <li><a href="https://github.com/bigbertharig/llm-harness">Install Harness</a> and <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/STANDALONE.md#optional-harness-run-connection">connect it to Gateway</a> for local agents and tools.</li>
+      </ol>
+    </details>
     <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
       <span id="coding-window-title" hidden>Coding workspace</span>
       <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">

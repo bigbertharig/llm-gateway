@@ -242,3 +242,33 @@ showChatComposer("coding", "");
 assert.equal($("#chat-input").value, "unfinished new coding conversation");
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_model_table_keeps_catalog_statuses_and_offers_missing_models():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    model_code = (static / "dashboard-models.js").read_text(encoding="utf-8")
+    script = "const assert = require('node:assert/strict');\n" + model_code + """
+const esc = String;
+const hasDashboardPermission = () => true;
+const catalog = [
+  {model: "phi-4:14b", status: "active", scores: {ifeval: {score: 0.9}}},
+  {model: "minicpm5:2b", status: "candidate"},
+];
+const starters = [
+  {id: "tiny", model: "Tiny", repository: "Qwen/Tiny", revision: "pinned", gguf_file: "tiny.gguf"},
+  {id: "small", model: "Small", repository: "Qwen/Small", revision: "pinned", gguf_file: "small.gguf"},
+];
+const library = {installed: ["small"], runtime_available: true};
+const rows = modelRows({models: catalog, starters, starter_library: library});
+const byName = new Map(rows.map(row => [row.model, row]));
+assert.equal(rows.filter(row => row.model === "phi-4:14b").length, 1);
+assert.equal(byName.get("phi-4:14b").scores.ifeval.score, 0.9);
+assert.equal(byName.get("minicpm5:2b").status, "candidate");
+assert.match(modelStatus(byName.get("Tiny"), library), /data-starter-activate="tiny".*>Install/);
+assert.match(modelStatus(byName.get("Small"), library), /Installed.*Activate/);
+assert.match(modelStatus(byName.get("qwen4:35b-a3b"), library), /href="https:.*>Install/);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
