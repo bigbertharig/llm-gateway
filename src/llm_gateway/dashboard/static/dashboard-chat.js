@@ -1188,7 +1188,7 @@ function renderSavedConversationList(mode) {
     <button type="button" class="chat-conversation" data-chat-id="${esc(c.id)}" aria-current="${c.id === chatId}">
       ${esc(conversationName(c))}<small>${esc(c.model)}${chatPlacement(c) ? " · hot · GPU " + esc(chatPlacement(c).gpu_ids.join(", ")) : c.model.startsWith("shared-") ? " · cold" : ""} · ${esc(c.updated_at)}${c.last_turn_state && c.last_turn_state !== "completed" ? " · " + esc(c.last_turn_state) : ""}</small>
     </button>
-    ${canRename ? `<button type="button" class="chat-rename" data-rename-chat-id="${esc(c.id)}"
+    ${canRename && Object.hasOwn(c, "display_name") ? `<button type="button" class="chat-rename" data-rename-chat-id="${esc(c.id)}"
       title="Rename conversation" aria-label="Rename ${esc(conversationName(c))}">✎</button>` : ""}
     </div>`).join("") || '<div class="line">No conversations yet.</div>';
   list.querySelectorAll("[data-chat-id]").forEach((b) => b.onclick = () => openSavedChat(b.dataset.chatId));
