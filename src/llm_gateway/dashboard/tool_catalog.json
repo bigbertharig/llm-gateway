@@ -1,5 +1,5 @@
 {
-  "imported_at": "2026-12-14T04:34:12+00:00",
+  "imported_at": "2026-12-15T19:54:27+00:00",
   "schema_version": 1,
   "servers": {
     "gateway_reset": {
@@ -1269,7 +1269,7 @@
     "private_control": {
       "family": "internal",
       "origin": "internal",
-      "purpose": "SSH commands to other trusted 10.0.0.0/24 hosts in Full mode",
+      "purpose": "SSH commands to other trusted local hosts in Full mode",
       "source_bundle": "internal",
       "tools": [
         {
@@ -2404,6 +2404,6 @@
       ]
     }
   },
-  "source_sha256": "394d35848b54fb05b0f4200b267150b3e00ef9d6b0d7fe2f0f8233c3b6e98c04",
+  "source_sha256": "83ff80676af01e8552ce2ff498bf8592a1781904ee5a8150a699204882757fb1",
   "tool_contract_schema": "harness-tool-contract/1"
 }
