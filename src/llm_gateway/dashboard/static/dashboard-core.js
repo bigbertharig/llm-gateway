@@ -223,6 +223,31 @@ function renderOpenRouterModels() {
   table.append(body); target.replaceChildren(table);
 }
 async function loadCloud() {
+  const remote = dashboardSurface === "remote";
+  $("#remote-provider-settings").hidden = !remote;
+  $("#cloud-key-info").hidden = remote;
+  $("#cloud-provider-forms").hidden = remote;
+  if (remote) {
+    const target = $("#remote-provider-status");
+    try {
+      const options = await api("chat/options");
+      const providers = [
+        ["Codex (Subscription)", options.codex_subscription_available],
+        ["Codex (API)", options.codex_api_available],
+        ["Claude (Subscription)", options.claude_code_available],
+        ["Claude (API)", options.claude_api_available],
+        ["OpenRouter", options.cloud_models?.length > 0],
+      ];
+      target.replaceChildren(...providers.map(([name, ready]) => {
+        const item = document.createElement("li");
+        item.textContent = name + " · " + (ready ? "Available" : "Unavailable");
+        return item;
+      }));
+    } catch (error) {
+      target.textContent = "Could not load provider availability: " + error.message;
+    }
+    return;
+  }
   try {
     cloudSettings = await cloudRequest("settings");
     const openrouter = cloudSettings.openrouter, claude = cloudSettings.claude;

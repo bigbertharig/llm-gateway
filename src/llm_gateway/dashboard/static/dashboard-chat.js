@@ -881,9 +881,25 @@ async function addChatImages(files) {
   renderPendingChatImages();
 }
 function saveChatTabs() { try { localStorage.setItem("dash-chat-tabs", JSON.stringify(openChatTabs)); } catch (e) {} }
+let chatComposerKey = null;
+function saveChatComposer() {
+  if (chatComposerKey === null) return;
+  chatDrafts.set(chatComposerKey, $("#chat-input").value);
+  chatImageDrafts.set(chatComposerKey, [...chatImages]);
+  chatFileDrafts.set(chatComposerKey, [...chatFiles]);
+}
+function showChatComposer(mode, id) {
+  const key = id || "new:" + mode;
+  if (key === chatComposerKey) return;
+  saveChatComposer();
+  chatComposerKey = key;
+  $("#chat-input").value = chatDrafts.get(key) ?? "";
+  chatImages = [...(chatImageDrafts.get(key) || [])];
+  chatFiles = [...(chatFileDrafts.get(key) || [])];
+  chatImageWarning = "";
+}
 function showChatModeLoading(mode) {
-  chatImages = []; chatFiles = []; chatImageWarning = "";
-  $("#chat-input").value = "";
+  showChatComposer(mode, chatId);
   $("#chat-title").textContent = "Loading " + (mode === "coding" ? "coding" : "chat") + " conversation...";
   $("#chat-conversations").textContent = "Loading " + (mode === "coding" ? "Coding" : "Chat") + " conversations...";
   $("#chat-tabs").replaceChildren();
@@ -895,13 +911,10 @@ function showChatModeLoading(mode) {
   $("#chat-status").textContent = "Refreshing the selected " + mode + " conversation.";
   syncChatLive(); renderPendingChatImages();
 }
-function clearChatView({preserveComposer = false} = {}) {
+function clearChatView() {
+  showChatComposer(tab === "coding" ? "coding" : "chat", "");
   chatId = ""; displayedChatId = ""; chatBoundModel = ""; activeChatWorkspace = null;
   currentChatSnapshot = null;
-  if (!preserveComposer) {
-    chatImages = []; chatFiles = []; chatImageWarning = "";
-    $("#chat-input").value = "";
-  }
   chatBusy = false;
   $("#chat-title").textContent = "New conversation";
   $("#chat-placement").hidden = true;
@@ -1077,11 +1090,12 @@ function selectSavedChatModel(model) {
   select.value = model;
 }
 async function loadChat() {
-  const mode = tab === "coding" ? "coding" : "chat";
+  if (tab !== "chat" && tab !== "coding") return;
+  const mode = tab;
   const listOpening = ++chatListOpening;
   const openingAtStart = chatOpening;
   const [opts, saved] = await Promise.all([api("chat/options"), api("chat/conversations")]);
-  if (listOpening !== chatListOpening || mode !== (tab === "coding" ? "coding" : "chat")) return;
+  if (listOpening !== chatListOpening || mode !== tab) return;
   const choices = [...(opts.models || []), ...(opts.starter_models || []), ...(mode === "chat" ? opts.local_endpoint_models || [] : [])];
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
@@ -1145,8 +1159,7 @@ async function loadChat() {
   else if (!current && openingAtStart === chatOpening) {
     // Polling an already-empty/new chat updates capacity and navigation only.
     // It must not clear a draft or attachments while the user is composing.
-    const preserveComposer = !displayedChatId && !currentChatSnapshot;
-    clearChatView({preserveComposer});
+    clearChatView();
     updateChatSwitchUI();
   }
 }
@@ -1211,11 +1224,8 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   const transcript = $("#chat-messages");
   const distanceFromBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
   if (chatId !== id) showChatCommandOutput("");
-  if (!refreshingDisplayedChat && chatId) {
-    chatDrafts.set(chatId, $("#chat-input").value);
-    chatImageDrafts.set(chatId, chatImages);
-    chatFileDrafts.set(chatId, chatFiles);
-  }
+  showChatComposer(expectedMode, id);
+  if (!refreshingDisplayedChat) renderPendingChatImages();
   if (!sameChat) {
     const live = $("#chat-live"); transcript.replaceChildren(live);
     $("#chat-agent-events").replaceChildren(); $("#chat-agent-events").hidden = true;
@@ -1223,23 +1233,21 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     $("#chat-command-output").hidden = true;
     $("#chat-title").textContent = "Opening conversation...";
     $("#chat-status").textContent = "Loading the selected conversation.";
-    $("#chat-input").value = ""; $("#chat-send").disabled = true;
+    $("#chat-send").disabled = true;
     displayedChatId = "";
     syncChatLive();
   }
   const pendingModel = preserveSelection && sameChat ? $("#chat-model").value : "";
   const c = await api("chat/conversations/" + encodeURIComponent(id));
-  if (opening !== chatOpening || expectedMode !== (tab === "coding" ? "coding" : "chat") ||
+  if (opening !== chatOpening || expectedMode !== tab ||
       (c.mode || "chat") !== expectedMode) return;
   currentChatSnapshot = c;
   chatNoSelection = false;
   chatId = c.id;
   syncChatTabSelection();
-  if (!refreshingDisplayedChat) {
-    chatImages = chatImageDrafts.get(id) || [];
-    chatFiles = chatFileDrafts.get(id) || [];
-    $("#chat-input").value = chatDrafts.get(id) ??
-      (c.provider === "local" && ["failed", "interrupted"].includes(c.last_turn?.state) ? c.last_turn.prompt : "");
+  if (!refreshingDisplayedChat && !chatDrafts.has(id) && !$("#chat-input").value &&
+      c.provider === "local" && ["failed", "interrupted"].includes(c.last_turn?.state)) {
+    $("#chat-input").value = c.last_turn.prompt;
   }
   if (!openChatTabs.includes(id)) { openChatTabs.push(id); saveChatTabs(); }
   chatBoundModel = c.model;
@@ -1764,6 +1772,10 @@ $("#chat-form").onsubmit = async (event) => {
       const c = await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
           cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
       if (cloud && dashboardSurface === "local") await saveCodexSettings(c.id);
+      chatDrafts.delete("new:" + c.mode);
+      chatImageDrafts.delete("new:" + c.mode);
+      chatFileDrafts.delete("new:" + c.mode);
+      chatComposerKey = c.id;
       chatId = c.id;
       chatBoundModel = c.model;
       try { localStorage.setItem("dash-chat-id-" + c.mode, c.id); } catch (e) { /* private window */ }

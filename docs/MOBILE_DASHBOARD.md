@@ -79,7 +79,7 @@ retested in this change.
   deletion. Every operation still has a named mapping and permission;
   `MOBILE_PERMISSIONS` can reduce the default without changing the LAN surface.
 
-Cloud credential enrollment and dashboard security configuration remain local-only.
+The Settings tab shows provider availability. Use the local dashboard to enroll cloud credentials or change dashboard security configuration.
 The CPU fleet scheduler does not yet have a complete dashboard view. Ordinary Codex approvals use
 the gateway's existing live app-server bridge; after a gateway restart a pending
 approval cannot be answered after the app-server exits: the bridge clears the

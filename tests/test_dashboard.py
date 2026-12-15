@@ -89,12 +89,12 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert 'name === "coding" ? "Start new coding conversation" : "Start new chat"' in source
     # Transcript/capacity polling must not replace an in-progress composer draft.
     assert "const refreshingDisplayedChat = sameChat && displayedChatId === id" in source
-    assert "clearChatView({preserveComposer})" in source
+    assert "clearChatView()" in source
     assert "chatListOpening" in source
     assert "showChatModeLoading" in source and '$("#chat-tabs").replaceChildren()' in source
     assert 'transcript.replaceChildren(live)' in source
     assert '$("#chat-title").textContent = "Opening conversation..."' in source
-    assert 'expectedMode !== (tab === "coding" ? "coding" : "chat")' in source
+    assert "expectedMode !== tab" in source
     assert '(c.mode || "chat") !== expectedMode' in source
     assert "refreshQueued" in source and "Promise.resolve().then(() => refresh(rerunNow))" in source
     assert "due(refreshTab)" in source and "last[refreshTab] = Date.now()" in source
@@ -187,3 +187,58 @@ console.log(JSON.stringify({desktopOrder}));
 """
     result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
     assert json.loads(result.stdout) == {"desktopOrder": ["progress-1", "tool-1"]}
+
+
+def test_composer_survives_navigation_and_keeps_mode_drafts_separate():
+    from pathlib import Path
+    import subprocess
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    app = (static / "dashboard-app.js").read_text(encoding="utf-8")
+    composer = chat[chat.index("let chatComposerKey"):chat.index("function showChatModeLoading")]
+    show = app[app.index("function show(name"):app.index('document.querySelectorAll("nav button").forEach((b) => b.onclick')]
+    script = """
+const assert = require("node:assert/strict");
+const chatDrafts = new Map(), chatImageDrafts = new Map(), chatFileDrafts = new Map();
+let chatImages = [], chatFiles = [], chatImageWarning = "";
+const elements = new Map();
+const $ = (selector) => {
+  if (!elements.has(selector)) elements.set(selector, {value: "", append() {}, prepend() {}});
+  return elements.get(selector);
+};
+const document = {querySelectorAll: () => [], body: {classList: {toggle() {}}}};
+const storage = new Map([["dash-chat-id-chat", "chat-a"], ["dash-chat-id-coding", ""]]);
+const localStorage = {getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value)};
+const dashboardTabs = new Set(["chat", "coding", "rig", "models", "cloud"]);
+const narrowChatLayout = {matches: false}, narrowCodingLayout = {matches: false};
+const showCodingSidebar = () => {}, refresh = () => {};
+let tab = "chat", shownTab = null, chatId = "", displayedChatId = "", chatBoundModel = "";
+let currentChatSnapshot = null, activeChatWorkspace = null, forceChatScrollBottom, chatNoSelection;
+let chatOpening = 0, chatListOpening = 0;
+""" + composer + show + """
+function showChatModeLoading(mode) { showChatComposer(mode, chatId); }
+show("chat", "none");
+$("#chat-input").value = "unfinished chat";
+chatImages.push({name: "diagram.png"});
+chatFiles.push({id: "notes"});
+const opening = chatOpening;
+show("rig", "none");
+assert.equal(chatOpening, opening + 1);
+show("chat", "none");
+assert.equal($("#chat-input").value, "unfinished chat");
+assert.equal(chatImages[0].name, "diagram.png");
+assert.equal(chatFiles[0].id, "notes");
+show("coding", "none");
+assert.equal($("#chat-input").value, "");
+$("#chat-input").value = "unfinished new coding conversation";
+show("models", "none");
+show("chat", "none");
+assert.equal($("#chat-input").value, "unfinished chat");
+show("coding", "none");
+assert.equal($("#chat-input").value, "unfinished new coding conversation");
+showChatComposer("coding", "coding-b");
+assert.equal($("#chat-input").value, "");
+showChatComposer("coding", "");
+assert.equal($("#chat-input").value, "unfinished new coding conversation");
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

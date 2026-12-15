@@ -2,7 +2,6 @@
 const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
 const rigConfigured = document.body?.dataset?.runtimeEnabled !== "false";
 if (dashboardSurface === "remote") {
-  dashboardTabs.delete("cloud");
   if (!hasDashboardPermission("transfer-read") && !hasDashboardPermission("transfer-write"))
     dashboardTabs.delete("upload");
   const access = $("#access-surface");
@@ -39,15 +38,13 @@ function show(name, navigation = "push") {
     if (location.pathname !== target)
       history[navigation === "replace" ? "replaceState" : "pushState"](null, "", target);
   }
-  if ((name === "coding" || name === "chat") && shownTab !== name) {
-    forceChatScrollBottom = true;
-    if ((shownTab === "chat" || shownTab === "coding") && chatId) {
-      chatDrafts.set(chatId, $("#chat-input").value);
-      chatImageDrafts.set(chatId, chatImages);
-      chatFileDrafts.set(chatId, chatFiles);
-    }
+  if (shownTab !== name && (shownTab === "chat" || shownTab === "coding")) {
+    saveChatComposer();
     chatOpening++;
     chatListOpening++;
+  }
+  if ((name === "coding" || name === "chat") && shownTab !== name) {
+    forceChatScrollBottom = true;
     currentChatSnapshot = null;
     chatBoundModel = "";
     activeChatWorkspace = null;

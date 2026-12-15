@@ -134,8 +134,13 @@
   </section>
 
   <section id="tab-cloud" hidden>
-    <p class="line">Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
-    <div class="cloud-grid">
+    <section id="remote-provider-settings" class="rig-panel" hidden>
+      <h2>Cloud accounts on this Gateway</h2>
+      <p class="line">To connect accounts or change credentials, open this Gateway’s local Settings page.</p>
+      <ul id="remote-provider-status" role="status"></ul>
+    </section>
+    <p id="cloud-key-info" class="line">Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
+    <div id="cloud-provider-forms" class="cloud-grid">
       <section class="cloud-card cloud-card-full">
         <h2>OpenRouter</h2>
         <form id="cloud-openrouter-form" class="cloud-form">
