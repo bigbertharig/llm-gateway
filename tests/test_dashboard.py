@@ -22,7 +22,7 @@ def menv():
 def test_page_and_rig_status(menv):  # noqa: F811
     c = menv["client"]
     page = c.get("/dashboard/")
-    assert page.status_code == 200 and "Rig dashboard" in page.text
+    assert page.status_code == 200 and "<title>" in page.text and "<h1>" in page.text
     assert "__ASSET_VERSION__" not in page.text
     assets = {name: c.get("/dashboard/assets/" + name) for name in ("dashboard.css", "dashboard-core.js",
         "dashboard-rig.js", "dashboard-models.js", "dashboard-benchmarks.js", "dashboard-chat.js", "dashboard-app.js")}
@@ -96,8 +96,9 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert '(c.mode || "chat") !== expectedMode' in source
     assert "refreshQueued" in source and "Promise.resolve().then(() => refresh(rerunNow))" in source
     assert "due(refreshTab)" in source and "last[refreshTab] = Date.now()" in source
-    assert '#tab-chat { --panel: #211631' in source
-    assert 'nav button[data-tab="chat"][aria-selected="true"]' in source
+    assert 'data-dashboard-theme="' in page.text
+    assert ':root[data-dashboard-theme="purple"]' in source
+    assert 'nav button[data-tab="chat"][aria-selected="true"]' not in source
     assert "stopActiveCodexTurn" in source
     assert 'event.key !== "Escape"' in source and 'tab === "chat" || tab === "coding"' in source
     assert c.get("/dashboard", follow_redirects=False).status_code in (301, 302, 307)

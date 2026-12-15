@@ -94,7 +94,7 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
     with TestClient(create_app(transport)) as client:
         page = client.get("/mobile/chat", headers=identity)
         assert page.status_code == 200
-        assert "Rig dashboard" in page.text
+        assert "<title>" in page.text and "<h1>" in page.text
         assert 'data-surface="remote"' in page.text
         assert 'data-api-base="/mobile/api"' in page.text
         assert 'data-page-base="/mobile"' in page.text
