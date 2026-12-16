@@ -39,7 +39,7 @@ from .coding_workspace import list_files, read_file, read_image, search_files, s
 from .transfers import selected_items
 from . import dashboard_mcp_servers, tool_runtime
 
-MAX_MESSAGE = 8000
+MAX_MESSAGE = 64_000
 MAX_IMAGES = 3
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024

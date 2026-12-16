@@ -212,6 +212,7 @@ const dashboardTabs = new Set(["chat", "coding", "rig", "models", "cloud"]);
 const narrowChatLayout = {matches: false}, narrowCodingLayout = {matches: false};
 const showCodingSidebar = () => {}, refresh = () => {}, watchCodexEvents = () => {};
 const saveChatScroll = () => {};
+const checkChatLength = () => true;
 let tab = "chat", shownTab = null, chatId = "", displayedChatId = "", chatBoundModel = "";
 let currentChatSnapshot = null, activeChatWorkspace = null, forceChatScrollBottom, chatNoSelection;
 let chatOpening = 0, chatListOpening = 0;
@@ -317,3 +318,74 @@ def test_direct_library_is_display_only_and_rejects_tampering(tmp_path, monkeypa
     with TestClient(create_app(Settings.from_env())) as client:
         result = client.get("/dashboard/api/models").json()
         assert result["models"] == [] and result["evidence_error"]
+
+
+def test_long_pastes_and_file_drops_in_shared_composer():
+    from pathlib import Path
+    import subprocess
+    from llm_gateway.dashboard.chat import MAX_MESSAGE
+    from llm_gateway.dashboard.routes import dashboard_html
+    for surface in ("local", "remote"):
+        page = dashboard_html(surface=surface)
+        assert f'data-message-limit="{MAX_MESSAGE}"' in page
+        assert "maxlength" not in page.split('<textarea id="chat-input"', 1)[1].split(">", 1)[0]
+    source = (Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text()
+    uploads = source[source.index("async function uploadDocuments"):source.index("function attachUploadedFile")]
+    events = source[source.index("const pendingChatAttachments"):source.index("function selectSavedChatModel")]
+    script = """
+const assert = require("node:assert/strict");
+const listeners = {}, elements = {};
+const document = {body:{dataset:{messageLimit:64000}},addEventListener:(name,cb)=>listeners[name]=cb};
+const $ = selector => elements[selector] ||= {addEventListener:(name,cb)=>listeners[name]=cb};
+let tab = "coding", chatComposerKey = "a", chatFiles = [], allowed = true, uploads = 0, imageCount = 0;
+const chatFileDrafts = new Map();
+const hasDashboardPermission = () => allowed;
+const toast = () => {}, loadUploads = async () => {}, renderPendingChatImages = () => {};
+const addChatImages = async files => imageCount += files.length;
+class FileReader { readAsDataURL() { this.result = "data:text/plain;base64,YQ=="; this.onload(); } }
+async function api(path, file) { assert.equal(path, "transfers"); uploads++; return {id:"1", name:file.name}; }
+""" + uploads + events + """
+(async () => {
+  const input = $("#chat-input");
+  const file = {name:"plan.md",size:12825,type:"text/markdown"};
+  const image = {name:"photo.png",size:10,type:"image/png"};
+  let prevented = 0;
+  const event = {target:{closest:()=>true}, preventDefault:()=>prevented++,
+    dataTransfer:{types:["Files"],files:[file,image]}, clipboardData:{files:[]}};
+  listeners.paste(event);
+  assert.equal(prevented,0);
+  for (const [draft,ok] of [["x".repeat(12825),true],["😀".repeat(64000),true],["x".repeat(64001),false]]) {
+    input.value = draft;
+    listeners.input({target:input});
+    assert.equal($("#chat-length-warning").hidden,ok);
+    assert.equal(input.value,draft);
+  }
+  listeners.dragover(event);
+  assert.equal(event.dataTransfer.dropEffect,"copy");
+  let pending = listeners.drop(event);
+  assert(pendingChatAttachments.has("a"));
+  chatComposerKey = "b"; tab = "chat";
+  await pending;
+  assert.equal(prevented,2);
+  assert.equal(chatFiles.length,0);
+  assert.equal(chatFileDrafts.get("a")[0].name,"plan.md");
+  assert.equal(imageCount,1);
+  assert.equal(pendingChatAttachments.size,0);
+  event.dataTransfer.files = [file];
+  allowed = false;
+  await listeners.drop(event);
+  assert.equal(uploads,1);
+  allowed = true;
+  await listeners.drop(event);
+  assert.equal(uploads,2);
+  assert.equal(chatFiles[0].name,"plan.md");
+  tab = "rig";
+  await listeners.drop(event);
+  assert.equal(prevented,5);
+  assert.equal(uploads,2);
+  event.dataTransfer={types:["text/plain"],files:[]};
+  listeners.drop(event);
+  assert.equal(prevented,5);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    subprocess.run(["node", "-e", script], check=True)

@@ -1197,14 +1197,19 @@ def test_codex_chat_uses_account_workspace_and_separate_threads(tmp_path, monkey
                 time.sleep(.01)
         assert [call[0] for call in cloud.calls] == ["thread-1", "thread-2", "thread-1"]
         assert all(call[3] == "coding" for call in cloud.calls)
+        long_prompt = "Research this " + "x" * 12825 + " end of plan"
         response = client.post(f"/dashboard/api/chat/conversations/{research['id']}/turn",
-                               json={"model": "Codex", "message": "Research this"})
+                               json={"model": "Codex", "message": long_prompt})
         assert response.status_code == 200
         deadline = time.monotonic() + 3
         while client.get(f"/dashboard/api/chat/conversations/{research['id']}").json()["last_turn"]["state"] == "running":
             assert time.monotonic() < deadline
             time.sleep(.01)
         assert cloud.calls[-1][3] == "chat"
+        assert long_prompt in cloud.calls[-1][1]
+        oversized = client.post(f"/dashboard/api/chat/conversations/{research['id']}/turn",
+                                json={"model": "Codex", "message": "x" * (chat_module.MAX_MESSAGE + 1)})
+        assert oversized.status_code == 400
         assert cloud.images[0] == [image]
         first_saved = client.get(f"/dashboard/api/chat/conversations/{first['id']}").json()
         stored = Path(first_saved["messages"][0]["attachments"][1]["path"])

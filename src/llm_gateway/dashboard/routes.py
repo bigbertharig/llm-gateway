@@ -19,6 +19,7 @@ from ..model_library import display_summary
 from ..orchestration_client import ManagerError
 from ..fleet import FleetError
 from . import sources
+from .chat import MAX_MESSAGE
 from .fleet import FleetInventory
 from .orchestration_install import OrchestrationInstall
 
@@ -45,7 +46,7 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
                    surface: str = "local",
                    permissions: set[str] | frozenset[str] = frozenset()) -> str:
     """Render the shared dashboard shell behind an authenticated operator ingress."""
-    attrs = {"runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
+    attrs = {"message-limit": str(MAX_MESSAGE), "runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
              "api-base": api_base, "page-base": page_base,
              "permissions": ",".join(sorted(permissions))}
     body = (

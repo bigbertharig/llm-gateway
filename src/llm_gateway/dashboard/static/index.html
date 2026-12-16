@@ -297,14 +297,15 @@
         </div>
         <form id="chat-form">
           <label for="chat-input" class="sr-only">Message</label>
-          <textarea id="chat-input" maxlength="8000" placeholder="Ask the selected model..."></textarea>
+          <textarea id="chat-input" aria-describedby="chat-length-warning" placeholder="Ask the selected model..."></textarea>
+          <div id="chat-length-warning" class="line" role="status" hidden></div>
           <div id="chat-slash-menu" class="chat-slash-menu" aria-label="Codex commands" hidden></div>
           <div class="chat-attach-row" id="chat-attach-row" hidden>
             <button class="act" id="chat-attach" type="button">Attach images</button>
             <button class="act" id="chat-attach-file" type="button">Upload file</button>
             <select id="chat-transfer-select" aria-label="Previously uploaded file"><option value="">Choose uploaded file…</option></select>
             <button class="act" id="chat-use-transfer" type="button">Attach uploaded</button>
-            <span class="line">Documents pass through the Upload inbox; images require Codex.</span>
+            <span class="line">Drop files here or use Upload file. Images require Codex.</span>
             <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
             <input id="chat-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.html,.xml,.py,.js,.ts,.css,.log" multiple hidden>
           </div>

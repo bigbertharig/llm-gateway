@@ -838,27 +838,36 @@ function renderPendingChatImages() {
   });
 }
 async function uploadDocuments(files, attachToChat) {
+  if (!hasDashboardPermission("transfer-write")) throw new Error("Document uploads are disabled.");
+  const owner = chatComposerKey;
+  const target = () => owner === chatComposerKey ? chatFiles : (chatFileDrafts.get(owner) || []);
   const supported = /\.(pdf|txt|md|csv|json|html|xml|py|js|ts|css|log)$/i;
   const admittedFiles = [];
   if (files.length > 3) throw new Error("Upload at most 3 files at a time.");
   for (const file of files) {
     if (!supported.test(file.name)) { toast(file.name + " is not a supported document.", "bad"); continue; }
     if (!file.size || file.size > 8 * 1024 * 1024) { toast(file.name + " must be under 8 MiB.", "bad"); continue; }
-    if (attachToChat && chatFiles.length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
+    if (attachToChat && target().length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
     let data_url = await new Promise((resolve, reject) => { const reader = new FileReader();
       reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
     if (data_url.startsWith("data:;base64,")) data_url = data_url.replace("data:;base64,",
       file.name.toLowerCase().endsWith(".pdf") ? "data:application/pdf;base64," : "data:application/octet-stream;base64,");
     const admitted = await api("transfers", {name: file.name, type: file.type, data_url});
     admittedFiles.push(admitted);
-    if (attachToChat) chatFiles.push(admitted);
-    toast(file.name + " uploaded to the Pi.", "good");
+    if (attachToChat) {
+      const draft = target();
+      if (draft.length >= 3) throw new Error("File uploaded. Attach at most 3 documents per message.");
+      draft.push(admitted);
+      if (owner !== chatComposerKey) chatFileDrafts.set(owner, draft);
+      renderPendingChatImages();
+    }
+    toast(file.name + " uploaded.", "good");
   }
   await loadUploads();
   renderPendingChatImages();
   return admittedFiles;
 }
-const addChatFiles = (files) => uploadDocuments(files, true);
+
 
 function attachUploadedFile(file) {
   if (!file || chatFiles.some((item) => item.id === file.id)) return;
@@ -948,6 +957,7 @@ function showChatComposer(mode, id) {
   saveChatComposer();
   chatComposerKey = key;
   $("#chat-input").value = chatDrafts.get(key) ?? "";
+  checkChatLength($("#chat-input").value.trim());
   chatImages = [...(chatImageDrafts.get(key) || [])];
   chatFiles = [...(chatFileDrafts.get(key) || [])];
   chatImageWarning = "";
@@ -1141,11 +1151,35 @@ $("#chat-attach-file").onclick = () => $("#chat-file-input").click();
 $("#chat-use-transfer").onclick = () => {
   attachUploadedFile(uploadedFiles.find((file) => file.id === $("#chat-transfer-select").value));
 };
-$("#chat-file-input").onchange = async (event) => {
-  try { await addChatFiles([...event.target.files]); }
-  catch (e) { toast("Could not read file: " + e.message, "bad"); }
-  event.target.value = "";
-};
+const pendingChatAttachments = new Set();
+async function attachChatSelection(files) {
+  const owner = chatComposerKey;
+  if (pendingChatAttachments.has(owner)) {
+    toast("Wait for the current attachments to finish.", "bad");
+    return;
+  }
+  const documents = files.filter(file => !file.type.startsWith("image/"));
+  const images = files.filter(file => file.type.startsWith("image/"));
+  pendingChatAttachments.add(owner);
+  try {
+    // Both readers capture the same draft before either yields to the browser.
+    const jobs = [];
+    if (documents.length) jobs.push(uploadDocuments(documents, true));
+    if (images.length) jobs.push(addChatImages(images));
+    for (const result of await Promise.allSettled(jobs)) {
+      if (result.status === "rejected") toast("Could not attach file: " + result.reason.message, "bad");
+    }
+  } finally {
+    pendingChatAttachments.delete(owner);
+  }
+}
+for (const selector of ["#chat-file-input", "#chat-image-input"]) {
+  $(selector).onchange = event => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    return attachChatSelection(files);
+  };
+}
 $("#upload-choose").onclick = () => $("#upload-input").click();
 $("#upload-input").onchange = async (event) => {
   const status = $("#upload-status");
@@ -1154,22 +1188,47 @@ $("#upload-input").onchange = async (event) => {
   catch (e) { status.textContent = e.message; toast("Upload failed: " + e.message, "bad"); }
   event.target.value = "";
 };
-$("#chat-image-input").onchange = async (event) => {
-  try { await addChatImages([...event.target.files]); }
-  catch (e) { toast("Could not read image: " + e.message, "bad"); }
-  event.target.value = "";
-};
-$("#chat-input").addEventListener("paste", async (event) => {
+$("#chat-input").addEventListener("paste", event => {
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
   event.preventDefault();
-  try {
-    const documents = files.filter((file) => !file.type.startsWith("image/"));
-    const images = files.filter((file) => file.type.startsWith("image/"));
-    if (documents.length) await addChatFiles(documents);
-    if (images.length) await addChatImages(images);
-  } catch (e) { toast("Could not paste attachment: " + e.message, "bad"); }
+  return attachChatSelection(files);
 });
+function chatFileDrag(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files") || !!event.dataTransfer?.files?.length;
+}
+function acceptsChatDrop(event) {
+  return (tab === "chat" || tab === "coding") && !$("#chat-form").hidden &&
+    !!event.target.closest?.(".chat-main");
+}
+document.addEventListener("dragover", event => {
+  if (!chatFileDrag(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = acceptsChatDrop(event) ? "copy" : "none";
+});
+document.addEventListener("drop", event => {
+  if (!chatFileDrag(event)) return;
+  event.preventDefault();
+  if (!acceptsChatDrop(event)) {
+    toast("Drop files over the conversation or message box.", "bad");
+    return;
+  }
+  const files = [...event.dataTransfer.files];
+  if (!files.length) return toast("Drop individual files to attach them.", "bad");
+  return attachChatSelection(files);
+});
+
+// Older running Gateway processes still enforce the previous limit until restarted.
+const chatMessageLimit = Number(document.body.dataset.messageLimit || 8000);
+function checkChatLength(text) {
+  const warning = $("#chat-length-warning");
+  const count = text.length <= chatMessageLimit ? text.length : Array.from(text).length;
+  warning.hidden = count <= chatMessageLimit;
+  warning.textContent = warning.hidden ? "" :
+    "Message exceeds the " + chatMessageLimit.toLocaleString() + " character limit. Shorten it or attach a file. Your draft is intact.";
+  return warning.hidden;
+}
+$("#chat-input").addEventListener("input", event => checkChatLength(event.target.value.trim()));
 function selectSavedChatModel(model) {
   const select = $("#chat-model");
   if (!model) return;
@@ -1852,6 +1911,11 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
 $("#chat-form").onsubmit = async (event) => {
   event.preventDefault();
   const input = $("#chat-input"); let prompt = input.value.trim();
+  if (!checkChatLength(prompt)) return;
+  if (pendingChatAttachments.has(chatComposerKey)) {
+    toast("Wait for your attachments to finish before sending.", "bad");
+    return;
+  }
   const cloud = isCodexChoice($("#chat-model").value);
   const steering = !!(cloud && chatId && busyChats.has(chatId));
   if (busyChats.has(chatId) && !steering) return;
@@ -1885,6 +1949,7 @@ $("#chat-form").onsubmit = async (event) => {
       ". Use the returned local child answer and receipt to respond. " +
       "Do not spawn a cloud subagent or choose a GPU card.";
   }
+  if (!checkChatLength(prompt)) return;
   if (cloud && prompt.startsWith("/")) {
     input.value = ""; renderCodexSlashMenu();
     try { await runCodexSlashCommand(prompt); }
