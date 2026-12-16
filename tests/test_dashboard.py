@@ -213,12 +213,14 @@ const narrowChatLayout = {matches: false}, narrowCodingLayout = {matches: false}
 const showCodingSidebar = () => {}, refresh = () => {}, watchCodexEvents = () => {};
 const saveChatScroll = () => {};
 const checkChatLength = () => true;
+const selectedChats = new Map();
 let tab = "chat", shownTab = null, chatId = "", displayedChatId = "", chatBoundModel = "";
 let currentChatSnapshot = null, activeChatWorkspace = null, forceChatScrollBottom, chatNoSelection;
 let chatOpening = 0, chatListOpening = 0;
 """ + composer + show + """
 function restoreChatView(mode) { showChatComposer(mode, chatId); }
 show("chat", "none");
+assert.equal(chatId, "");
 $("#chat-input").value = "unfinished chat";
 chatImages.push({name: "diagram.png"});
 chatFiles.push({id: "notes"});
@@ -387,5 +389,47 @@ async function api(path, file) { assert.equal(path, "transfers"); uploads++; ret
   listeners.drop(event);
   assert.equal(prevented,5);
 })().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    subprocess.run(["node", "-e", script], check=True)
+
+
+def test_dashboard_lazy_selection_cache_and_expand():
+    from pathlib import Path
+    import subprocess
+    js = (Path(__file__).resolve().parents[1] /
+          "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text()
+    helpers = js[js.index("const expandedTranscripts"):js.index("const narrowChatLayout")]
+    opening = js[js.index("async function openChat("):js.index("function showChatSnapshot(")]
+    loading = js[js.index("async function loadChat()"):js.index("function clearChatCache(")]
+    script = """
+const assert = require("node:assert/strict");
+let tab="chat", chatId="", displayedChatId="", currentChatSnapshot=null, chatOpening=0,
+ chatListOpening=0, chatNoSelection=false, chatListCached=false, chatOptions=null,
+ chatSavedConversations=[], chatVisibleToolRows=0, version=1, reads=0;
+const chatSnapshots=new Map(), selectedChats=new Map(), chatScrollPositions=new Map(), busyChats=new Set();
+const $=()=>({hidden:true}), saveChatScroll=()=>{}, showChatCommandOutput=()=>{}, showChatComposer=()=>{},
+ showChatModeLoading=()=>{}, connectChatActivity=()=>{}, refreshChatOptions=()=>{},
+ updateCachedConversationName=()=>{}, renderSavedConversationList=()=>{}, clearChatView=()=>{},
+ updateChatSwitchUI=()=>{}, chatContextStatus=()=>"", placementLabel=()=>"";
+function showChatSnapshot(c){currentChatSnapshot=c; displayedChatId=c.id;}
+async function api(path) {
+ const summary = id => ({id, mode:"chat", updated_at:version,last_turn_state:null});
+ if(path==="chat/conversations?summary=true") return {conversations:["a","b"].map(summary)};
+ reads++;
+ return {...summary(path.split("/").pop().split("?")[0]),messages:Array.from({length:30},(_,id)=>({id}))};
+}
+""" + helpers + opening + loading + """
+(async()=>{
+ await loadChat();
+ assert.equal(reads,0);
+ for (const id of ["a","b","a"]) await openChat(id,true,false,"chat",true);
+ assert.equal(reads,2);
+ assert.equal(currentChatSnapshot.messages.length,16);
+ version++; await loadChat();
+ assert.equal(reads,3);
+ expandedTranscripts.add("a"); await openChat("a",false,true);
+ assert.equal(currentChatSnapshot.messages.length,30);
+ assert.equal(transcriptQuery("a"),"");
+})().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-e", script], check=True)

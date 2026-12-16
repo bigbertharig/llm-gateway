@@ -1597,8 +1597,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         return {"connected": False}
 
     @r.get("/conversations")
-    async def conversations(history: str = 'main'):
-        return {"conversations": await asyncio.to_thread(get_store(history=history).list)}
+    async def conversations(history: str = 'main', summary: bool = False):
+        rows = await asyncio.to_thread(get_store(history=history).list)
+        if summary:
+            fields = ("id", "title", "display_name", "mode", "provider", "model", "updated_at",
+                      "last_turn_state", "shared_chat_id", "shared_instance_id")
+            rows = [{key: row.get(key) for key in fields} for row in rows]
+        return {"conversations": rows}
 
     @r.post("/conversations", status_code=201)
     async def create(request: Request):
@@ -1668,13 +1673,23 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     def transcript_token(value: object) -> str:
         return hashlib.sha256(json.dumps(value, sort_keys=True).encode('utf-8')).hexdigest()[:20]
 
-    @r.get("/conversations/{cid}")
-    async def get(cid: str):
-        current = await asyncio.to_thread(get_store(cid).get, cid)
+    def snapshot(current: dict, recent: bool) -> dict:
+        # Only window the wire response. Model context and stored records stay complete.
+        current = dict(current)
         current['_history_token'] = transcript_token(
             [row['id'] for row in current['historical_turns']])
         current['_turn_token'] = transcript_token(current['last_turn'])
+        if recent and len(current['messages']) > 16:
+            current['message_count'] = len(current['messages'])
+            current['messages'] = current['messages'][-16:]
+            cutoff = current['messages'][0]['created_at']
+            for key in ('historical_turns', 'events'):
+                current[key] = [row for row in current[key] if row['created_at'] >= cutoff]
         return current
+
+    @r.get("/conversations/{cid}")
+    async def get(cid: str, recent: bool = False):
+        return snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
 
     @r.post("/conversations/{cid}/display-name")
     async def rename(cid: str, request: Request):
@@ -2769,7 +2784,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "history_available": len(conversation["messages"]), "history_limit": None}
 
     @r.post("/conversations/{cid}/turn")
-    async def turn(cid: str, request: Request):
+    async def turn(cid: str, request: Request, recent: bool = False):
         if cid in parking:
             raise ManagerError(409, "This chat is being parked; retry after it finishes")
         if cid in active_local:
@@ -2828,6 +2843,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                         await remember_local_turn(result)
                         result["conversation"] = await asyncio.to_thread(get_store(cid).get, cid)
                         if browser_connected:
+                            if recent:
+                                result["conversation"] = snapshot(result["conversation"], True)
                             await queue.put({"type": "done", **result})
                     except Exception as exc:
                         if not recorded_failure:
@@ -2877,6 +2894,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             await remember_local_turn(result)
             if isinstance(result, dict) and body.get("model") not in ("Codex", "Codex API"):
                 result["conversation"] = await asyncio.to_thread(get_store(cid).get, cid)
+            if recent and isinstance(result, dict) and result.get("conversation"):
+                result["conversation"] = snapshot(result["conversation"], True)
             return result
         finally:
             active_local.discard(cid)
@@ -2924,7 +2943,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @r.post("/conversations/{cid}/agent/steer")
-    async def agent_steer(cid: str, request: Request):
+    async def agent_steer(cid: str, request: Request, recent: bool = False):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
         if not is_codex(conversation) or not conversation["thread_id"]:
             raise ManagerError(400, "Not an active Codex conversation")
@@ -2941,7 +2960,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             except CodexBridgeError as exc:
                 raise ManagerError(409, str(exc)) from exc
             saved = await asyncio.to_thread(get_store(cid).add_turn_steer, cid, prompt.strip())
-        return {"accepted": True, "codex_turn_id": codex_turn_id, "conversation": saved}
+        return {"accepted": True, "codex_turn_id": codex_turn_id, "conversation": snapshot(saved, True) if recent else saved}
 
     @r.post("/conversations/{cid}/agent/interrupt")
     async def agent_interrupt(cid: str):

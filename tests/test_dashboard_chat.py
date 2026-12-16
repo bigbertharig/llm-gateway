@@ -1603,3 +1603,26 @@ def test_codex_status_reports_subscription_windows_without_account_details(monke
         ]}
         assert client.get("/dashboard/api/chat/codex/status").json() == status.json()
     assert calls == ["account/read", "account/rateLimits/read"]
+
+
+def test_sidebar_and_recent_transcript_leave_full_history_intact(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    store = ChatStore(tmp_path / "chat")
+    cid = store.create("Codex", "codex")["id"]
+    for n in range(11):
+        store.append_exchange(cid, 2*n, "Codex", f"request {n}", f"answer {n}",
+                              attachments=[{"name": "old", "data_url": "x"*50000}] if not n else [])
+    app = FastAPI()
+    app.include_router(router(None, None, None))
+    base = "/dashboard/api/chat/conversations"
+    with TestClient(app) as client:
+        index = client.get(base + "?summary=true").json()["conversations"]
+        assert len(index) == 1 and index[0]["id"] == cid
+        assert {"title", "display_name", "updated_at", "last_turn_state"} <= index[0].keys()
+        assert not {"messages", "thread_id", "cwd", "activity"}.intersection(index[0])
+        recent = client.get(f"{base}/{cid}?recent=true").json()
+        full = client.get(f"{base}/{cid}").json()
+        assert recent["message_count"] == len(full["messages"]) == 22
+        assert recent["messages"] == full["messages"][-16:]
+        assert len(full["messages"][0]["attachments"][0]["data_url"]) == 50000
+        assert len(json.dumps(recent)) < len(json.dumps(full)) / 4

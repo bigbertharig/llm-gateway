@@ -24,7 +24,7 @@ function setChatContextMeter(used, limit, recounting = false) {
   return {percent, warning};
 }
 function chatContextStatus(c, liveContext = null, contextPending = false) {
-  const count = c.messages.length + " saved messages.";
+  const count = (c.message_count ?? c.messages.length) + " saved messages.";
   if (c.provider === "codex") {
     const used = liveContext?.used_tokens ?? c.last_total_tokens;
     const limit = liveContext?.context_window ?? c.context_length;
@@ -162,7 +162,8 @@ function placementLabel(c) {
     " · GPU " + placement.gpu_ids.join(", ") +
     " · retained while the rig service stays loaded";
 }
-let chatId = (() => { try { return localStorage.getItem("dash-chat-id") || ""; } catch (e) { return ""; } })();
+const selectedChats = new Map();
+let chatId = "";
 let chatNoSelection = false;
 let chatBusy = false;
 let chatLoadInfo = new Map();
@@ -202,13 +203,29 @@ function restoreChatScroll(id) {
     ? scroller.scrollTop + anchor.getBoundingClientRect().top - viewportTop - position.offset
     : position.top;
 }
+const expandedTranscripts = new Set();
+function transcriptQuery(id) {
+  return expandedTranscripts.has(id) ? "" : "?recent=true";
+}
+function recentTranscript(c) {
+  // During a rolling upgrade a server can still return the full transcript.
+  if (expandedTranscripts.has(c.id) || c.messages.length <= 16) return c;
+  const messages = c.messages.slice(-16);
+  const visible = row => row.created_at >= messages[0].created_at;
+  return {...c, messages, message_count: c.messages.length,
+    historical_turns: (c.historical_turns || []).filter(visible), events: (c.events || []).filter(visible)};
+}
 function rememberChatSnapshot(conversation) {
   chatSnapshots.delete(conversation.id);
   chatSnapshots.set(conversation.id, conversation);
-  if (chatSnapshots.size > 6) chatSnapshots.delete(chatSnapshots.keys().next().value);
+  if (chatSnapshots.size > 6) {
+    const oldest = chatSnapshots.keys().next().value;
+    chatSnapshots.delete(oldest);
+    expandedTranscripts.delete(oldest);
+  }
 }
 function chatSnapshotChanged(previous, next) {
-  return !previous || previous.id !== next.id || previous.updated_at !== next.updated_at ||
+  return !previous || previous.id !== next.id || previous.message_count !== next.message_count || previous.updated_at !== next.updated_at ||
     previous._history_token !== next._history_token || previous._turn_token !== next._turn_token;
 }
 const narrowChatLayout = window.matchMedia("(max-width: 760px)");
@@ -592,9 +609,14 @@ function formatChatToolOutput(event) {
 function chatToolDisclosure(event, line, detail = "") {
   const row = document.createElement("details"); row.className = "chat-tool-disclosure";
   const summary = document.createElement("summary"); summary.textContent = String(line).split("\n")[0].slice(0, 800);
-  const body = document.createElement("pre"); body.textContent =
-    (detail ? detail + "\n\nEvent details:\n" : "") + JSON.stringify(event, null, 2);
-  row.append(summary, body); return row;
+  row.append(summary);
+  row.ontoggle = () => {
+    if (!row.open) return;
+    const body = document.createElement("pre");
+    body.textContent = (detail ? detail + "\n\nEvent details:\n" : "") + JSON.stringify(event, null, 2);
+    row.append(body); row.ontoggle = null;
+  };
+  return row;
 }
 function chatCompactionMarker() {
   const marker = document.createElement("div"); marker.className = "chat-compaction-marker";
@@ -785,7 +807,7 @@ async function runCodexSlashCommand(prompt) {
     }
   } else if (command === "status") {
     if (!chatId || !isCodexChoice(chatBoundModel)) throw new Error("Open a Codex chat first.");
-    const c = await api("chat/conversations/" + encodeURIComponent(chatId));
+    const c = await api("chat/conversations/" + encodeURIComponent(chatId) + "?recent=true");
     showChatCommandOutput("Chat: " + conversationName(c) + "\nWorkspace: " + c.cwd + "\nThread: " + (c.thread_id || "not started") +
       "\nModel: " + (c.codex_model || "Codex default") +
       "\nLast turn: " + (c.last_turn?.state || "none") + (c.last_turn?.error ? "\nError: " + c.last_turn.error : ""));
@@ -1062,7 +1084,7 @@ function renderChatTabs(conversations, mode) {
           .then(() => renderChatTabs(conversations, mode)).catch((error) => toast(error.message, "bad"));
         else {
           chatNoSelection = true;
-          try { localStorage.setItem("dash-chat-id-" + mode, ""); } catch (e) { /* private window */ }
+          selectedChats.delete(mode);
           clearChatView(); renderChatTabs(conversations, mode);
         }
       } else renderChatTabs(conversations, mode);
@@ -1322,7 +1344,7 @@ async function loadChat() {
   refreshChatOptions();
   let saved;
   try {
-    saved = await api("chat/conversations");
+    saved = await api("chat/conversations?summary=true");
   } catch (error) {
     if ([401, 403].includes(error.status)) clearChatCache();
     throw error;
@@ -1335,7 +1357,9 @@ async function loadChat() {
   for (const id of chatSnapshots.keys()) if (!ids.has(id)) chatSnapshots.delete(id);
   for (const id of chatScrollPositions.keys()) if (!ids.has(id)) chatScrollPositions.delete(id);
   if (openingAtStart === chatOpening && !visible.some((c) => c.id === chatId)) {
-    chatId = chatNoSelection ? "" : visible[0]?.id || "";
+    selectedChats.delete(mode);
+    chatId = "";
+    chatNoSelection = true;
     displayedChatId = "";
   }
   for (const c of saved.conversations) {
@@ -1366,6 +1390,8 @@ function clearChatCache() {
   chatOpening++;
   chatListOpening++;
   chatSnapshots.clear();
+  expandedTranscripts.clear();
+  selectedChats.clear();
   chatScrollPositions.clear();
   codexActivityCache.clear();
   chatSavedConversations = [];
@@ -1381,7 +1407,7 @@ function clearChatCache() {
 }
 function openSavedChat(id, reloadList = true) {
   if (narrowChatLayout.matches) setMobileChatSidebar(false);
-  openChat(id, reloadList).catch((error) => toast("Could not open saved chat: " + error.message, "bad"));
+  openChat(id, reloadList, false, tab, true).catch((error) => toast("Could not open saved chat: " + error.message, "bad"));
 }
 function addFailedTurnActions(notice, prompt, id, attachments = []) {
   const actions = document.createElement("div"); actions.className = "chat-failure-actions";
@@ -1428,7 +1454,7 @@ function addCodexRecoveryActions(notice, id) {
   actions.append(resume, inspect); notice.append(actions);
 }
 async function openChat(id, reloadList = true, preserveSelection = false,
-                        expectedMode = tab === "coding" ? "coding" : "chat") {
+                        expectedMode = tab === "coding" ? "coding" : "chat", useCache = false) {
   if (tab !== expectedMode) return;
   if (tab === "coding" && chatId !== id && codingHasDirtyDocuments() &&
       !confirm("Discard unsaved edits in the open workspace files?")) return;
@@ -1447,11 +1473,20 @@ async function openChat(id, reloadList = true, preserveSelection = false,
       $("#chat-send").disabled = true;
     }
   }
+  if (useCache && displayedChatId === id && currentChatSnapshot?.id === id) {
+    const snapshot = currentChatSnapshot;
+    rememberChatSnapshot(snapshot);
+    connectChatActivity(snapshot);
+    if (tab === "coding") loadCodingWorkspace().catch(error => toast(error.message, "bad"));
+    // Revalidate the lightweight index even when switching via an open tab.
+    await loadChat();
+    return;
+  }
   const prior = currentChatSnapshot;
   const priorName = chatSavedConversations.find((row) => row.id === id)?.display_name;
   let c;
   try {
-    c = await api("chat/conversations/" + encodeURIComponent(id));
+    c = recentTranscript(await api("chat/conversations/" + encodeURIComponent(id) + transcriptQuery(id)));
   } catch (error) {
     if ([401, 403].includes(error.status)) clearChatCache();
     if (error.status === 404) {
@@ -1498,7 +1533,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     codexReviewerChoice = c.codex_reviewer || "user";
     codexAccessChoice = c.codex_access || "local";
   }
-  try { localStorage.setItem("dash-chat-id-" + (c.mode || "chat"), id); } catch (e) { /* private window */ }
+  selectedChats.set(c.mode || "chat", id);
   $("#chat-retry").hidden = true;
   if (c.last_turn?.state === "running") busyChats.add(id);
   else busyChats.delete(id);
@@ -1524,6 +1559,18 @@ function showChatSnapshot(c, preserveSelection = false) {
   $("#chat-approvals").hidden = true;
   $("#chat-approvals").dataset.signature = "";
   box.replaceChildren();
+  if (c.message_count > c.messages.length) {
+    const more = document.createElement("button");
+    more.type = "button"; more.className = "act";
+    more.textContent = "Show " + (c.message_count - c.messages.length) + " earlier messages";
+    more.onclick = async () => {
+      more.disabled = true;
+      expandedTranscripts.add(id);
+      try { await openChat(id, false, true); }
+      catch (error) { expandedTranscripts.delete(id); more.disabled = false; toast(error.message, "bad"); }
+    };
+    box.append(more);
+  }
   const historicalTurns = [...(c.historical_turns || [])];
   const conversationEvents = [...(c.events || [])];
   const renderHistoricalTurn = (turn) => {
@@ -1562,7 +1609,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     flushTranscriptHistory(m.created_at);
     const item = document.createElement("div");
     item.className = "chat-message " + m.role;
-    item.dataset.chatScrollKey = `${m.created_at || ""}/${index}`;
+    item.dataset.chatScrollKey = String(m.id ?? `${m.created_at || ""}/${index}`);
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = m.role + " ? " + m.model +
@@ -1855,13 +1902,13 @@ $("#chat-delete").onclick = async () => {
     chatSnapshots.delete(chatId);
     chatScrollPositions.delete(chatId);
     openChatTabs = openChatTabs.filter((id) => id !== chatId); saveChatTabs(); chatId = "";
-    try { localStorage.removeItem("dash-chat-id-" + (tab === "coding" ? "coding" : "chat")); } catch (e) { /* private window */ }
+    selectedChats.delete(tab);
     await loadChat();
     toast("Conversation deleted.", "good");
   } catch (e) { toast(e.message, "bad"); }
 };
 async function streamChatTurn(id, body, onDelta, onProgress) {
-  const response = await fetch(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/turn"), {
+  const response = await fetch(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/turn" + transcriptQuery(id)), {
     method: "POST", headers: {"Content-Type": "application/json", "Accept": "text/event-stream"},
     body: JSON.stringify({...body, stream: true})});
   if (!response.ok || !response.body) {
@@ -1900,7 +1947,7 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
       const path = "chat/conversations/" + encodeURIComponent(id) +
         (steer ? "/agent/steer" : "/turn");
       const body = steer ? {message: turnBody.message} : turnBody;
-      return {delivery: steer ? "steer" : "turn", result: await api(path, body)};
+      return {delivery: steer ? "steer" : "turn", result: await api(path + transcriptQuery(id), body)};
     } catch (error) {
       if (error.status !== 409) throw error;
       steer = !steer;
@@ -1973,8 +2020,10 @@ $("#chat-form").onsubmit = async (event) => {
       const delivered = await deliverCodexAtNextBoundary(chatId,
         {model: "Codex", message: prompt, images: [], transfers: []}, true);
       const result = delivered.result;
+      if (chatId !== result.conversation.id) return;
       chatDrafts.delete(chatId);
-      currentChatSnapshot = result.conversation;
+      currentChatSnapshot = recentTranscript(result.conversation);
+      rememberChatSnapshot(currentChatSnapshot);
       const timeline = $("#chat-running-timeline");
       if (timeline) renderCodexTurnTimeline(timeline, result.conversation.last_turn,
         codexActivityCache.get(chatId)?.events || result.conversation.last_turn?.activity || []);
@@ -2044,12 +2093,12 @@ $("#chat-form").onsubmit = async (event) => {
       chatComposerKey = c.id;
       chatId = c.id;
       chatBoundModel = c.model;
-      try { localStorage.setItem("dash-chat-id-" + c.mode, c.id); } catch (e) { /* private window */ }
+      selectedChats.set(c.mode, c.id);
     }
     if (cloud) await codexSettingsPending;
     sendingId = chatId; busyChats.add(sendingId); chatBusy = true;
     renderLoadedChatModels();
-    if (cloud) refreshCodexApprovals(sendingId);
+
     const turnBody = {model, message: prompt, images: turnImages,
       transfers: turnFiles.map((file) => file.id)};
     let out;
@@ -2083,7 +2132,16 @@ $("#chat-form").onsubmit = async (event) => {
     chatImageDrafts.delete(sendingId);
     chatFileDrafts.delete(sendingId);
     if (chatId === sendingId) { chatImages = []; chatFiles = []; renderPendingChatImages(); }
-    if (chatId === sendingId) { input.value = ""; await openChat(out.conversation.id);
+    if (chatId === sendingId) {
+      if (input.value === pendingPrompt) input.value = "";
+      if (out.conversation?.id === sendingId && out.conversation.messages &&
+          tab === (out.conversation.mode || "chat")) {
+        ++chatOpening;
+        const snapshot = recentTranscript(out.conversation);
+        rememberChatSnapshot(snapshot);
+        showChatSnapshot(snapshot);
+        connectChatActivity(snapshot);
+      } else await openChat(sendingId, false);
       $("#chat-status").textContent = codexAccepted ? (tab === "coding" ?
         "Codex is working in the selected workspace..." : "Codex is researching...") : chatContextStatus(out.conversation); }
     else await loadChat();
@@ -2127,10 +2185,14 @@ document.addEventListener("keydown", (event) => {
   stopActiveCodexTurn();
 });
 
+const pendingAgentRefresh = new Map();
 async function refreshCodexApprovals(id) {
   if (!id || chatId !== id || !isCodexChoice(chatBoundModel)) return;
+  if (pendingAgentRefresh.has(id)) { pendingAgentRefresh.set(id, true); return; }
+  pendingAgentRefresh.set(id, false);
   try {
     const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent");
+    if (chatId !== id || !isCodexChoice(chatBoundModel)) return;
     const finishedCompaction = pendingCodexCompaction?.id === id && (state.events || []).some((event) =>
       event.method === "thread/compacted" &&
       (Date.parse(event.received_at) || 0) >= pendingCodexCompaction.startedAt);
@@ -2213,12 +2275,18 @@ async function refreshCodexApprovals(id) {
     syncChatLive();
     if (follow) transcript.scrollTop = transcript.scrollHeight;
   } catch (e) { /* A turn request reports failures. */ }
+  finally {
+    const again = pendingAgentRefresh.get(id);
+    pendingAgentRefresh.delete(id);
+    if (again && chatId === id) setTimeout(() => refreshCodexApprovals(id), 150);
+  }
 }
 async function refreshActiveLocalTurn(id) {
   if (!id || chatId !== id || isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
   try {
     const [conversation, options] = await Promise.all([
-      api("chat/conversations/" + encodeURIComponent(id)), api("chat/options")]);
+      api("chat/conversations/" + encodeURIComponent(id) + transcriptQuery(id)), api("chat/options")]);
+    if (chatId !== id || !busyChats.has(id)) return;
     chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
       if (conversation.last_turn.activity?.length) await openChat(id, false, true);
@@ -2458,7 +2526,8 @@ async function loadCodingWorkspace(force = false) {
   if (changed) {
     codingChatId = chatId; codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState();
   }
-  const conversation = await api("chat/conversations/" + encodeURIComponent(chatId));
+  const conversation = currentChatSnapshot?.id === chatId ? currentChatSnapshot : chatSnapshots.get(chatId);
+  if (!conversation) return;
   $("#coding-root").textContent = conversation.cwd || "Workspace";
   $("#coding-status-workspace").textContent = conversation.cwd || "Workspace";
   $("#coding-status-agent").textContent = conversation.model || "Coding conversation";

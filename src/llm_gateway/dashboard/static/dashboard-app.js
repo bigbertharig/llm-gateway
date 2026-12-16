@@ -41,11 +41,8 @@ function show(name, navigation = "push") {
   }
   const enteringChat = (name === "coding" || name === "chat") && shownTab !== name;
   if (enteringChat) {
-    try {
-      const saved = localStorage.getItem("dash-chat-id-" + name);
-      chatNoSelection = saved === "";
-      chatId = saved || "";
-    } catch (e) { chatId = ""; chatNoSelection = false; }
+    chatId = selectedChats.get(name) || "";
+    chatNoSelection = !chatId;
   }
   shownTab = name;
   tab = name;
