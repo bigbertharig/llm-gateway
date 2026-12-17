@@ -6,8 +6,14 @@ function renderRig(s, health = {}) {
   const shared = s.shared_model_service?.status === "ready" ? s.shared_model_service : null;
   const sharedClaims = shared ? (s.claims || []).filter((claim) => claim.model === shared.model) : [];
   const sharedGpuIds = new Set(sharedClaims.flatMap((claim) => claim.gpu_ids || []));
-  const sharedChatGpu = new Map((shared?.chats || []).map((chat) => [chat.gpu, chat]));
-  const free = gpus.filter((x) => x.verdict === "free").length;
+  const sharedChatGpu = new Map();
+  for (const chat of shared?.chats || []) {
+    if (!Number.isInteger(chat.gpu)) continue;
+    sharedGpuIds.add(chat.gpu);
+    if (!sharedChatGpu.has(chat.gpu)) sharedChatGpu.set(chat.gpu, []);
+    sharedChatGpu.get(chat.gpu).push(chat);
+  }
+  const free = gpus.filter((x) => x.verdict === "free" && !sharedGpuIds.has(x.gpu)).length;
   const used = gpus.reduce((n, x) => n + (x.observed?.used_mb || 0), 0);
   const total = gpus.reduce((n, x) => n + (x.vram_mb || 0), 0);
   const scan = s.gpu_scan || {};
@@ -19,7 +25,7 @@ function renderRig(s, health = {}) {
     `<strong>${offline ? "Rig unreachable" : unhealthy ? "Needs attention" : warning ? "Limited" : "Rig healthy"}</strong>` +
     `<small>${esc(g.why || "Guard clear")} · ${esc(s.mode || "unknown mode")} · controller ${esc(act_.id || "none")}</small></div>` +
     `<div class="rig-metric"><label>GPUs available</label><strong>${free} / ${gpus.length}</strong><small>${gpus.length - free} occupied or reserved</small></div>` +
-    `<div class="rig-metric"><label>VRAM in use</label><strong>${fmt(used / 1024, 1)} GiB</strong><small>of ${fmt(total / 1024, 1)} GiB detected</small></div>` +
+    `<div class="rig-metric"><label>VRAM in use</label><strong>${fmt(used / 1024, 1)} GiB</strong><small>of ${fmt(total / 1024, 1)} GiB across separate cards</small></div>` +
     `<div class="rig-metric"><label>RAM available</label><strong>${fmt((g.mem_available_mb || 0) / 1024, 1)} GiB</strong><small>system memory</small></div>` +
     `<div class="rig-metric"><label>GPU power</label><strong>${fmt(g.gpu_power_total_w, 0)} W</strong><small>CPU ${fmt(g.cpu_package_c, 0)} °C</small></div>`;
   const checks = [
@@ -42,11 +48,18 @@ function renderRig(s, health = {}) {
   board.innerHTML = gpus.map((x) => {
     const o = x.observed || {}, l = x.lease;
     const sharedOnCard = sharedGpuIds.has(x.gpu);
-    const chatOnCard = sharedChatGpu.get(x.gpu);
+    const chats = sharedChatGpu.get(x.gpu) || [];
+    const roles = [];
+    if (chats.some(chat => chat.chat_id === "main")) roles.push("main chat");
+    const workers = chats.filter(chat => chat.chat_id !== "main").length;
+    if (workers) roles.push(workers + (workers === 1 ? " additional chat" : " additional chats"));
+    const counted = chats.length && chats.every(chat => Number.isInteger(chat.used_tokens) && Number.isInteger(chat.context_cap));
+    const tokens = counted ? chats.reduce((sum, chat) => sum + chat.used_tokens, 0) : 0;
+    const limit = counted ? chats.reduce((sum, chat) => sum + chat.context_cap, 0) : 0;
     const verdict = sharedOnCard ? "shared_model" : x.verdict;
     const vram = x.vram_mb ? Math.max(0, Math.min(100, Math.round(100 * (o.used_mb || 0) / x.vram_mb))) : 0;
     const t = o.temp_c, tp = t == null ? 0 : Math.min(100, Math.max(0, (t - 30) * 100 / 60));
-    const holder = sharedOnCard ? `${esc(shared.model)} · ${chatOnCard ? chatOnCard.chat_id === "main" ? "main chat" : "additional chat" : "shared weights"}` :
+    const holder = sharedOnCard ? `${esc(shared.model)} · ${roles.join(" · ") || "shared weights"}` :
       l ? `${esc(l.model || l.owner || "leased")} · ${esc(l.controller || "")}` :
       x.claim ? `${esc(x.claim_info?.model || x.claim)} · ${esc(x.claim_info?.purpose || "reserved")}` :
       (o.containers || []).length ? esc(o.containers.join(", ")) : "Available for placement";
@@ -54,6 +67,7 @@ function renderRig(s, health = {}) {
       <div class="head"><span class="idx">${esc(x.gpu)}</span><span class="card">${esc(x.name || "GPU")}</span></div>
       <div class="verdict v-${esc(verdict)}">${sharedOnCard ? "Shared model loaded" : esc(String(verdict).replace("_", " "))}</div>
       <div class="holder">${holder}</div>
+      ${counted ? `<div class="chat-allocation">Context · ${tokens.toLocaleString()} / ${limit.toLocaleString()} tokens</div>` : ""}
       <div class="meter" role="meter" aria-label="GPU ${x.gpu} VRAM" aria-valuenow="${vram}" aria-valuemin="0" aria-valuemax="100"><i style="width:${vram}%;background:var(--cool)"></i></div>
       <div class="stats"><span>VRAM <b>${fmt((o.used_mb || 0) / 1024, 1)}</b>/${fmt((x.vram_mb || 0) / 1024, 1)} GiB</span><span><b>${vram}%</b></span></div>
       <div class="meter" role="meter" aria-label="GPU ${x.gpu} temperature" aria-valuenow="${fmt(t, 0)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${tp}%;background:${heat(t)}"></i></div>
@@ -65,10 +79,18 @@ function renderRig(s, health = {}) {
     {gpu_ids: [Number(b.dataset.kill)], reason: "dashboard"},
     `Stop every runtime on card ${b.dataset.kill}, release its lease and drop claims on it?`));
   const profs = Object.entries(s.profiles || {});
+  const capacity = shared?.worker_capacity;
+  const capacityKnown = !offline && !unhealthy && g.loads_admitted !== false &&
+    capacity?.status === "observed" && Number.isInteger(capacity.available_chat_slots) &&
+    Number.isInteger(capacity.context_capacity);
+  const capacityLabel = capacityKnown
+    ? `${capacity.available_chat_slots} more ${capacity.available_chat_slots === 1 ? "chat" : "chats"} at ${capacity.context_capacity.toLocaleString()} tokens each`
+    : "New chat capacity unconfirmed";
   const sharedProfile = shared ? `<div class="rig-profile"><div><strong>${esc(shared.model)}</strong>` +
     `<small>Shared service ready · GPUs ${esc([...sharedGpuIds].sort((a, b) => a - b).join(", "))} · ${esc((shared.chats || []).length)} chat contexts</small>` +
+    `<div class="chat-allocation">${capacityLabel}</div>` +
     (shared.chats || []).map((chat) => `<small>${chat.chat_id === "main" ? "Main chat" : "Additional chat"} · GPU ${esc(chat.gpu)} · ` +
-      `${esc(chat.context_cap || "?")} tokens reserved · ${esc(chat.used_tokens || 0)} occupied` +
+      `${esc(chat.context_cap || "?")} tokens reserved · ${esc(chat.used_tokens ?? "?")} occupied` +
       (chat.reservation?.reserved_mib ? ` · ${esc(chat.reservation.reserved_mib)} MiB reservation` : "") + `</small>`).join("") +
     `</div></div>` : "";
   $("#profiles").innerHTML = sharedProfile + (profs.length ? profs.map(([pid, p]) =>

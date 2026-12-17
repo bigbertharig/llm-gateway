@@ -367,6 +367,8 @@ function renderModelAvailability() {
   else if (selected.startsWith("local-endpoint/")) message = "Use an Orchestration model in a new conversation.";
   else if (selected.startsWith("openrouter/")) message = "OpenRouter is ready through its configured API connection.";
   else if (full) message = `${name} is loaded, but all attached-chat slots are occupied. A new chat will be saved cold.`;
+  else if (selectedLoaded?.kind === "shared" && Number.isInteger(selectedLoaded.available_chat_slots))
+    message = `${name} is loaded. ${free} additional chat ${free === 1 ? "slot is" : "slots are"} available at the default context size.`;
   else if (selectedLoaded || info?.ready) message = `${name} is loaded and ready.`;
   else if (!chatOptions?.rig_available) message = `${name} is cold. The rig is currently unavailable.`;
   else if (chatOptions?.rig_busy) {

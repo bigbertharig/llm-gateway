@@ -614,3 +614,13 @@ a { color: var(--cool); }
 .mcp-row summary { cursor:pointer; padding:.45rem 0; }
 .mcp-row .act { flex:none; min-height:44px; }
 #mcp-rows h3 { margin:1rem 0 .25rem; }
+
+#rig-content .rig-profile > div { min-width: 0; }
+#rig-content .rig-profile small { display: block; margin-top: 5px; line-height: 1.45; }
+#rig-content .chat-allocation { color: var(--cool); font: 12px/1.5 var(--mono); margin: 6px 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  #rig-content .rig-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #rig-content .rig-hero { grid-column: 1 / -1; }
+  #rig-content .rig-metric strong { font-size: 17px; }
+  #rig-content .rig-lower, #rig-content .board { grid-template-columns: minmax(0, 1fr); }
+}
