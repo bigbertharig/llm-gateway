@@ -85,6 +85,8 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert 'remaining <= 10 ? "bad" : remaining <= 25 ? "warn"' in source
     assert 'id="chat-limit-alert"' in source
     assert "renderChatMarkdown" in source and "Attach images" in source and "Enter sends" in source
+    assert "#chat-codex-model-picker .chat-picker-menu" in source
+    assert "#chat-codex-effort-picker .chat-picker-menu { left: auto; right: 0; }" in source
     assert "historical_turns" in source and "renderHistoricalTurn" in source
     assert 'name === "coding" ? "Start new coding conversation" : "Start new chat"' in source
     # Transcript/capacity polling must not replace an in-progress composer draft.
