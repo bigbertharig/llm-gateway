@@ -10,7 +10,15 @@ Use the strongest approved local generalist for the lead and its agents. Load it
 
 This document defines the delegation portion of [work organization](WORK_ORGANIZATION_DIRECTION.md). It records observed behavior separately from proposals. The audit made no changes to routing, model loads, accounts, services or permissions.
 
-**Reading guide.** [Implementation update](#implementation-update) · [Capacity limits](#maximum-context-and-simultaneous-chats) · [Parallel chat evidence](#what-parallel-chats-changed) · [Origins](#how-the-brain-and-worker-model-evolved) · [Original inventory](#original-runtime-inventory) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
+**Reading guide.** [Tool priorities](#local-tool-priorities) · [Implementation update](#implementation-update) · [Capacity limits](#maximum-context-and-simultaneous-chats) · [Parallel chat evidence](#what-parallel-chats-changed) · [Origins](#how-the-brain-and-worker-model-evolved) · [Original inventory](#original-runtime-inventory) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
+
+## Local tool priorities
+
+**Local models come first.** A local lead and worker should see the same operation name, inputs and evidence wherever their grants overlap. Harness owns the tool definition. Gateway selects the allowed subset for each surface and conversation. An assignment narrows that scope. The local acceptance test must run without a cloud model. Keep the original server and operation in the receipt even when a client needs a qualified name.
+
+**Cloud reuse comes second.** Adapt the shared tool to each cloud client where practical. When a provider offers a similar built-in, compare actual behavior and show one implementation when the client allows it. Preserve provider-specific tools for capabilities the local system lacks. Use those tasks to guide local work, with separate tests for cloud compatibility. Do not retry an uncertain side effect through a different provider.
+
+The detailed capability list and promotion criteria live in Harness `docs/TOOL_FAMILIES.md`. Local project agents now advertise short names. The delegated bridge checks approved schemas during discovery and dispatch. The four shared profiles cover 29 tool definitions. Real repository fixtures matched Gateway file reads, Git status and diffs. Search and Google checks used discovery only. GitHub public reads, host control and delegation itself remain outside those four worker profiles.
 
 ## Implementation update
 
