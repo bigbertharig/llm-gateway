@@ -18,6 +18,7 @@ from ..orchestration_client import OrchestrationClient as Manager
 from ..orchestration_client import ManagerError
 from ..fleet import FleetError
 from . import sources
+from .transfers import REMOTE_DOCUMENTS
 from .fleet import FleetInventory
 from .orchestration_install import OrchestrationInstall
 
@@ -47,6 +48,8 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
     attrs = {"runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
              "api-base": api_base, "page-base": page_base,
              "permissions": ",".join(sorted(permissions))}
+    if surface == "remote":
+        attrs["remote-documents"] = ",".join(sorted(REMOTE_DOCUMENTS))
     body = (
         "<body " + " ".join(
             f'data-{name}="{html.escape(value, quote=True)}"' for name, value in attrs.items()) + ">"

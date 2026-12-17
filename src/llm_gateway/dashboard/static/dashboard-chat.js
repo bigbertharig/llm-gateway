@@ -852,21 +852,38 @@ function renderPendingChatImages() {
   const files = $("#chat-pending-files"); files.replaceChildren(); files.hidden = !chatFiles.length;
   chatFiles.forEach((file, index) => {
     const chip = document.createElement("div"); chip.className = "chat-image";
-    chip.textContent = file.name + " — will be converted to text";
+    chip.textContent = dashboardSurface === "remote" ? file.name + " (text only)" : file.name + " — will be converted to text";
     const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "×";
     remove.setAttribute("aria-label", "Remove " + file.name);
     remove.onclick = () => { chatFiles.splice(index, 1); renderPendingChatImages(); };
     chip.append(remove); files.append(chip);
   });
 }
+const remoteDocuments = (document.body.dataset.remoteDocuments || ".txt,.md,.docx,.pdf").split(",");
+if (dashboardSurface === "remote") {
+  $("#chat-file-input").accept = remoteDocuments.join(",");
+  $("#upload-input").accept = [...remoteDocuments, ".png", ".jpg", ".jpeg", ".webp"].join(",");
+  $("#chat-attach-file").textContent = "Attach document or PDF";
+  $("#chat-attachment-help").textContent =
+    "TXT, MD, DOCX and PDF become plain text. Source files become numbered text. Codex accepts PNG, JPEG and WebP.";
+  $("#upload-setup-help").hidden = true;
+  $("#upload-info").textContent =
+    "Upload PNG, JPEG or WebP images, documents, PDFs or source listings. Staged files expire after 24 hours.";
+}
 async function uploadDocuments(files, attachToChat) {
   const owner = chatComposerKey;
   if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
-  const supported = /\.(pdf|txt|md|csv|json|html|xml|py|js|ts|css|log)$/i;
+  const supported = (name) => dashboardSurface === "remote"
+    ? remoteDocuments.some((ext) => name.toLowerCase().endsWith(ext)) ||
+      (!attachToChat && /\.(png|jpe?g|webp)$/i.test(name))
+    : /\.(pdf|txt|md|csv|json|html|xml|py|js|ts|css|log)$/i.test(name);
   const admittedFiles = [];
   if (files.length > 3) throw new Error("Upload at most 3 files at a time.");
   for (const file of files) {
-    if (!supported.test(file.name)) { toast(file.name + " is not a supported document.", "bad"); continue; }
+    if (!supported(file.name)) {
+      toast(file.name + " is outside the supported attachment formats.", "bad");
+      continue;
+    }
     if (!file.size || file.size > 8 * 1024 * 1024) { toast(file.name + " must be under 8 MiB.", "bad"); continue; }
     if (attachToChat && (owner === chatComposerKey ? chatFiles : chatFileDrafts.get(owner) || []).length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
     let data_url = await new Promise((resolve, reject) => { const reader = new FileReader();
@@ -1211,8 +1228,8 @@ $("#chat-file-input").onchange = async (event) => {
 $("#upload-choose").onclick = () => $("#upload-input").click();
 $("#upload-input").onchange = async (event) => {
   const status = $("#upload-status");
-  try { status.textContent = "Uploading and validating…"; await uploadDocuments([...event.target.files], false);
-    status.textContent = "Upload complete."; }
+  try { status.textContent = "Uploading and validating…"; const uploaded = await uploadDocuments([...event.target.files], false);
+    status.textContent = uploaded.length ? "Uploaded " + uploaded.length + " file(s)." : "No files uploaded."; }
   catch (e) { status.textContent = e.message; toast("Upload failed: " + e.message, "bad"); }
   event.target.value = "";
 };

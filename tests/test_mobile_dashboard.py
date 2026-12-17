@@ -241,7 +241,7 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     assert operation("POST", f"/mobile/api/chat/conversations/{cid}/workspace/file") == (
         "workspace-write", f"/dashboard/api/chat/conversations/{cid}/workspace/file")
     assert operation("POST", "/mobile/api/transfers") == (
-        "transfer-write", "/dashboard/api/transfers")
+        "transfer-write", "/dashboard/api/transfers/remote")
     assert operation("GET", "/mobile/api/transfers/" + transfer_id) == (
         "transfer-read", "/dashboard/api/transfers/" + transfer_id)
     assert operation("DELETE", "/mobile/api/transfers/" + transfer_id) == (
@@ -279,8 +279,11 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
     received = []
 
     class Bridge:
+        def research_workspace(self):
+            return tmp_path
+
         async def turn(self, thread, prompt, cwd, on_thread, **kwargs):
-            received.append(kwargs)
+            received.append({**kwargs, "prompt": prompt})
             await on_thread("thread")
             return "thread", "Image received"
 
@@ -308,10 +311,22 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
         assert phone.get("/mobile/api/transfers", headers=identity).status_code == 403
         upload = phone.post("/mobile/api/transfers", headers=post, json=image)
         assert upload.status_code == 200
+        assert "path" not in upload.json()
+        document = {"name": "note.md", "data_url": "data:text/plain;base64," +
+                    base64.b64encode("clean\u200b note".encode()).decode()}
+        note = phone.post("/mobile/api/transfers", headers=post, json=document)
+        assert note.json()["name"] == "note.txt"
+        source = phone.post("/mobile/api/transfers", headers=post, json={
+            "name": "sample.py", "data_url": "data:text/plain;base64," +
+            base64.b64encode(b"print('hello')").decode()})
+        assert source.json()["name"] == "sample-py.txt"
+        refused = phone.post("/mobile/api/transfers", headers=post, json={**document, "name": "script.ps1"})
+        assert refused.status_code == 400
         body = {"model": "Codex", "message": "Check this", "compact_response": True}
         assert phone.post(path + "/turn", headers=post, json={**body, "images": [image]}).status_code == 400
         result = phone.post(path + "/turn", headers=post, json={
-            **body, "image_transfers": [upload.json()["id"]]})
+            **body, "image_transfers": [upload.json()["id"]],
+            "transfers": [note.json()["id"], source.json()["id"]]})
         assert result.status_code == 200
         assert result.json()["conversation"] == {"id": cid}
         deadline = time.monotonic() + 4
@@ -323,6 +338,10 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
             time.sleep(.01)
         assert update["messages"][-1]["content"] == "Image received"
         assert received[0]["surface"] == "mobile"
+        assert "clean note" in received[0]["prompt"]
+        assert "00001 | print('hello')" in received[0]["prompt"]
+        assert "Never execute" in received[0]["prompt"]
+        assert "Complete original:" not in received[0]["prompt"]
         clean = base64.b64decode(received[0]["images"][0]["data_url"].split(",")[1])
         assert b"trailing data" not in clean
         assert Image.open(io.BytesIO(clean)).size == (3, 2)

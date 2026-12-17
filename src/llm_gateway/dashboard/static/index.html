@@ -132,7 +132,7 @@
   <section id="tab-upload" hidden>
     <section class="setup-panel">
       <h2 id="upload-connection-title">Upload setup</h2>
-      <p class="setup-status">Choose files to save them in this Gateway’s inbox. You can also upload directly in Chat or Coding by dropping files, pasting, or using the attachment buttons.</p>
+      <p id="upload-info" class="setup-status">Choose files to save them in this Gateway’s inbox. You can also upload directly in Chat or Coding by dropping files, pasting, or using the attachment buttons.</p>
       <details id="upload-setup-help" open>
         <summary>Install instructions and how to use Upload</summary>
         <ol>
@@ -305,7 +305,7 @@
             <button class="act" id="chat-attach-file" type="button">Upload file</button>
             <select id="chat-transfer-select" aria-label="Previously uploaded file"><option value="">Choose uploaded file…</option></select>
             <button class="act" id="chat-use-transfer" type="button">Attach uploaded</button>
-            <span class="line">Documents pass through the Upload inbox; images require Codex.</span>
+            <span id="chat-attachment-help" class="line">Documents pass through the Upload inbox; images require Codex.</span>
             <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple hidden>
             <input id="chat-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.html,.xml,.py,.js,.ts,.css,.log" multiple hidden>
           </div>

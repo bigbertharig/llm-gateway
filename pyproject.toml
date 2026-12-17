@@ -10,6 +10,8 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.142,<1",
   "Pillow>=12.2,<13",
+  "defusedxml>=0.7.1,<1",
+  "pypdfium2>=5.15.2,<6",
   "httpx>=0.28,<1",
   "zeroconf>=0.140,<1",
   "pywin32>=308,<400; sys_platform == 'win32'",

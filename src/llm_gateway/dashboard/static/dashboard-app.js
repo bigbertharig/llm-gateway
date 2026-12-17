@@ -2,7 +2,7 @@
 const dashboardTabs = new Set(["rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"]);
 const rigConfigured = document.body?.dataset?.runtimeEnabled !== "false";
 if (dashboardSurface === "remote") {
-  if (!hasDashboardPermission("transfer-read") && !hasDashboardPermission("transfer-write"))
+  if (!hasDashboardPermission("transfer-read"))
     dashboardTabs.delete("upload");
   const access = $("#access-surface");
   access.hidden = false;

@@ -767,7 +767,7 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
         return [{"name": "paper.pdf", "type": "application/pdf", "method": "pdf_text",
                  "text": "The finding is 42.", "note": "Extracted PDF text; page images omitted."}]
     monkeypatch.setattr(chat_module, "_document_attachments", extracted_files)
-    monkeypatch.setattr(chat_module, "selected_items", lambda ids: ([{
+    monkeypatch.setattr(chat_module, "selected_items", lambda ids, remote=False: ([{
         "name": "paper.pdf", "type": "application/pdf",
         "data_url": "data:application/pdf;base64,JVBERi0=", "transfer_id": ids[0]}] if ids else []))
     profile = {"id": "harness-gemma4-e4b-64k", "model": "gemma-test", "status": "active", "use": "chat", "good_for": ["chatbot"]}
@@ -1082,7 +1082,7 @@ def test_codex_chat_uses_account_workspace_and_separate_threads(tmp_path, monkey
                  "text": "beginning only", "source_chars": 20000, "truncated": True,
                  "note": "Read as UTF-8 text. Content was truncated to 10,000 characters."}]
     monkeypatch.setattr(chat_module, "_document_attachments", extracted_files)
-    monkeypatch.setattr(chat_module, "selected_items", lambda ids: [document] if ids else [])
+    monkeypatch.setattr(chat_module, "selected_items", lambda ids, remote=False: [document] if ids else [])
 
     class Codex:
         def __init__(self):

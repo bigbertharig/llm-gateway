@@ -49,17 +49,35 @@ retested in this change.
   A Chat assistant reply can be saved as Markdown through the validated Transfer
   admission path, then attached to a Coding conversation. This handoff does not
   grant Chat a general filesystem-write tool.
-- The mobile composer accepts the same bounded Codex picture inputs and converted
-  document types as the main dashboard. It previews pending attachments locally;
-  pictures remain Codex-only and attachments cannot be added to an active steer.
-  Buttons, paste and drop send remote attachments through the same authenticated
-  `/mobile/api/transfers` route as Upload. Enable `transfer-write` for uploads.
-  Listing and downloading existing files require `transfer-read`. Remote PNG,
-  JPEG and WebP still images are decoded and re-encoded without metadata before
-  storage (5 MiB each, 25 megapixels, 10 MiB total per message). Removing a
-  preview does not delete the inbox copy. Local images stay inline.
-  Chat sends transfer IDs and Gateway checks the stored bytes before use.
-  Codex documents are copied into a private workspace directory for later reads.
+- For chat attachments, grant `transfer-write` to the authenticated Tailscale
+  operator. Buttons, paste and drop use `/mobile/api/transfers`. The separate
+  Upload tab and downloads require `transfer-read`. Deleting inbox files requires
+  `transfer-delete`. Remote transfer IDs cannot select local uploads.
+- Codex accepts still PNG, JPEG and WebP images up to 5 MiB each and 25 megapixels,
+  with a 10 MiB total per message. Gateway decodes and re-encodes them to remove
+  metadata. Local chat images stay inline. Send attachments between turns.
+- Remote documents can be UTF-8 TXT or Markdown, standard DOCX, or PDFs with
+  extractable text. Gateway stores only plain UTF-8 text. It ignores embedded
+  files and images, and does not run Word, follow links or perform OCR. Legacy
+  DOC, macro-enabled Word documents and image-only PDFs are unsupported.
+  The input limit is 8 MiB, with up to 100 PDF pages and 1 MiB of extracted text.
+  The model receives the first 10,000 characters. For longer documents, Codex
+  can read the complete cleaned text from its private conversation directory.
+- The document picker also accepts UTF-8 source and configuration files with
+  extensions listed in `REMOTE_SOURCE` in `dashboard/transfers.py`. For example,
+  `sample.py` becomes `sample-py.txt` with line numbers. Gateway never runs the
+  source or saves the original script. Programs, shell launchers, shortcuts,
+  archives, unknown extensions, binary data and hidden source formatting are
+  rejected. A text listing can still contain instructions aimed at an AI agent.
+  Inspect it as untrusted data and review any proposed commands before running them.
+- The remote staging inbox holds up to 1,000 files or 256 MiB. Entries expire
+  after 24 hours and are removed on the next upload or listing. Removing a
+  preview leaves the staged copy until cleanup. Saved chats retain their own
+  copies. Keep Gateway dependencies updated. The filter limits processing time
+  and memory, but it runs as the Gateway user and extracted text can still
+  contain misleading instructions. Use this feature only with trusted operators.
+- When upgrading, install the updated Python dependencies and restart Core
+  before Remote. An updated proxy refuses to send uploads to legacy admission.
 - Desktop and mobile keep six recent conversations in memory. Reopening a cached
   chat fetches appended messages and changed turn state through `/delta`. On
   reconnect or return to the foreground the dashboard checks the active turn
