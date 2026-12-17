@@ -1,6 +1,6 @@
 # LAN chat anchors
 
-An operator can link one saved Codex chat on a desktop with one on a Linux Gateway.
+An operator can link several saved Codex chats between a desktop and a Linux Gateway.
 The desktop checks every 15 seconds while Gateway runs. One SSH connection direction
 handles both directions of message flow. No inbound desktop service is needed.
 
@@ -25,8 +25,10 @@ It does not grant the other Gateway a login. No dashboard token is exchanged.
    `{"database":"/absolute/path/to/conversations.sqlite3","network":"192.168.50.0/24"}`
    in `~/.config/llm-gateway/anchor-receiver.json`.
 4. On the polling machine put
-   `{"host":"my-ssh-alias","address":"192.168.50.32","network":"192.168.50.0/24","link":"<link-id>"}`
+   `{"host":"my-ssh-alias","address":"192.168.50.32","network":"192.168.50.0/24","links":["<link-id>","<another-link-id>"]}`
    in `anchor-peer.json` beside the main chat database. Replace example values.
+   Include one ID per pair. Each pair syncs and forks independently. The original
+   single `link` setting is also supported. The list takes precedence when both exist.
    Keep both configuration files private. Both endpoints must be in the configured
    RFC 1918 IPv4 subnet with a prefix length of at least 24. Reserve the peer address.
 5. Restart services after installing new code, once turns are idle. Check the

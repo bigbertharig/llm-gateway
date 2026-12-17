@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -100,3 +101,29 @@ def test_lan_only():
     ]:
         with pytest.raises(ValueError):
             anchors.check_lan(network, source, target)
+
+
+def test_watch_isolates_forks_and_connection_errors(tmp_path, monkeypatch):
+    first, second, third = "a" * 32, "b" * 32, "c" * 32
+    assert anchors.configured_links({"link": first}) == [first]
+    config = {"host": "pi", "address": "192.168.50.32", "network": "192.168.50.0/24",
+              "links": [first, second, third, first]}
+    (tmp_path / "anchor-peer.json").write_text(json.dumps(config))
+    calls = []
+
+    def poll(path, alias, link, address, network):
+        calls.append(link)
+        if link == second:
+            raise TimeoutError()
+        return "forked" if link == first else "linked"
+
+    async def tick(seconds):
+        if calls.count(third) == 2:
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(anchors, "poll", poll)
+    monkeypatch.setattr(anchors.asyncio, "sleep", tick)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(anchors.watch(tmp_path))
+    assert calls.count(first) == 1
+    assert calls.count(second) == calls.count(third) == 2
