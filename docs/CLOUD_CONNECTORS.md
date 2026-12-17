@@ -1,5 +1,17 @@
 # Cloud account connectors for dashboard chat
 
+## Cloud tool choice
+
+Follow the [local tool priorities](LOCAL_AGENT_DELEGATION.md#local-tool-priorities). Offer useful, permitted Gateway tools alongside the client’s available tools. Keep native selection intact where the session allows it. A requirement to use a particular tool should come from the user, an access boundary or a genuine task dependency.
+
+| Dashboard path | What the current adapter controls |
+|---|---|
+| Codex app server | Gateway adds configured MCP servers and explicitly disables native web search on start and resume. Search activity here cannot establish a preference between native and local search. |
+| Claude Code | Gateway launches a safe, restricted session with a workspace boundary and explicit MCP configuration. Only tools available inside that session can be chosen. |
+| Claude API and OpenRouter | Gateway sends reviewed function definitions on each request. A subscription client’s built-in tools do not automatically accompany an API model. |
+
+When comparing workflows, identify the client, mode, available tools and restrictions. A missing event cannot establish whether a provider used a hidden capability. Retain existing permissions and avoid repeating a write through another adapter when the first outcome is uncertain.
+
 ## Desktop Cloud settings
 
 The desktop dashboard's **Cloud** tab owns direct API-provider configuration. It stores provider
