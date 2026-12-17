@@ -104,7 +104,11 @@ def test_codex_attachment_original_is_private_complete_and_conversation_scoped(t
     assert stored.is_relative_to(workspace / ".git" / "llm-gateway-attachments" / cid)
     assert files[0]["size_bytes"] == len(original)
     assert files[0]["sha256"] == hashlib.sha256(original).hexdigest()
-    assert os.stat(stored).st_mode & 0o777 == 0o600
+    if os.name == "nt":
+        from llm_gateway.windows_acl import require_private_acl
+        require_private_acl(stored)
+    else:
+        assert os.stat(stored).st_mode & 0o777 == 0o600
     context = _file_context(files)
     assert str(stored) in context
     assert "Read it in bounded sections" in context
@@ -153,8 +157,9 @@ def test_chat_store_persists_and_checks_concurrent_turns(tmp_path):
         raise AssertionError("stale turn accepted")
     store.delete(c["id"])
     assert store.list() == []
-    assert root.stat().st_mode & 0o777 == 0o700
-    assert store.path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows stat does not expose POSIX access bits.
+        assert root.stat().st_mode & 0o777 == 0o700
+        assert store.path.stat().st_mode & 0o777 == 0o600
 
 
 def test_completed_turn_keeps_request_time_before_midturn_events_and_answer(tmp_path):
@@ -618,7 +623,7 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
     monkeypatch.delenv("GATEWAY_LOCAL_CODING_ENGINE", raising=False)
     workspace = tmp_path / "repo"
     workspace.mkdir()
-    (workspace / "example.py").write_text("answer = 42\n")
+    (workspace / "example.py").write_text("answer = 42\n", newline="\n")
     (workspace / "preview.png").write_bytes(b"\x89PNG\r\n\x1a\npreview")
     sibling = tmp_path / "orchestration"
     sibling.mkdir()
@@ -1064,7 +1069,7 @@ def test_codex_chat_uses_account_workspace_and_separate_threads(tmp_path, monkey
     workspace = tmp_path / "repo"
     workspace.mkdir()
     (workspace / ".git").mkdir()
-    (workspace / "example.py").write_text("answer = 42\n")
+    (workspace / "example.py").write_text("answer = 42\n", newline="\n")
     from llm_gateway.dashboard import chat as chat_module
     document_bytes = b"beginning only\n" + b"full report evidence\n" * 1000
     document = {"name": "report.md", "type": "text/markdown",

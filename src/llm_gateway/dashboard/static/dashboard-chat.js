@@ -205,10 +205,32 @@ function restoreChatScroll(id) {
 function rememberChatSnapshot(conversation) {
   chatSnapshots.delete(conversation.id);
   chatSnapshots.set(conversation.id, conversation);
-  if (chatSnapshots.size > 6) chatSnapshots.delete(chatSnapshots.keys().next().value);
+  if (chatSnapshots.size > 6) {
+    const oldest = chatSnapshots.keys().next().value;
+    chatSnapshots.delete(oldest);
+    codexActivityCache.delete(oldest);
+  }
+}
+async function fetchChatSnapshot(id) {
+  const path = "chat/conversations/" + encodeURIComponent(id);
+  const cached = chatSnapshots.get(id);
+  if (!cached?._history_token) return api(path, undefined, 30000);
+  const cursor = new URLSearchParams({
+    after_message_id: cached.messages.at(-1)?.id || 0,
+    after_event_id: cached.events.at(-1)?.id || 0,
+    history_token: cached._history_token, turn_token: cached._turn_token
+  });
+  const update = await api(path + "/delta?" + cursor, undefined, 20000);
+  return {...cached, ...update,
+    messages: cached.messages.concat(update.messages),
+    events: cached.events.concat(update.events),
+    historical_turns: update.history_changed ? update.historical_turns : cached.historical_turns,
+    last_turn: update.turn_changed ? update.last_turn : cached.last_turn};
 }
 function chatSnapshotChanged(previous, next) {
   return !previous || previous.id !== next.id || previous.updated_at !== next.updated_at ||
+    previous.messages.length !== next.messages.length || previous.events.length !== next.events.length ||
+    previous.model !== next.model || previous.thread_id !== next.thread_id ||
     previous._history_token !== next._history_token || previous._turn_token !== next._turn_token;
 }
 const narrowChatLayout = window.matchMedia("(max-width: 760px)");
@@ -427,12 +449,9 @@ function mergeCodexActivity(id, turn, events) {
   const turnId = turn?.id || "";
   const prior = codexActivityCache.get(id);
   const merged = new Map();
-  const all = [...(prior?.turnId === turnId ? prior.events : []), ...(events || [])];
-  for (const [index, event] of all.entries()) {
-    const item = event.item || {};
-    const key = item.id || (event.type === "tool"
-      ? "tool:" + [event.name, event.path, event.url, event.started_ms, index].join(":")
-      : [event.method, event.received_at, index].join(":"));
+  // Use stable event identities. Polls repeat the recent event window.
+  for (const event of [...(prior?.turnId === turnId ? prior.events : []), ...(events || [])]) {
+    const key = event.item?.id || JSON.stringify(event);
     merged.set(key, event);
   }
   const result = [...merged.values()];
@@ -694,6 +713,9 @@ function codexActivityLine(event) {
 }
 function renderCodexTurnTimeline(target, turn, events) {
   if (!target || !turn) return;
+  const signature = JSON.stringify([turn.id, turn.steers, events]);
+  if (target.activitySignature === signature) return;
+  target.activitySignature = signature;
   const records = [{kind: "user", at: turn.created_at || "", order: 0, label: "user · request", text: turn.prompt, attachments: turn.attachments}];
   for (const [index, steer] of (turn.steers || []).entries())
     records.push({kind: "user", at: steer.created_at || "", order: 1000 + index,
@@ -838,29 +860,46 @@ function renderPendingChatImages() {
   });
 }
 async function uploadDocuments(files, attachToChat) {
+  const owner = chatComposerKey;
+  if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
   const supported = /\.(pdf|txt|md|csv|json|html|xml|py|js|ts|css|log)$/i;
   const admittedFiles = [];
   if (files.length > 3) throw new Error("Upload at most 3 files at a time.");
   for (const file of files) {
     if (!supported.test(file.name)) { toast(file.name + " is not a supported document.", "bad"); continue; }
     if (!file.size || file.size > 8 * 1024 * 1024) { toast(file.name + " must be under 8 MiB.", "bad"); continue; }
-    if (attachToChat && chatFiles.length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
+    if (attachToChat && (owner === chatComposerKey ? chatFiles : chatFileDrafts.get(owner) || []).length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
     let data_url = await new Promise((resolve, reject) => { const reader = new FileReader();
       reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
     if (data_url.startsWith("data:;base64,")) data_url = data_url.replace("data:;base64,",
       file.name.toLowerCase().endsWith(".pdf") ? "data:application/pdf;base64," : "data:application/octet-stream;base64,");
     const admitted = await api("transfers", {name: file.name, type: file.type, data_url});
     admittedFiles.push(admitted);
-    if (attachToChat) chatFiles.push(admitted);
-    toast(file.name + " uploaded to the Pi.", "good");
+    if (attachToChat) {
+      const pending = owner === chatComposerKey ? chatFiles : (chatFileDrafts.get(owner) || []);
+      pending.push(admitted);
+      if (owner !== chatComposerKey) chatFileDrafts.set(owner, pending);
+      renderPendingChatImages();
+    }
+    toast(file.name + " uploaded to Gateway.", "good");
   }
-  await loadUploads();
+  if (hasDashboardPermission("transfer-read")) await loadUploads();
   renderPendingChatImages();
   return admittedFiles;
 }
 const addChatFiles = (files) => uploadDocuments(files, true);
 
 function attachUploadedFile(file) {
+  if (file?.type?.startsWith("image/")) {
+    if (!isCodexChoice($("#chat-model").value)) return toast("Images require Codex.", "bad");
+    if (chatImages.some((image) => image.transfer_id === file.id)) return;
+    if (chatImages.length >= 3 || chatImages.reduce((n, item) => n + item.size, 0) + file.size_bytes > 10 * 1024 * 1024)
+      return toast("Attach up to 3 images totaling 10 MiB.", "bad");
+    chatImages.push({name: file.name, type: file.type, transfer_id: file.id, size: file.size_bytes,
+      data_url: dashboardApiUrl("transfers/" + encodeURIComponent(file.id))});
+    renderPendingChatImages();
+    return;
+  }
   if (!file || chatFiles.some((item) => item.id === file.id)) return;
   if (chatFiles.length >= 3) { toast("Attach at most 3 files.", "bad"); return; }
   chatFiles.push(file); renderPendingChatImages();
@@ -911,6 +950,7 @@ async function loadUploads() {
   if (!uploadedFiles.length) list.textContent = "No uploaded files yet.";
 }
 async function addChatImages(files) {
+  if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
   if (!isCodexChoice($("#chat-model").value)) {
     chatImageWarning = "This local model cannot read images. Start a Codex chat to send a picture.";
     renderPendingChatImages();
@@ -929,8 +969,15 @@ async function addChatImages(files) {
     if (images.reduce((sum, item) => sum + (item.size || 0), 0) + file.size > 10 * 1024 * 1024) {
       toast("Attached images may total at most 10 MiB.", "bad"); break;
     }
-    images.push({name: file.name || "pasted-image.png", type: file.type, data_url, size: file.size});
-    if (!current) chatImageDrafts.set(owner, images);
+    const name = file.name || "pasted-image." + file.type.split("/")[1];
+    const admitted = dashboardSurface === "remote" ? await api("transfers", {name, type: file.type, data_url}) : null;
+    const pending = owner === chatComposerKey ? chatImages : (chatImageDrafts.get(owner) || []);
+    const size = admitted?.size_bytes ?? file.size;
+    if (pending.length >= 3 || pending.reduce((n, image) => n + image.size, 0) + size > 10 * 1024 * 1024)
+      throw new Error("Attach up to 3 images totaling 10 MiB.");
+    pending.push({name, type: file.type, data_url, size, transfer_id: admitted?.id});
+    if (owner !== chatComposerKey) chatImageDrafts.set(owner, pending);
+    renderPendingChatImages();
   }
   renderPendingChatImages();
 }
@@ -1084,7 +1131,7 @@ function chatProviderChanged() {
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex.";
   $("#chat-attach-row").hidden = false;
-  $("#chat-attach").hidden = !cloud;
+  $("#chat-attach").hidden = !cloud || !hasDashboardPermission("transfer-write");
   renderCodexControls();
   renderPendingChatImages();
   if (tab === "coding" && $("#chat-workspace").disabled) loadCodexAccount();
@@ -1136,13 +1183,28 @@ $("#chat-disconnect").onclick = async () => {
   try { await cloudRequest("codex/logout", "POST", {}); await loadCodexAccount(); }
   catch (e) { toast("Sign-out failed: " + e.message, "bad"); }
 };
-$("#chat-attach").onclick = () => $("#chat-image-input").click();
+$("#chat-attach").onclick = async () => {
+  const fallback = () => $("#chat-image-input").click();
+  if (!window.showOpenFilePicker || !matchMedia("(pointer: fine)").matches) return fallback();
+  let handles;
+  try {
+    handles = await window.showOpenFilePicker({multiple: true, startIn: "downloads", types: [
+      {description: "PNG, JPEG or WebP images", accept: {
+        "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"]}}
+    ]});
+  } catch (error) {
+    if (error.name !== "AbortError") fallback();
+    return;
+  }
+  try { await attachChatSelection(await Promise.all(handles.map((handle) => handle.getFile()))); }
+  catch (error) { toast("Could not read image: " + error.message, "bad"); }
+};
 $("#chat-attach-file").onclick = () => $("#chat-file-input").click();
 $("#chat-use-transfer").onclick = () => {
   attachUploadedFile(uploadedFiles.find((file) => file.id === $("#chat-transfer-select").value));
 };
 $("#chat-file-input").onchange = async (event) => {
-  try { await addChatFiles([...event.target.files]); }
+  try { await attachChatSelection([...event.target.files]); }
   catch (e) { toast("Could not read file: " + e.message, "bad"); }
   event.target.value = "";
 };
@@ -1155,21 +1217,44 @@ $("#upload-input").onchange = async (event) => {
   event.target.value = "";
 };
 $("#chat-image-input").onchange = async (event) => {
-  try { await addChatImages([...event.target.files]); }
+  try { await attachChatSelection([...event.target.files]); }
   catch (e) { toast("Could not read image: " + e.message, "bad"); }
   event.target.value = "";
 };
-$("#chat-input").addEventListener("paste", async (event) => {
+const uploadingChats = new Set();
+async function attachChatSelection(files) {
+  const owner = chatComposerKey;
+  if (!files.length) return;
+  if (uploadingChats.has(owner)) return toast("Wait for the current upload to finish.", "bad");
+  uploadingChats.add(owner);
+  const status = $("#chat-upload-status");
+  status.textContent = "Preparing attachments...";
+  try {
+    const images = files.filter((file) => file.type.startsWith("image/"));
+    const documents = files.filter((file) => !images.includes(file));
+    if (images.length) await addChatImages(images);
+    if (documents.length && owner === chatComposerKey) await addChatFiles(documents);
+  } catch (error) { toast("Could not attach: " + error.message, "bad"); }
+  finally {
+    uploadingChats.delete(owner);
+    if (!uploadingChats.size) status.textContent = "";
+  }
+}
+$("#chat-input").addEventListener("paste", (event) => {
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
   event.preventDefault();
-  try {
-    const documents = files.filter((file) => !file.type.startsWith("image/"));
-    const images = files.filter((file) => file.type.startsWith("image/"));
-    if (documents.length) await addChatFiles(documents);
-    if (images.length) await addChatImages(images);
-  } catch (e) { toast("Could not paste attachment: " + e.message, "bad"); }
+  attachChatSelection(files);
 });
+for (const type of ["dragover", "drop"]) {
+  document.addEventListener(type, (event) => {
+    if (!["chat", "coding"].includes(tab) || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    const allowed = !$("#chat-form").hidden && hasDashboardPermission("transfer-write");
+    event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    if (type === "drop" && allowed) attachChatSelection([...event.dataTransfer.files]);
+  });
+}
 function selectSavedChatModel(model) {
   const select = $("#chat-model");
   if (!model) return;
@@ -1273,7 +1358,10 @@ async function loadChat() {
   chatListCached = true;
   const visible = saved.conversations.filter((c) => (c.mode || "chat") === mode);
   const ids = new Set(saved.conversations.map((c) => c.id));
-  for (const id of chatSnapshots.keys()) if (!ids.has(id)) chatSnapshots.delete(id);
+  for (const id of chatSnapshots.keys()) if (!ids.has(id)) {
+    chatSnapshots.delete(id);
+    codexActivityCache.delete(id);
+  }
   for (const id of chatScrollPositions.keys()) if (!ids.has(id)) chatScrollPositions.delete(id);
   if (openingAtStart === chatOpening && !visible.some((c) => c.id === chatId)) {
     chatId = chatNoSelection ? "" : visible[0]?.id || "";
@@ -1289,6 +1377,7 @@ async function loadChat() {
   const current = visible.find((c) => c.id === chatId);
   const changedElsewhere = current && currentChatSnapshot?.id === current.id &&
     (current.updated_at !== currentChatSnapshot.updated_at ||
+     (current.last_message_id != null && current.last_message_id !== currentChatSnapshot.messages.at(-1)?.id) ||
      current.last_turn_state !== (currentChatSnapshot.last_turn?.state || null));
   if (current && (displayedChatId !== chatId || changedElsewhere) && openingAtStart === chatOpening)
     await openChat(chatId, false, !!changedElsewhere, mode);
@@ -1392,7 +1481,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   const priorName = chatSavedConversations.find((row) => row.id === id)?.display_name;
   let c;
   try {
-    c = await api("chat/conversations/" + encodeURIComponent(id));
+    c = await fetchChatSnapshot(id);
   } catch (error) {
     if ([401, 403].includes(error.status)) clearChatCache();
     if (error.status === 404) {
@@ -1418,6 +1507,12 @@ async function openChat(id, reloadList = true, preserveSelection = false,
 function showChatSnapshot(c, preserveSelection = false) {
   const id = c.id;
   const refreshingDisplayedChat = displayedChatId === id;
+  const prior = currentChatSnapshot;
+  const boundary = $("#chat-history-end");
+  const appendOnly = refreshingDisplayedChat && boundary && prior?._history_token &&
+    prior._history_token === c._history_token && prior.events.length === c.events.length &&
+    prior.messages.length <= c.messages.length && (!prior.messages.length ||
+      prior.messages.at(-1) === c.messages[prior.messages.length - 1]);
   if (refreshingDisplayedChat) saveChatScroll();
   const pendingModel = preserveSelection && refreshingDisplayedChat ? $("#chat-model").value : "";
   showChatComposer(c.mode || "chat", id);
@@ -1464,9 +1559,13 @@ function showChatSnapshot(c, preserveSelection = false) {
   $("#chat-agent-events").hidden = true;
   $("#chat-approvals").hidden = true;
   $("#chat-approvals").dataset.signature = "";
-  box.replaceChildren();
-  const historicalTurns = [...(c.historical_turns || [])];
-  const conversationEvents = [...(c.events || [])];
+  // Only the live turn and newly committed messages need rebuilding.
+  if (appendOnly) {
+    while (boundary.nextSibling) boundary.nextSibling.remove();
+    boundary.remove();
+  } else box.replaceChildren();
+  const historicalTurns = appendOnly ? [] : [...(c.historical_turns || [])];
+  const conversationEvents = appendOnly ? [] : [...(c.events || [])];
   const renderHistoricalTurn = (turn) => {
     const prompt = document.createElement("div"); prompt.className = "chat-message user";
     const meta = document.createElement("div"); meta.className = "meta";
@@ -1499,7 +1598,8 @@ function showChatSnapshot(c, preserveSelection = false) {
       }
     }
   };
-  for (const [index, m] of c.messages.entries()) {
+  for (let index = appendOnly ? prior.messages.length : 0; index < c.messages.length; index++) {
+    const m = c.messages[index];
     flushTranscriptHistory(m.created_at);
     const item = document.createElement("div");
     item.className = "chat-message " + m.role;
@@ -1543,6 +1643,8 @@ function showChatSnapshot(c, preserveSelection = false) {
     }
   }
   flushTranscriptHistory();
+  const end = document.createElement("span");
+  end.id = "chat-history-end"; end.hidden = true; box.append(end);
   if (c.last_turn && c.last_turn.state !== "completed") {
     const notice = document.createElement("div");
     notice.className = "line" + (["failed", "interrupted"].includes(c.last_turn.state) ? " bad" : "");
@@ -1835,12 +1937,12 @@ async function streamChatTurn(id, body, onDelta, onProgress) {
 async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
   let steer = preferSteer;
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (steer && ((turnBody.images || []).length || (turnBody.transfers || []).length))
+    if (steer && (turnBody.images?.length || turnBody.image_transfers?.length || turnBody.transfers?.length))
       throw new Error("The active turn cannot accept attachments. They remain attached; send them when it finishes.");
     try {
       const path = "chat/conversations/" + encodeURIComponent(id) +
         (steer ? "/agent/steer" : "/turn");
-      const body = steer ? {message: turnBody.message} : turnBody;
+      const body = steer ? {message: turnBody.message, compact_response: true} : turnBody;
       return {delivery: steer ? "steer" : "turn", result: await api(path, body)};
     } catch (error) {
       if (error.status !== 409) throw error;
@@ -1849,8 +1951,26 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
   }
   throw new Error("The Codex turn changed state repeatedly. Your message was not duplicated; try once more.");
 }
+function scrollChatToEnd() {
+  const scroller = chatScrollContainer($("#chat-messages"));
+  scroller.scrollTop = scroller.scrollHeight;
+}
+async function syncAcceptedChat(id) {
+  if (chatId !== id || !["chat", "coding"].includes(tab)) return;
+  try {
+    await openChat(id, false, true);
+  } catch (error) {
+    // Delivery succeeded. A failed read must never invite a duplicate send.
+    if (id !== chatId || [401, 403, 404].includes(error.status)) return;
+    $("#chat-status").textContent = "Message sent. Reconnecting...";
+    setTimeout(() => {
+      if (id === chatId && ["chat", "coding"].includes(tab)) syncAcceptedChat(id);
+    }, 3000);
+  }
+}
 $("#chat-form").onsubmit = async (event) => {
   event.preventDefault();
+  if (uploadingChats.has(chatComposerKey)) return toast("Wait for attachments to finish uploading.", "bad");
   const input = $("#chat-input"); let prompt = input.value.trim();
   const cloud = isCodexChoice($("#chat-model").value);
   const steering = !!(cloud && chatId && busyChats.has(chatId));
@@ -1866,7 +1986,7 @@ $("#chat-form").onsubmit = async (event) => {
     renderPendingChatImages();
     return;
   }
-  const turnImages = cloud ? chatImages.map(({name, type, data_url}) => ({name, type, data_url})) : [];
+  const turnImages = cloud ? chatImages.map(({name, type, data_url, transfer_id}) => ({name, type, data_url, transfer_id})) : [];
   const turnFiles = chatFiles.map(({id, name, type}) => ({id, name, type}));
   if (cloud && prompt.toLowerCase().startsWith("/local-agent")) {
     const match = prompt.match(/^\/local-agent\s+(coding|research|research-web|coding-read)\s+([\s\S]+)$/i);
@@ -1903,25 +2023,26 @@ $("#chat-form").onsubmit = async (event) => {
       toast("Steering accepts text only. Send attachments after this turn finishes.", "bad");
       return;
     }
+    const id = chatId;
     input.value = "";
+    const pending = document.createElement("div");
+    pending.className = "chat-message user";
+    pending.textContent = prompt;
+    $("#chat-live").before(pending);
+    scrollChatToEnd();
     try {
-      const delivered = await deliverCodexAtNextBoundary(chatId,
-        {model: "Codex", message: prompt, images: [], transfers: []}, true);
-      const result = delivered.result;
-      chatDrafts.delete(chatId);
-      currentChatSnapshot = result.conversation;
-      const timeline = $("#chat-running-timeline");
-      if (timeline) renderCodexTurnTimeline(timeline, result.conversation.last_turn,
-        codexActivityCache.get(chatId)?.events || result.conversation.last_turn?.activity || []);
-      $("#chat-status").textContent = delivered.delivery === "steer"
-        ? "Guidance added to the active Codex turn."
-        : "The prior turn finished; your message started the next turn.";
-      if (delivered.delivery === "turn") busyChats.add(chatId);
+      const delivered = await deliverCodexAtNextBoundary(id,
+        {model, message: prompt, images: [], transfers: [], compact_response: true}, true);
+      chatDrafts.delete(id);
+      if (chatId !== id) return;
+      await syncAcceptedChat(id);
       toast(delivered.delivery === "steer" ? "Steered the active turn." : "Started the next turn.");
     } catch (e) {
-      input.value = prompt;
+      pending.remove();
+      if (chatId === id && !input.value) input.value = prompt;
+      else chatDrafts.set(id, prompt);
       toast("Could not steer Codex: " + e.message, "bad");
-      await refreshCodexApprovals(chatId);
+      await refreshCodexApprovals(id);
     }
     return;
   }
@@ -1951,8 +2072,7 @@ $("#chat-form").onsubmit = async (event) => {
   const modelReady = !!chatLoadInfo.get(model)?.ready;
   progress.textContent = cloud ? "Starting Codex agent..." : modelReady ? "Generating with " + model + "..." : loadingText(model, started);
   requestAnimationFrame(() => {
-    transcript.scrollTop = transcript.scrollHeight;
-    progress.scrollIntoView({block: "end", behavior: "instant"});
+    if (pending.isConnected) scrollChatToEnd();
   });
   let phase = cloud ? "Working" : modelReady ? "Generating" : "Loading";
   const timer = setInterval(async () => {
@@ -1966,6 +2086,7 @@ $("#chat-form").onsubmit = async (event) => {
   $("#chat-status").textContent = cloud ? (tab === "coding" ? "Codex is working in the selected workspace..." :
     "Codex is researching...") : modelReady ? "Model is loaded; generating a reply..." : "Preparing model and waiting for a reply...";
   let sendingId = chatId;
+  const sendingMode = tab;
   let codexAccepted = false;
   let streamingAnswer = null;
   try {
@@ -1976,16 +2097,21 @@ $("#chat-form").onsubmit = async (event) => {
       chatDrafts.delete("new:" + c.mode);
       chatImageDrafts.delete("new:" + c.mode);
       chatFileDrafts.delete("new:" + c.mode);
-      chatComposerKey = c.id;
-      chatId = c.id;
-      chatBoundModel = c.model;
-      try { localStorage.setItem("dash-chat-id-" + c.mode, c.id); } catch (e) { /* private window */ }
+      sendingId = c.id;
+      if (tab === sendingMode && !chatId) {
+        chatComposerKey = c.id;
+        chatId = c.id;
+        chatBoundModel = c.model;
+        try { localStorage.setItem("dash-chat-id-" + c.mode, c.id); } catch (e) { /* private window */ }
+      }
     }
     if (cloud) await codexSettingsPending;
-    sendingId = chatId; busyChats.add(sendingId); chatBusy = true;
+    busyChats.add(sendingId); chatBusy = busyChats.has(chatId);
     renderLoadedChatModels();
-    if (cloud) refreshCodexApprovals(sendingId);
-    const turnBody = {model, message: prompt, images: turnImages,
+
+    const turnBody = {model, message: prompt, compact_response: true,
+      images: turnImages.filter((image) => !image.transfer_id),
+      image_transfers: turnImages.filter((image) => image.transfer_id).map((image) => image.transfer_id),
       transfers: turnFiles.map((file) => file.id)};
     let out;
     if (!cloud) {
@@ -1994,11 +2120,12 @@ $("#chat-form").onsubmit = async (event) => {
       const content = document.createElement("div"); content.className = "chat-body";
       content.style.whiteSpace = "pre-wrap"; content.textContent = "Thinking…";
       const toolActivity = document.createElement("details"); toolActivity.className = "chat-activity";
-      streamingAnswer.append(meta, content, toolActivity); transcript.insertBefore(streamingAnswer, $("#chat-live"));
+      streamingAnswer.append(meta, content, toolActivity);
+      if (chatId === sendingId) transcript.insertBefore(streamingAnswer, $("#chat-live"));
       let answer = "", events = [];
       out = await streamChatTurn(sendingId, turnBody, (delta) => {
         answer += delta; content.textContent = answer;
-        if (chatId === sendingId) transcript.scrollTop = transcript.scrollHeight;
+        if (chatId === sendingId) scrollChatToEnd();
       }, (event) => {
         events.push(event); renderChatActivity(toolActivity, events, true);
         content.textContent = answer || "Working through tools…";
@@ -2006,7 +2133,7 @@ $("#chat-form").onsubmit = async (event) => {
           $("#chat-status").textContent = chatContextStatus(currentChatSnapshot, null, true);
           refreshLocalContextMeter(sendingId, true);
         }
-        if (chatId === sendingId) transcript.scrollTop = transcript.scrollHeight;
+        if (chatId === sendingId) scrollChatToEnd();
       });
     } else {
       const delivered = await deliverCodexAtNextBoundary(sendingId, turnBody, false);
@@ -2017,11 +2144,12 @@ $("#chat-form").onsubmit = async (event) => {
     chatDrafts.delete(sendingId);
     chatImageDrafts.delete(sendingId);
     chatFileDrafts.delete(sendingId);
-    if (chatId === sendingId) { chatImages = []; chatFiles = []; renderPendingChatImages(); }
-    if (chatId === sendingId) { input.value = ""; await openChat(out.conversation.id);
-      $("#chat-status").textContent = codexAccepted ? (tab === "coding" ?
-        "Codex is working in the selected workspace..." : "Codex is researching...") : chatContextStatus(out.conversation); }
-    else await loadChat();
+    if (chatId === sendingId) {
+      chatImages.splice(0, turnImages.length);
+      chatFiles.splice(0, turnFiles.length);
+      renderPendingChatImages();
+    }
+    await syncAcceptedChat(sendingId);
   } catch (e) { if (streamingAnswer) streamingAnswer.querySelector(".chat-body").textContent =
       "Turn failed. Completed tool steps are shown below and saved for retry.";
     const failure = document.createElement("div"); failure.className = "line bad";
@@ -2032,6 +2160,7 @@ $("#chat-form").onsubmit = async (event) => {
     pending.after(failure);
     if (chatId === sendingId) { $("#chat-status").textContent = e.message;
       if (!input.value) input.value = pendingPrompt; }
+    else if (sendingId && !chatDrafts.get(sendingId)) chatDrafts.set(sendingId, pendingPrompt);
     toast("Chat failed: " + e.message, "bad"); }
   finally { clearInterval(timer); if (!codexAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
     if (chatId === sendingId && !codexAccepted) { progress.hidden = true; syncChatLive();
@@ -2062,10 +2191,32 @@ document.addEventListener("keydown", (event) => {
   stopActiveCodexTurn();
 });
 
+let agentRefresh = null;
 async function refreshCodexApprovals(id) {
+  if (agentRefresh?.id === id) {
+    agentRefresh.queued = true;
+    return;
+  }
+  const request = {id, queued: false};
+  agentRefresh = request;
+  try { await updateCodexAgent(id); }
+  finally {
+    if (agentRefresh === request) {
+      agentRefresh = null;
+      if (request.queued && chatId === id && !document.hidden)
+        setTimeout(() => refreshCodexApprovals(id), 150);
+    }
+  }
+}
+async function updateCodexAgent(id) {
   if (!id || chatId !== id || !isCodexChoice(chatBoundModel)) return;
   try {
-    const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent");
+    const opening = chatOpening;
+    const request = agentRefresh;
+    const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent", undefined, 12000);
+    if (request !== agentRefresh) return;
+    if (id !== chatId || opening !== chatOpening || !["chat", "coding"].includes(tab)) return;
+    if (state.thread_id && codexEventChat !== id) watchCodexEvents(id);
     const finishedCompaction = pendingCodexCompaction?.id === id && (state.events || []).some((event) =>
       event.method === "thread/compacted" &&
       (Date.parse(event.received_at) || 0) >= pendingCodexCompaction.startedAt);
@@ -2110,7 +2261,8 @@ async function refreshCodexApprovals(id) {
     $("#chat-send").title = chatBusy ? "Steer active turn" : "Send message";
     $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
     const transcript = $("#chat-messages");
-    const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90;
+    const scroller = chatScrollContainer(transcript);
+    const follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
     const activity = state.turn?.state === "running"
       ? mergeCodexActivity(id, state.turn, [...(currentChatSnapshot?.last_turn?.activity || []), ...(state.events || [])])
       : [];
@@ -2146,34 +2298,53 @@ async function refreshCodexApprovals(id) {
     if (busyChats.has(id) && last && last.item && chatId === id)
       $("#chat-progress").textContent = "Codex: " + last.item.type + (last.item.command ? " — " + last.item.command : "");
     syncChatLive();
-    if (follow) transcript.scrollTop = transcript.scrollHeight;
+    if (follow) scrollChatToEnd();
   } catch (e) { /* A turn request reports failures. */ }
 }
 async function refreshActiveLocalTurn(id) {
   if (!id || chatId !== id || isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
   try {
-    const [conversation, options] = await Promise.all([
-      api("chat/conversations/" + encodeURIComponent(id)), api("chat/options")]);
+    const opening = chatOpening;
+    const [conversation, options] = await Promise.all([fetchChatSnapshot(id), api("chat/options")]);
+    if (opening !== chatOpening || chatId !== id || !busyChats.has(id)) return;
     chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
-      if (conversation.last_turn.activity?.length) await openChat(id, false, true);
+      if (conversation.last_turn.activity?.length && chatSnapshotChanged(currentChatSnapshot, conversation)) {
+        rememberChatSnapshot(conversation);
+        showChatSnapshot(conversation, true);
+      }
       if (chatId === id) {
-        currentChatSnapshot = conversation;
         const hasToolStep = (conversation.last_turn.activity || []).some((event) => event.type === "tool");
         $("#chat-status").textContent = chatContextStatus(conversation, null, hasToolStep);
       }
       return;
     }
     busyChats.delete(id); chatBusy = false;
-    await openChat(id, false, true); await loadChat();
+    rememberChatSnapshot(conversation);
+    showChatSnapshot(conversation, true);
+    await loadChat();
   } catch (e) { /* The saved turn remains available for the next refresh. */ }
 }
-setInterval(() => {
+function recoverChat(resume = false) {
   if (!chatId || (tab !== "chat" && tab !== "coding") || document.hidden) return;
+  if (resume && currentChatSnapshot?.id === chatId) {
+    agentRefresh = null;
+    watchCodexEvents("");
+    if (currentChatSnapshot?.thread_id && isCodexChoice(chatBoundModel)) watchCodexEvents(chatId);
+  }
   if (isCodexChoice(chatBoundModel)) refreshCodexApprovals(chatId);
   else if (!busyChats.has(chatId)) return;
   else refreshActiveLocalTurn(chatId);
-}, 10000);
+}
+let nextRecovery = 0;
+setInterval(() => {
+  if (Date.now() < nextRecovery && !(busyChats.has(chatId) && isCodexChoice(chatBoundModel))) return;
+  nextRecovery = Date.now() + 10000;
+  recoverChat();
+}, 2500);
+document.addEventListener("visibilitychange", () => recoverChat(true));
+window.addEventListener("online", () => recoverChat(true));
+window.addEventListener("pageshow", (event) => { if (event.persisted) recoverChat(true); });
 
 let codingChatId = "";
 let codingFile = null;
@@ -2393,7 +2564,9 @@ async function loadCodingWorkspace(force = false) {
   if (changed) {
     codingChatId = chatId; codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState();
   }
-  const conversation = await api("chat/conversations/" + encodeURIComponent(chatId));
+  const id = chatId;
+  const conversation = chatSnapshots.get(id) || await fetchChatSnapshot(id);
+  if (chatId !== id || tab !== "coding") return;
   $("#coding-root").textContent = conversation.cwd || "Workspace";
   $("#coding-status-workspace").textContent = conversation.cwd || "Workspace";
   $("#coding-status-agent").textContent = conversation.model || "Coding conversation";

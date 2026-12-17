@@ -52,12 +52,18 @@ retested in this change.
 - The mobile composer accepts the same bounded Codex picture inputs and converted
   document types as the main dashboard. It previews pending attachments locally;
   pictures remain Codex-only and attachments cannot be added to an active steer.
-  The Upload tab sends document bytes across the existing Tailscale HTTPS route
-  into the Pi desktop Transfer inbox and shows the generated local path with a
-  copy action. Chats select admitted transfer IDs. Codex documents are copied
-  into the conversation's private workspace attachment directory so the agent
-  can read past the bounded extracted preview. The GPU host does not join the
-  tailnet and no SMB, subnet route, or browser-supplied server path is used.
+  Buttons, paste and drop send remote attachments through the same authenticated
+  `/mobile/api/transfers` route as Upload. Enable `transfer-write` for uploads.
+  Listing and downloading existing files require `transfer-read`. Remote PNG,
+  JPEG and WebP still images are decoded and re-encoded without metadata before
+  storage (5 MiB each, 25 megapixels, 10 MiB total per message). Removing a
+  preview does not delete the inbox copy. Local images stay inline.
+  Chat sends transfer IDs and Gateway checks the stored bytes before use.
+  Codex documents are copied into a private workspace directory for later reads.
+- Desktop and mobile keep six recent conversations in memory. Reopening a cached
+  chat fetches appended messages and changed turn state through `/delta`. On
+  reconnect or return to the foreground the dashboard checks the active turn
+  and reconnects to Codex events. Reloading the page clears the in-memory cache.
 - Mobile sends show a pending message immediately. The Gateway emits a saved-turn acceptance event before model startup, so the phone can clear the pending state and distinguish delivery from generation.
 - Mobile local-model turns use the gateway's streamed turn path. If the phone
   disconnects, the gateway continues the saved turn; the phone can reopen the

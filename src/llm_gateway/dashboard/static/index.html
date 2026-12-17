@@ -132,12 +132,12 @@
   <section id="tab-upload" hidden>
     <section class="setup-panel">
       <h2 id="upload-connection-title">Upload setup</h2>
-      <p class="setup-status">Choose files to save them in this Gateway’s inbox. In Chat or Coding, choose a saved file and select <b>Attach uploaded</b>.</p>
+      <p class="setup-status">Choose files to save them in this Gateway’s inbox. You can also upload directly in Chat or Coding by dropping files, pasting, or using the attachment buttons.</p>
       <details id="upload-setup-help" open>
         <summary>Install instructions and how to use Upload</summary>
         <ol>
           <li>Gateway includes the inbox. Pick a PDF, text file, code file, or log with <b>Choose files</b>.</li>
-          <li>In Chat or Coding, pick it from <b>Choose uploaded file</b>, then select <b>Attach uploaded</b>. Send your message to share the attachment with the selected model.</li>
+          <li>With inbox access, pick a saved file in Chat or Coding and select <b>Attach uploaded</b>. Send your message to share the attachment with the selected model.</li>
           <li>For screenshots, select Codex and use <b>Attach images</b> in the composer.</li>
         </ol>
         <p>For remote uploads, see <a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/REMOTE_INGRESS.md">How to enable remote transfers</a>.</p>
@@ -300,12 +300,13 @@
           <textarea id="chat-input" maxlength="8000" placeholder="Ask the selected model..."></textarea>
           <div id="chat-slash-menu" class="chat-slash-menu" aria-label="Codex commands" hidden></div>
           <div class="chat-attach-row" id="chat-attach-row" hidden>
-            <button class="act" id="chat-attach" type="button">Attach images</button>
+            <span id="chat-upload-status" role="status"></span>
+            <button class="act" id="chat-attach" type="button" title="Choose or drop PNG, JPEG or WebP images">Attach images</button>
             <button class="act" id="chat-attach-file" type="button">Upload file</button>
             <select id="chat-transfer-select" aria-label="Previously uploaded file"><option value="">Choose uploaded file…</option></select>
             <button class="act" id="chat-use-transfer" type="button">Attach uploaded</button>
             <span class="line">Documents pass through the Upload inbox; images require Codex.</span>
-            <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+            <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple hidden>
             <input id="chat-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.html,.xml,.py,.js,.ts,.css,.log" multiple hidden>
           </div>
           <div id="chat-image-warning" class="line bad" role="alert" hidden>This local model cannot read images. Start a Codex chat to send the picture, or remove it to send text only.</div>

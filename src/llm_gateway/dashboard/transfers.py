@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
+import io
 import os
 import re
 import sqlite3
@@ -18,6 +20,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from .coding_workspace import _windows_open
 from ..orchestration_client import ManagerError
 
 router = APIRouter(prefix="/dashboard/api/transfers", tags=["dashboard-transfers"])
@@ -26,6 +29,7 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 3
 DATA_URL = re.compile(r"^data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$")
 TRANSFER_ID = re.compile(r"^[0-9a-f]{32}$")
+IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".html", ".xml", ".py", ".js", ".ts", ".css", ".log"}
 
 
@@ -45,11 +49,36 @@ def _simple_name(value: object) -> str:
         raise ManagerError(400, "transfer needs a file name")
     name = unicodedata.normalize("NFC", value.strip())
     if (not name or len(name) > 160 or Path(name).name != name
+            or any(char in name for char in '\\:<>"/|?*')
             or any(unicodedata.category(char).startswith("C") for char in name)):
         raise ManagerError(400, "transfer needs a simple file name")
-    if Path(name).suffix.lower() not in TEXT_SUFFIXES | {".pdf"}:
+    if Path(name).suffix.lower() not in TEXT_SUFFIXES | {".pdf"} | IMAGE_FORMATS.keys():
         raise ManagerError(400, "unsupported transfer file type")
     return name
+
+
+def _sanitize_image(data: bytes, suffix: str, mime: str) -> bytes:
+    """Decode one bounded raster and discard metadata and trailing content."""
+    from PIL import Image, ImageOps
+
+    fmt = IMAGE_FORMATS[suffix]
+    limit = 5 * 1024 * 1024
+    if mime != "image/" + fmt.lower() or len(data) > limit:
+        raise ManagerError(400, "Image type must match its extension and size must be at most 5 MiB")
+    output = io.BytesIO()
+    try:
+        with Image.open(io.BytesIO(data), formats=[fmt]) as image:
+            if image.width * image.height > 25_000_000 or getattr(image, "is_animated", False):
+                raise ManagerError(400, "Use a still image up to 25 megapixels")
+            clean = ImageOps.exif_transpose(image).convert(
+                "RGBA" if fmt != "JPEG" and ("A" in image.getbands() or "transparency" in image.info) else "RGB")
+            clean.info.clear()
+            clean.save(output, format=fmt, quality=95)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ManagerError(400, "Invalid or mismatched image") from exc
+    if output.tell() > limit:
+        raise ManagerError(413, "Sanitized image exceeds 5 MiB")
+    return output.getvalue()
 
 
 def _admit(item: object) -> tuple[str, str, bytes]:
@@ -67,7 +96,10 @@ def _admit(item: object) -> tuple[str, str, bytes]:
     if not data or len(data) > MAX_BYTES:
         raise ManagerError(413, "transfer must be between 1 byte and 8 MiB")
     suffix = Path(name).suffix.lower()
-    if suffix == ".pdf":
+    if suffix in IMAGE_FORMATS:
+        mime = match.group(1)
+        data = _sanitize_image(data, suffix, mime)
+    elif suffix == ".pdf":
         if not data.startswith(b"%PDF-"):
             raise ManagerError(400, "file is not a PDF")
         mime = "application/pdf"
@@ -89,8 +121,12 @@ class TransferStore:
         if requested.is_symlink():
             raise RuntimeError("transfer root cannot be a symlink")
         self.root = requested.resolve()
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.root.chmod(0o700)
+        if os.name == "nt":
+            from ..windows_acl import create_private_directory
+            create_private_directory(requested)
+        else:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.root.chmod(0o700)
         self.database = self.root / ".index.sqlite3"
         with self._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS transfers (
@@ -98,7 +134,8 @@ class TransferStore:
                 storage_name TEXT NOT NULL, size_bytes INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, created_at TEXT NOT NULL
             )""")
-        os.chmod(self.database, 0o600)
+        if os.name != "nt":
+            os.chmod(self.database, 0o600)
 
     @contextmanager
     def _db(self):
@@ -118,8 +155,8 @@ class TransferStore:
         transfer_id = uuid.uuid4().hex
         storage_name = transfer_id + "-" + name
         path = self.root / storage_name
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as target:
                 target.write(data)
                 target.flush()
@@ -161,10 +198,14 @@ class TransferStore:
         if row is None:
             raise ManagerError(404, "transfer not found")
         try:
-            fd = os.open(self._path_for(row), os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as source:
-                data = source.read(MAX_BYTES + 1)
-        except OSError as exc:
+            path = self._path_for(row)
+            if os.name == "nt":
+                with _windows_open(self.root, (path.name,), False) as fd:
+                    data = os.read(fd, MAX_BYTES + 1)
+            else:
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+                    data = source.read(MAX_BYTES + 1)
+        except (OSError, ValueError) as exc:
             raise ManagerError(409, "transferred file is unavailable") from exc
         if len(data) != row["size_bytes"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ManagerError(409, "transferred file failed its integrity check")
@@ -189,7 +230,7 @@ def store() -> TransferStore:
 
 
 def selected_items(value: object) -> list[dict]:
-    if value is None:
+    if value is None or value == []:
         return []
     if (not isinstance(value, list) or len(value) > MAX_ITEMS
             or any(not isinstance(item, str) or not TRANSFER_ID.fullmatch(item) for item in value)):
@@ -217,7 +258,7 @@ async def create_transfer(request: Request):
         body = await request.json()
     except (ValueError, UnicodeDecodeError) as exc:
         raise ManagerError(400, "invalid JSON body") from exc
-    return store().create(body)
+    return await asyncio.to_thread(lambda: store().create(body))
 
 
 @router.get("/{transfer_id}")

@@ -109,12 +109,13 @@ function toast(text, cls = "") {
   const t = $("#toast"); t.textContent = text; t.className = "show " + cls;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 9000);
 }
-async function api(path, body) {
+async function api(path, body, timeoutMs = 0) {
   const opt = body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  if (timeoutMs && AbortSignal.timeout) opt.signal = AbortSignal.timeout(timeoutMs);
   const res = await fetch(dashboardApiUrl(path), opt);
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
-  if (!res.ok) { const error = new Error((data.error && data.error.message) || `${res.status} ${res.statusText}`);
+  if (!res.ok) { const error = new Error((typeof data.error === "string" ? data.error : data.error?.message) || `${res.status} ${res.statusText}`);
     error.status = res.status; throw error; }
   return data;
 }

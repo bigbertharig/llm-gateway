@@ -1,6 +1,8 @@
 """Sanitized dashboard upload inbox and transfer routes."""
 
 import base64
+import io
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +30,11 @@ def test_transfer_store_uses_generated_private_path_and_checks_integrity(tmp_pat
     assert path.parent == root
     assert path.name == f"{saved['id']}-report.md"
     assert path.read_bytes() == content
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "nt":
+        from llm_gateway.windows_acl import require_private_acl
+        require_private_acl(path)
+    else:
+        assert path.stat().st_mode & 0o777 == 0o600
     assert datetime.fromisoformat(saved["created_at"]).utcoffset().total_seconds() == 0
     assert store.list() == [saved]
     assert store.read(saved["id"])[1] == content
@@ -80,3 +86,21 @@ def test_transfer_api_lists_downloads_and_deletes_admitted_file(tmp_path, monkey
         assert client.delete("/dashboard/api/transfers/" + record["id"]).status_code == 200
         assert not Path(record["path"]).exists()
         assert client.get("/dashboard/api/transfers/" + record["id"]).status_code == 404
+
+def test_image_transfer_sanitizes_and_rechecks_content(tmp_path, monkeypatch):
+    from PIL import Image
+    monkeypatch.setenv("DASHBOARD_TRANSFER_ROOT", str(tmp_path / "inbox"))
+    source = io.BytesIO()
+    Image.new("RGB", (2, 3), "red").save(source, format="PNG")
+    payload = source.getvalue() + b"private metadata"
+    store = transfers.store()
+    record = store.create({"name": "photo.png", "data_url": data_url(payload, "image/png")})
+    item, = transfers.selected_items([record["id"]])
+    assert item["type"] == "image/png"
+    clean = base64.b64decode(item["data_url"].split(",")[1])
+    assert b"private metadata" not in clean
+    assert Image.open(io.BytesIO(clean)).size == (2, 3)
+    for name, mime, data in [("photo.jpg", "image/jpeg", payload), ("photo.png", "image/png", b"fake"),
+                             ("report:bad.png", "image/png", payload)]:
+        with pytest.raises(ManagerError):
+            store.create({"name": name, "data_url": data_url(data, mime)})

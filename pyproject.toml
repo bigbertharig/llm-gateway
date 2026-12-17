@@ -9,6 +9,7 @@ description = "Private dashboard and API gateway for cloud and Orchestration-man
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.142,<1",
+  "Pillow>=12.2,<13",
   "httpx>=0.28,<1",
   "zeroconf>=0.140,<1",
   "pywin32>=308,<400; sys_platform == 'win32'",

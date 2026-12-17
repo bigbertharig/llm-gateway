@@ -1,5 +1,6 @@
 """Workspace browser confines reads and versioned edits to the selected root."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,17 @@ def test_rejects_escape_and_symlink_swap(tmp_path):
     root.mkdir()
     outside = tmp_path / 'outside.txt'
     outside.write_text('private')
-    (root / 'linked.txt').symlink_to(outside)
+    if os.name == 'nt':
+        # Junctions need no Developer Mode or symlink privilege.
+        import _winapi
+        _winapi.CreateJunction(str(tmp_path), str(root / 'linked'))
+        with pytest.raises(ValueError):
+            list_files(root, 'linked')
+        assert list_files(root)['entries'] == []
+        with pytest.raises(ValueError):
+            read_file(root, 'linked/outside.txt')
+    else:
+        (root / 'linked.txt').symlink_to(outside)
     for name in ('../outside.txt', 'linked.txt', '.secret'):
         with pytest.raises((ValueError, OSError)):
             read_file(root, name)
@@ -45,3 +56,9 @@ def test_reads_only_bounded_signature_checked_raster_images(tmp_path):
     (root / 'fake.png').write_text('<svg onload="alert(1)"></svg>')
     with pytest.raises(ValueError, match='format'):
         read_image(root, 'fake.png')
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows path semantics')
+@pytest.mark.parametrize('name', ['C:relative', 'C:/absolute', '/rooted', 'file.txt:stream', 'CON', 'a./x'])
+def test_windows_rejects_special_paths(tmp_path, name):
+    with pytest.raises(ValueError):
+        read_file(tmp_path, name)
