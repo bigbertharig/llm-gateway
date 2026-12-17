@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 
@@ -49,6 +50,24 @@ def _validate(row, profiles):
         raise ValueError("invalid or ungrouped scenario score")
 
 
+SPEED_FIELDS = ("profile", "workload", "context", "slots", "devices", "layer_split",
+                "ubatch", "samples", "decode_tps", "prefill_tps", "end_to_end_tps", "evidence_sha256")
+
+
+def _validate_speed(row, profiles):
+    if (not isinstance(row, dict) or set(row) != set(SPEED_FIELDS)
+            or row["profile"] not in profiles or not _identifier(row["workload"])
+            or not _hash(row["evidence_sha256"])
+            or any(type(row[k]) is not int or row[k] <= 0 for k in ("context", "slots", "ubatch", "samples"))
+            or any(type(row[k]) not in (float, int) or not math.isfinite(row[k]) or row[k] <= 0
+                   for k in ("decode_tps", "prefill_tps", "end_to_end_tps"))
+            or not isinstance(row["devices"], list) or not row["devices"]
+            or not isinstance(row["layer_split"], list) or len(row["devices"]) != len(row["layer_split"])
+            or not all(isinstance(d, str) and re.fullmatch(r"[A-Za-z0-9 +._-]{1,100}", d) for d in row["devices"])
+            or not all(type(n) is int and n >= 0 for n in row["layer_split"])):
+        raise ValueError("invalid historical runtime measurement")
+
+
 def validate_view(view: dict) -> dict:
     if (not isinstance(view, dict) or set(view) != {"schema", "source_sha256", "models", "view_sha256"}
             or view["schema"] != SCHEMA or not _hash(view["source_sha256"])
@@ -57,11 +76,14 @@ def validate_view(view: dict) -> dict:
         raise ValueError("invalid Gateway capability snapshot")
     for model, entry in view["models"].items():
         if (not _identifier(model) or not isinstance(entry, dict)
-                or set(entry) != {"status", "profiles", "scenarios"}
+                or set(entry) - {"runtime_metrics"} != {"status", "profiles", "scenarios"}
+                or not isinstance(entry.get("runtime_metrics", []), list)
                 or not _identifier(entry["status"]) or not isinstance(entry["profiles"], list)
                 or not all(_identifier(profile) for profile in entry["profiles"])
                 or not isinstance(entry["scenarios"], list)):
             raise ValueError("invalid model description")
+        for row in entry.get("runtime_metrics", []):
+            _validate_speed(row, entry["profiles"])
         for row in entry["scenarios"]:
             _validate(row, entry["profiles"])
     return view
@@ -79,6 +101,10 @@ def project(source: Path) -> dict:
         if not isinstance(entry, dict) or not isinstance(entry.get("profiles"), dict):
             raise ValueError("missing registry profiles")
         models[model] = {"status": entry["status"], "profiles": sorted(entry["profiles"]), "scenarios": []}
+    for item in artifact.get("summary", {}).get("models", []):
+        for speed in item.get("runtime_metrics", []):
+            models[item["model"]].setdefault("runtime_metrics", []).append(
+                {k: speed[k] for k in SPEED_FIELDS})
     for row in library["rows"]:
         if (not isinstance(row, dict) or row.get("model") not in models
                 or not _hash(row.get("evidence_sha256"))):

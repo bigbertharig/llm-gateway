@@ -93,3 +93,30 @@ def test_legacy_unknown_profile_stays_incomplete(tmp_path):
     write(source, {"profile": "*", "status": "incomplete"})
     row = project(source)["models"]["m:1"]["scenarios"][0]
     assert row["profile"] == "*" and row["status"] == "incomplete"
+
+
+def test_offline_metrics_keep_split_results_separate(tmp_path):
+    path = tmp_path / "source"
+    write(path)
+    doc = json.loads(path.read_text())
+    row = dict(profile="default", workload="window-64k-fixed", context=65536, slots=1,
+               samples=2, ubatch=128, devices=["3090 Ti"], layer_split=[40], decode_tps=80,
+               prefill_tps=1400, end_to_end_tps=25, evidence_sha256="b"*64, command="excluded")
+    split = dict(row, devices=["3090 Ti", "1070"], layer_split=[32, 8],
+                 decode_tps=35, evidence_sha256="c"*64)
+    doc["summary"] = {"models": [{"model": "m:1", "runtime_metrics": [row, split]}]}
+    def save():
+        doc.pop("source_sha256")
+        doc["source_sha256"] = hashlib.sha256(json.dumps(
+            doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        path.write_text(json.dumps(doc))
+    save()
+    view = tmp_path / "view"
+    view.write_text(json.dumps(project(path)))
+    records = query(view, model="m:1")["models"]["m:1"]["runtime_metrics"]
+    assert [r["decode_tps"] for r in records] == [80, 35]
+    assert "command" not in records[0]
+    split["decode_tps"] = -1
+    save()
+    with pytest.raises(ValueError, match="runtime measurement"):
+        project(path)
