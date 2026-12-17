@@ -94,3 +94,25 @@ def test_chat_stream_passes_through_lan_front_door(monkeypatch):
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["x-accel-buffering"] == "no"
     assert '"text":"Hi"' in response.text
+
+
+def test_anchor_unlink_only_for_same_origin_lan_post(monkeypatch):
+    from llm_gateway.mobile_dashboard import operation
+
+    path = "/dashboard/api/chat/conversations/" + "a" * 32 + "/unlink"
+    calls = []
+
+    def upstream(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"anchor_state": "unlinked"})
+
+    monkeypatch.setenv("LAN_DASHBOARD_ALLOWED_HOSTS", "raspberrypi.local")
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        headers = {"host": "raspberrypi.local"}
+        assert client.post(path, headers=headers, json={}).status_code == 403
+        headers["origin"] = "https://raspberrypi.local"
+        assert client.get(path, headers=headers).status_code == 404
+        assert client.post(path + "/extra", headers=headers, json={}).status_code == 404
+        assert client.post(path, headers=headers, json={}).json() == {"anchor_state": "unlinked"}
+    assert calls == [("POST", path)]
+    assert operation("POST", path.replace("/dashboard/", "/mobile/")) is None

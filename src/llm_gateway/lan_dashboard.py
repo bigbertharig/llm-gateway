@@ -92,7 +92,7 @@ def _allowed(method: str, path: str) -> bool:
             "/agent/approval", "/agent/command", "/agent/steer", "/agent/interrupt",
             "/codex/settings", "/local/access")):
         return len(path.split("/")[-3]) == 32
-    if re.fullmatch(r"/dashboard/api/chat/conversations/[0-9a-f]{32}/display-name", path):
+    if re.fullmatch(r"/dashboard/api/chat/conversations/[0-9a-f]{32}/(?:display-name|unlink)", path):
         return True
     if path.startswith("/dashboard/api/chat/conversations/") and path.endswith(("/turn", "/model", "/prepare", "/park")):
         return len(path.split("/")[-2]) == 32
