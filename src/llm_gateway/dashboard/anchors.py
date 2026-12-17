@@ -1,4 +1,4 @@
-"""Opt-in two-way sync of one saved Codex transcript over operator-configured SSH.
+"""Opt-in two-way sync of selected Codex transcripts over operator-configured SSH.
 
 One end polls for both directions. The other is a stdio responder, with no
 listening socket. Only an already-bound link may select a conversation.
@@ -212,18 +212,38 @@ def poll(path, alias, link, address, network):
     return sync(path, link, send)
 
 
+def configured_links(entry):
+    """Support the original single-link configuration during rolling updates."""
+    links = entry.get("links", [entry.get("link")])
+    if not isinstance(links, list) or not all(
+            isinstance(link, str) and re.fullmatch("[0-9a-f]{32}", link) for link in links):
+        raise ValueError("Expected a list of anchor IDs")
+    return list(dict.fromkeys(links))
+
+
 async def watch(root):
     config = root / "anchor-peer.json"
+    retired = set()
+    limit = asyncio.Semaphore(4)
+
+    async def check(entry, link):
+        async with limit:
+            try:
+                result = await asyncio.to_thread(poll, root / "conversations.sqlite3", entry["host"], link,
+                                                 entry["address"], entry["network"])
+                if result in ("unlinked", "forked"):
+                    retired.add(link)
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as exc:
+                log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
+
     while True:
         try:
             if config.is_file():
                 entry = json.loads(config.read_text(encoding="utf-8-sig"))
-                result = await asyncio.to_thread(poll, root / "conversations.sqlite3", entry["host"], entry["link"],
-                                                 entry["address"], entry["network"])
-                if result in ("unlinked", "forked"):
-                    return
-        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
+                links = configured_links(entry)
+                await asyncio.gather(*(check(entry, link) for link in links if link not in retired))
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            log.warning("Cannot read chat anchor configuration (%s)", type(exc).__name__)
         await asyncio.sleep(15)
 
 
