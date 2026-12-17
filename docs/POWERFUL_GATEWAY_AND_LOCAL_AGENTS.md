@@ -1,6 +1,6 @@
 # Powerful gateway host and local child agents
 
-See [the brain and worker audit](LOCAL_AGENT_DELEGATION.md) for the original Orchestration design, the current delegation paths and the proposed Qwen4 rollout.
+**Historical deployment notes from November 2026.** The placement proposals and milestones below are retained for context. [One model, many agent chats](LOCAL_AGENT_DELEGATION.md) governs delegation design. A local lead shares one loaded model with private worker chats. A cloud lead uses a headless local pool. Orchestration owns placement and admission.
 
 > Runtime ownership updated November 25: Orchestration owns local model decisions and its controller. Gateway is a request client. Earlier controller-design discussion below is historical; current setup and migration are in [local runtime requests](MANAGER.md).
 

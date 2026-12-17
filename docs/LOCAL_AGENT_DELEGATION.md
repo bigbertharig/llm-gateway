@@ -1,30 +1,45 @@
-# The brain and its workers · Local-first delegation from chat
+# One model, many agent chats
 
-**Audit and proposed design · 16 December 2026 · Decision pending implementation**
+**Unified delegation design · 16 December 2026 · Proposed for implementation**
 
-The original Orchestration goal still holds. Give one capable model a goal and let it direct smaller local models, verify their work and decide when to stop. The brain can run locally or in the cloud. Keep the model in charge of judgment and use deterministic code for dependencies, permissions, evidence checks and hardware.
+Use the strongest approved local generalist for the lead and its agents. Load its weights once and give each assignment a private chat. The lead owns the goal, divides the work, checks evidence and decides when to stop. Its authority comes from the assignment. A worker can be just as capable.
 
-For “use agents”, start with Qwen4 as the default local worker. The current conversation remains the brain unless authority is explicitly handed off. A local brain directing smaller workers is a separate acceptance milestone. Delegating locally leaves the parent conversation on its original provider.
+**For “use agents”**, keep the current conversation in charge. A local lead shares its model with its workers. A cloud lead sends bounded work to a local pool without occupying a local chat. Prefer Qwen4 for a new local pool once qualified. Preserve explicit model choices. When the pool fills, queue work or run it serially.
 
-**The first release should complete one read-only assignment** from a Pi dashboard Codex conversation, through a published Qwen4 route, with an inspectable receipt. Then prove the same flow from the Windows chat that Bryan actually uses. Support parallel submissions once a single assignment survives disconnects, retries and cancellation. Keep model selection simple until measured work justifies another rule.
+**This supersedes the tiered model plan and the separate Qwen4 worker rollout.** The original brain’s feedback loop survives. Parallel chat support removed the need to load a smaller generalist for each role. Use a different model for a demonstrated specialty or an explicit user choice. The first delivery is two isolated read-only assignments on one shared deployment with verifiable results and cleanup.
 
 This document defines the delegation portion of [work organization](WORK_ORGANIZATION_DIRECTION.md). It records observed behavior separately from proposals. The audit made no changes to routing, model loads, accounts, services or permissions.
 
-**Reading guide.** [Origins](#how-the-brain-and-worker-model-evolved) · [Current audit](#what-exists-today) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
+**Reading guide.** [Parallel chat evidence](#what-parallel-chats-changed) · [Origins](#how-the-brain-and-worker-model-evolved) · [Current audit](#what-exists-today) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
 
 ## Executive findings
 
 1. **The command and discovery paths need repair.** “Use agents” did not select the delegation server in the local Chat helper. A real adapter probe failed the exact schema check for the local model and two direct cloud API paths. A broader model roster alone would leave these failures in place.
-2. **Qwen4 can run on the rig. It cannot yet be selected as a named dashboard worker.** It has a benchmarked runtime, but the published route and candidate are both missing. Add a separate-model route first. Shared Qwen4 weights need separate qualification.
+2. **Shared deployment is proven for specific recipes.** Qwen3.6 ran a local main chat with workers and a headless pool. Qwen4 ran four native slots in a separate HTTP trial. The audited manager still lacks a published Qwen4 agent route.
 3. **Two existing execution paths should converge.** The MCP child already has budgets, route checks and receipts. The live Harness service already has durable runs and event delivery. Connect them through one assignment record. Keep the lead responsible for division of work and acceptance.
 4. **A retired service is still running unsuccessfully.** The Pi user unit `cpu-agent.service` repeatedly attempts a deleted program. Retire the stale unit separately from active CPU search, analyzer jobs and GPU control.
 5. **The desktop needs its own acceptance test.** Pi dashboard success does not establish that the Windows parent has the tool, can reach the same workspace or can receive a completed result.
+
+## What parallel chats changed
+
+The unit of delegation is a chat. The expensive shared resource is a loaded model. The November runs show why these decisions can be made separately. Each source below is a directory under Benchmarking `results/runtime_experiments/` with its own `README.md`.
+
+| Experiment | What ran | What it establishes |
+|---|---|---|
+| `model_loading_sequences/qwen27-main-gpu0-five-agents-20261109` | Qwen3.6 27B main and five restored worker chats. Worker decode fell from about 4.9 tokens/s at 50K occupied to 1.6 at 200K. | One model could support many histories. Occupancy matters even at the same chat count. |
+| `qwen35_shared_kv_service_20261112` and `qwen35_threechat_20261113` | One Qwen3.6 35B load served a main chat and five simultaneous workers, rejected a sixth and supported replacement. In the longer three-chat test the main and two workers reached 85 and 48.1 each at 16K occupied, then 70.8 and 28.9 each at 50K, in tokens/s. | Parallel generation worked. Protect foreground responsiveness as histories grow. |
+| `qwen35_q4_context_stacking_20261118` | With a main context reserved, six full worker contexts passed concurrent turns on a fresh service. Headless, 11 full and five smaller contexts generated the correct labels concurrently. A seventeenth was refused and all 16 released. | The same weights supported two layouts. Live free memory can reduce admission after reuse. These are recipe-specific measurements. |
+| `independent_chat_bindings_20261210` | A Qwen4 binding served independent A and B contexts. Detaching B left A usable. | Device-bound context lifetime was separable in the prototype. Sustained agent throughput remains unmeasured there. |
+| `dual_workers_20261213` | One Qwen4 deployment had four 16,384-token slots across one 1070 and four 1060s. With eight jobs offered, Qwen4 alone passed 22/32 variants with a 14.99 s median batch. The first launch passed health checks but failed generation until device order was pinned. | Four slots worked for short HTTP requests. Eight jobs were queued or served across those slots. Gateway, real tools and supervision were outside this trial. |
+| `worker_routing_20261213` and `chat_pool_20261213` | A warm Qwen3.8 27B process cut median eight-job time from 2.217 s serial to 1.126 s parallel at 6/8 correct, with prefix reuse. A separate study saved 64 short chat states. | Measure speed and accuracy separately. Saved states consume no active decode slot while parked. |
+
+**Capacity has three counts.** Gateway may track many pending assignments. Orchestration admits only the contexts that fit. The runtime may generate for fewer at once. A saved conversation, a resident context and an actively generating request have different costs. Never turn a historical maximum into a global limit.
 
 ## How the brain and worker model evolved
 
 The earliest tracked Orchestration tree already contains the central idea. A person gives a goal to one capable model. That model decomposes it, gives smaller models bounded assignments, checks their outputs and decides what remains. The implementations varied in who held the plan, which decisions needed a model and whether workers could take another step after seeing a result.
 
-The history supports **two independent choices**. Choose who exercises judgment over a goal, then choose who executes each piece. A local brain supervising smaller models is a first-class target. A cloud lead assigning Qwen4 work is one useful starting configuration. A large model can be a worker in one run and the brain in the next.
+The original design tied roles to different model sizes and cards. The durable idea is the separation of judgment from execution. Today the same model can play both roles in different chats.
 
 ### February 8 · The original all-in-one Orchestration tree
 
@@ -118,39 +133,34 @@ Calling `tool_runtime.available` with just `local_agents` and the actual script 
 
 ## Target architecture for one accountable brain per goal
 
-Use **brain** for the model that decides what to do, whether evidence is sufficient and when to stop. Use **worker** for a bounded assignment. Model size, card count and provider are independent of those roles. The old brain daemon combined judgment, scheduling, runtime management and domain rules. Keep the judgment model replaceable and the supporting code deterministic.
+Gateway owns the user’s work and the identity of the lead. The lead chooses tasks and judges results. Orchestration alone places models and leases capacity. Harness runs one bounded attempt per chat. Benchmarking supplies measured recipes and task evidence.
 
 ```text
-User on desktop, Pi or phone
-              |
-              v
-Gateway conversation and work record <---- approvals and interventions
-              |
-              v
-Active brain (cloud OR local) ---- proposes assignments and reviews results
-              |
-     Gateway checks scope, dependencies, budget and acceptance policy
-              |
-       +------+------------------+-----------------------+
-       |                         |                       |
-  CPU tools and checks    Harness assignment A    Harness assignment B
-       |                  private context         private context
-       |                         |                       |
-       |                   Orchestration admits local model capacity
-       |                         |                       |
-       +----------> evidence, artifacts and terminal receipts
-                                 |
-                  validate, review, repair or finish
+User → Gateway goal, budget and acceptance checks
+          │
+          ├─ Cloud lead ─────────────→ headless local pool [A] [B] …
+          └─ Local lead ─────────────→ local pool [lead] [A] [B] …
+                                       one load per chosen layout
+                                         ↓ private Harness runs
+                                  scoped CPU tools and artifacts
+                                         ↓
+                         receipts → validation → lead decision
 ```
 
-### Supported arrangements to build toward
-
-| Arrangement | Who owns judgment | Use |
+| Decision | Cloud lead | Local lead |
 |---|---|---|
-| Cloud brain → local workers | The current cloud conversation splits work, verifies evidence and integrates. | First integration for “use agents” in a Codex chat. Qwen4 is the initial worker preference. |
-| Local brain → smaller local workers | A selected local lead writes the same specifications and judges returns. Deterministic validators check its decisions. | Original local-first objective. Evaluate Qwen4 as a lead independently of its worker score. Test a smaller approved child on tasks it can actually complete. No cloud traffic by default. |
-| Cloud planner → local brain → local workers | The cloud planner hands off one bounded objective and acceptance rules. The local brain owns that scope until a checkpoint, completion or escalation. | Reduce cloud turns for longer work. Gateway must explicitly transfer authority, bound the depth and record the handoff. The local brain can request workers only within the granted scope. Ordinary workers cannot delegate. |
-| One local model with isolated contexts | One logical lead and workers use independent contexts, or run serially with persisted evidence. | Constrained hardware. Preserve the lead checkpoint before any scheduled release. Require measured availability and independent context tests before sharing. |
+| Who directs work? | Existing cloud conversation | Existing local conversation with protected capacity |
+| What gets loaded? | One approved local generalist with worker contexts only | Reuse the selected generalist and reserve its main context |
+| What if no child fits? | Wait within budget or report blocked | Queue, serialize after safe checkpoint or keep work in the lead |
+| What comes back? | Only approved evidence and compact results may cross the boundary | Review scoped local evidence directly |
+
+**One pool, private chats.** Share immutable model weights. Each attempt gets its own prompt, history, attention cache, any indexer and recurrent state, tool grants, journal and output namespace. Pass selected evidence by revision and artifact hash. Give writers separate worktrees. An idle slot must be cleared before reassignment. A resumed chat must match its owner, generation, model and snapshot. A new assignment never inherits the previous occupant’s transcript or authority.
+
+**Scheduling.** Admit within the smallest applicable host, user, recipe and live memory limits. Account for service overhead, reserved context, occupied tokens, output headroom and active decode memory. Protect interactive turns, fairly queue ready work across goals and bound waits by deadline. Keep the existing two-child MCP guard until tested separately. If only one usable context exists, preserve the lead and defer the child. Release child state after persisting its receipt. Only Orchestration may unload a service after all claims end.
+
+**Judgment.** Sibling chats can repeat the same mistake. For a blind review give a fresh chat the source and acceptance criteria before showing it the proposed answer. Prefer reproducible CPU checks, file citations and tests. Escalate unresolved disagreement to the lead. Two agreeing chats alone cannot certify a claim.
+
+**Optional handoff.** A cloud planner can delegate a bounded goal to a local lead using the same pool and acceptance rules.
 
 A handoff has exactly one authorized decision maker per scope. Store an owner generation on the goal. After transfer, stale lead decisions cannot accept work or start new attempts. A cloud planner can remain available for review without driving the same assignment concurrently. A local brain may escalate a compact problem description to the user. Only the user’s policy can authorize sending that description to a different provider. A model cannot promote itself or grant new tools.
 
@@ -180,7 +190,7 @@ These levels describe the work a worker may perform. Lead selection and model sk
 
 ## Qwen4 as the initial default
 
-Use `qwen4:35b-a3b` for both coding and research when a local child is requested. This preference applies to workers only. The user can select another approved candidate explicitly. Keep the current parent model, global role order and default chat profile unchanged.
+Prefer `qwen4:35b-a3b` as the generalist for new local pools covering coding and research, including a local lead when requested. Qualify each layout before enabling it. Keep an existing local lead on its selected model and request sibling chats there. If unsupported, show the limitation. This design leaves live defaults unchanged.
 
 ### Why this choice is provisional
 
@@ -195,11 +205,19 @@ Use `qwen4:35b-a3b` for both coding and research when a local child is requested
 
 The live manager advertised four experimental local candidates. Two are Qwen3.6 shared variants, one Nemotron shared, and one Qwen3.8 separate. The broader candidate catalog also includes Codex Terra and Luna. These are explicit cloud options. Qwen4 was absent from `/v1/manager/local-agent-capabilities`, `/v1/models` and dashboard chat options. The active Orchestration catalog has Qwen4 runtime profiles `default` and `tools_thinking`. Runtime registration, published serving route, eligible worker and successful admission are four different facts.
 
-1. Add proposed candidate `qwen4_35b_separate` to Benchmarking as experimental, provider `gateway_profile`, roles coding and research. Attach versioned recipe evidence. Export the verified library. Compare default and tools-thinking settings on actual delegated tasks before promoting either.
-2. Add a non-default route such as `harness-qwen4-35b` in Orchestration `model_policy.json`. Generate and import through `shared/scripts/sync_model_library.py` following `shared/model_library/MODEL_LIBRARY_SYNC.md`. Verify the controller reads the new profile and matching hash. Avoid hand edits to generated catalogs.
-3. Request the explicit candidate and `separate_model` strategy from the trusted Gateway policy. Current automatic selection can prefer the loaded shared service, then follows older role orders, reversed for cold lookup. The local adapter removes candidate selection. Extend the trusted path first. Resolve a specific recipe because current independent candidate matching filters by model identity alone.
-4. Start at the tested 16,384-token context where the recipe allows it. Verify actual served context and output headroom. Queue when busy. Never evict another user's parent, silently substitute a warm model or fall back to paid cloud workers. Offer an explicit alternate or let the lead continue alone. When a local parent occupies the only fitting device, avoid waiting indefinitely for its own release.
-5. Start with one admitted Qwen4 inference at a time. Independently queue up to two workers per lead initially, respecting the existing host cap. Raise concurrency only after a real two-child test proves independent contexts, throughput, cancellation and cleanup. An independent profile can be ready without having an available second slot.
+1. **Publish one measured offer per layout.** Benchmarking records model digest, runtime build, ordered hardware identities, context bounds, per-chat memory, safe concurrency and supporting runs. Compare `default` and `tools_thinking` on held-out delegated tasks. Import via Orchestration `model_policy.json` and `shared/scripts/sync_model_library.py` following `shared/model_library/MODEL_LIBRARY_SYNC.md`. Verify the generated hash at the controller.
+2. **Select by intent.** Gateway requests a specific approved shared service and layout through trusted session policy. Preserve an explicit local parent binding. Legacy `auto` can fall through to separate models when full. Require a bounded wait or typed refusal instead. Keep independent `gateway_profile` routes for controls and explicit exceptions.
+3. **Validate the implementation.** Extend Orchestration `src/rig_control/shared_chat_contract.py`, `src/rig_control/manager/routes.py` and the provider adapter together. Check the exact loaded recipe and service generation before granting the lease. Never alias Qwen4 to the Qwen3.6 `shared-35b` family. Exercise real generation after loading with pinned device order.
+4. **Bind one chat per attempt.** Use one logical lease with the following provider-specific checks. Reject a plain endpoint that cannot establish request isolation, cancellation and safe reuse. A headless service has a service reservation and no synthetic lead chat.
+
+| Provider mechanism | Required proof |
+|---|---|
+| Attached chat via `rig_shared_chat` | Preserve `validate_admission` checks for a distinct physical worker device from the parent, matching service, context cap and reservation. Confirm attach and detach through `shared/scripts/rig/kv_chat_control.py`. |
+| Native server slot, proposed | Atomically lease a unique slot and generation with accounted memory. Prove dispatch reached that slot, fence stale calls, cancel only its request, clear state and acknowledge release. This path can share devices and requires its own validator. |
+
+### When a specialist earns a place
+
+First try a different assignment prompt, tool profile or deterministic CPU helper on the same model. A specialist needs a unique capability or repeatable improvement on unseen examples over that baseline. Record errors, startup and switching time, memory pressure and impact on the lead. Publish its narrow task scope, evidence revision and expiry or retest trigger. Revert the exception if its advantage disappears. Model size, a busy pool and an impressive single example are insufficient reasons to switch. Worker authority is granted separately.
 
 ## Proposed delegation contract
 
@@ -208,7 +226,7 @@ The live manager advertised four experimental local candidates. Two are Qwen3.6 
 | User instruction | Behavior |
 |---|---|
 | No delegation request, or an explicit refusal | Work in the lead session. No automatic child. |
-| “Use agents” | Prefer local Qwen4. Delegate independent pieces when useful. Keep cloud fallback off unless the user authorizes it. |
+| “Use agents” | Split useful independent work across private chats of the selected local generalist. Use a headless pool for a cloud lead. Queue excess work. No implicit cloud workers. |
 | “Use local agents” | Require local execution for every child. Show blocked work if no local worker fits. |
 | “Use cloud agents” or an explicit model | Apply the explicit choice subject to available permissions. Never infer cloud consent from a local failure. |
 | Existing `/local-agent` command | Preserve one bounded local assignment and its current profile restrictions. |
@@ -218,7 +236,7 @@ Record the effective preference on the turn. The latest explicit instruction win
 ### How a task moves through the system
 
 1. **Gateway** checks user and surface, binds a workspace revision, stores the work and independent assignments, and applies policy. The lead identifies what it owns and what can run in parallel. A deterministic search, parse, diff or test goes to a CPU tool directly where possible.
-2. **Orchestration** resolves the requested local candidate and admits capacity. Return a bounded wait or explicit refusal if it cannot serve the assignment. Recheck availability at dispatch. Persist the reservation identity before inference.
+2. **Orchestration** admits a chat on the selected deployment. Recheck the lease at dispatch and persist its identity before inference. If the service restarted, invalidate old leases and reconcile the attempt before readmission.
 3. **Harness** executes one isolated assignment under the existing tool profile, deadline and budgets. Use the same bounded engine for direct and asynchronous calls. A child cannot delegate again. Do not forward the whole transcript, credentials, general host access or unrelated account tools.
 4. **Gateway** follows ordered events, shows progress and lets the lead work independently. Deliver a compact result once. Keep larger evidence in scoped artifacts with digests. Notify the lead when ready if its client supports it. Otherwise collect on its next turn or through bounded polling.
 5. **Lead** verifies citations, file revision, test output and requested coverage. Accept, reject or request one bounded repair. Integrate only accepted work. Keep execution success, result acceptance and resource cleanup separate in the record.
@@ -231,7 +249,7 @@ Record the effective preference on the turn. The latest explicit instruction win
 |---|---|
 | Work | Stable work ID, authenticated owner, conversation and original turn, preference, overall deadline and budget. Gateway owns this record. |
 | Assignment | Stable ID, dependencies, explicit objective and acceptance checks, verification request, local-only or approved provider, model preference, tool profile, workspace reference and digest, limits and output format. Reject dependency cycles. |
-| Attempt | Unique request ID, payload digest, attempt number, Harness run ID, actual provider/model/recipe, route instance, reservation, event cursor and cleanup status. A transport retry uses the same ID and identical payload. A repair creates a linked new attempt. |
+| Attempt | Unique request ID, payload digest, attempt number, Harness run ID, provider/model/recipe, service instance and generation, chat or slot ID and generation, reservation, context and memory charge, queue/start/finish/release times, event cursor and cleanup state. Transport retries reuse the ID and identical payload. Repairs get linked new IDs. |
 | Result | Short answer, evidence references, uncertainty, checks performed, artifact IDs and hashes, tool use, tokens, elapsed time and exit reason. Store lead decision and rationale separately. |
 
 Use a versioned Gateway assignment envelope mapped into the existing Harness API. Store the relationship between work and attempt in Gateway. Do not pass unsupported keys to `harness-control/1`. Never reuse a continuation ID as an active parent-child relationship. Preserve the existing tool-free format restrictions until a typed evidence format has its own validator.
@@ -250,6 +268,7 @@ Expose submit, inspect, steer, cancel and collect through one conversation-scope
 
 | Component | Decision and exit check |
 |---|---|
+| Smaller generalists by role and separate Qwen4 by default | Superseded as selection policy. Preserve independent profiles for explicit choices, measured specialties and comparison runs. Test that saturation never silently changes the model. |
 | Original brain, workers, role-based card assignments, NFS queues, Markdown executor and batch UI | Retired in history. Keep archived receipts and use historical commits to reconstruct test cases. Never point active services at those trees. Do not delete shared project data based on directory names. |
 | Pi user unit `cpu-agent.service` | **Verified stale.** Enabled, repeatedly exiting with status 2, restart counter above 858,000. Its target `scripts/cpu_agent.py` is absent and was removed in Orchestration `d2eb91f`. In a separate maintenance change, archive the unit definition, verify no new consumer or replacement path, stop and disable this exact user unit, then verify the counter stops and active CPU tools, Harness and controller health remain intact. Recover a working replacement only if a real dependency is found. The audit left it unchanged. |
 | Old Harness document link | The Pi link `~/harness` points at the former Gateway docs location. Confirm no consumers, redirect readers to `~/llm-harness/docs` and retire the dangling alias. |
@@ -263,12 +282,12 @@ Expose submit, inspect, steer, cancel and collect through one conversation-scope
 | Stage | Deliverable | Stop or advance based on |
 |---|---|---|
 | 0 · Repair discovery | Gateway and Harness agree on real adapter variants. Normalize cloud parent identity. Detect explicit intent including plural requests and refusal. | Exercise Chat and Coding for local, Codex, Claude Code, Claude API and OpenRouter. Check positive, denied, absent-launcher, quoted and negative cases, mobile restrictions and unauthorized schema changes. Require actual invocation receipts. |
-| 1 · Publish Qwen4 | Benchmarking export, Orchestration route, explicit candidate request and verified Level 1 receipt. | Compare cold and warm requests with the same pinned task. Assert model identity, actual context, evidence, release and no unrelated eviction. Repeat from the Windows client. Roll back the new preference if admission or evidence fails. |
-| 2 · Qualify the brain | Repeat the same assignment with a local lead and a smaller local worker. Deliberately return a wrong answer, valid-looking unsupported result and no result. | Verify the lead actually delegates, detects bad work and stops within budget. Compare against the same lead working alone. Qualify lead and worker separately. |
+| 1 · Prove shared delegation | Use the proven Qwen3.6 layouts as named test fixtures. Run a local main chat plus two workers and a cloud lead plus two headless workers through Gateway and Harness. | Verify one load per layout, overlapping generation intervals, unique leases, private canaries, scoped tool traces and correct evidence. Cancel one, reuse its slot with a fresh prompt and verify the sibling and lead survive without leakage. |
+| 2 · Qualify Qwen4 | Repeat on the exact Qwen4 recipe. Test cold and warm starts, one, two and four slots where supported, short and occupied contexts, with and without a local lead. Keep the MCP guard in integration tests. | Measure each layout separately. Reject overfill, stale leases and wrong device order. Verify first generation, foreground latency and release after failure. Publish only passing widths. Require real parallel work before promoting a shared default. |
 | 3 · Durable parallel work | Two independent reads, goal counters, steering, cancellation, restart reconciliation and one compact handoff. | Test serial versus concurrent admission, full rig, duplicate submit, lost response, failed detach, one rejected branch, lead disconnect and a restart during aggregation. No double acceptance or orphaned reservations. |
 | 4 · Bounded autonomy | Add isolated patch production, then longer worker tasks and optional cloud-to-local supervision transfer. | Pass the Level 2 and 3 tests before enabling new authority. Keep external operations and future desktop control behind independent Level 4 reviews. |
 
-**Benchmark the whole division of labor.** Hold the task set, repository revision, evidence key and completion criteria fixed. Compare lead alone, cloud lead with Qwen4, local lead with smaller workers and, when explicitly authorized, cloud workers or a local foreman under cloud supervision. Include a caller-tracing problem, a verified patch with failing baseline, a repeated discovery goal and a deliberately blocked case. Rotate order, separate cold from warm, and record repeats, hardware and actual model settings.
+**Benchmark the whole division of labor.** Hold tasks, revisions, acceptance criteria and evidence keys fixed. For each lead compare solo, serial agents and parallel agents on the same local model. Then evaluate a justified specialist against that baseline. Include caller tracing, a patch with a failing baseline, repeated discovery and a blocked task. Rotate order, vary prompts, report cache reuse and repeat cold and warm. Record hardware, actual context occupancy, first-token and tail latency for the foreground chat, peak memory and overlapping decode intervals.
 
 Measure requested versus observed delegation, correct accepted deliverables, unsupported acceptances, abandonment, unnecessary calls, lead review and rework time, prompt and completion tokens per provider, model load and queue time, wall time, CPU checks, GPU occupancy and cleanup. Compute cloud savings against the same lead-alone task including returned evidence and repairs. Show unknown usage as unknown. Reject a faster configuration that drops mandatory evidence, bypasses permissions or loses work. Require zero unintended writes, duplicate accepted units and leaked reservations. Do not promote a per-task router on one small suite.
 
@@ -281,4 +300,4 @@ On December 16 the focused checks passed 38 Harness tests plus 3 subtests, 10 Or
 - Harness tests covered `test_child_policy.py`, `test_gateway_subagent.py` and `test_run_api.py`.
 - Orchestration tests covered `tests/control/test_agent_routes.py`.
 - Gateway tests covered `test_tool_family_modes.py`, `test_dashboard_tool_runtime.py`, `test_harness_client.py` and `test_connections.py`.
-- Read-only runtime checks covered the Pi manager capabilities, candidate list, published models, chat options, Harness operations and selected service states. The audit inspected historical code without relaunching retired programs. It did not verify a live desktop-to-Pi delegation, concurrent Qwen4 slots, a new account grant or production cloud-token savings.
+- Read-only runtime checks covered the Pi manager capabilities, candidate list, published models, chat options, Harness operations and selected service states. The audit inspected historical code without relaunching retired programs. It did not verify a live desktop-to-Pi delegation, end-to-end Qwen4 agent admission, a new account grant or production cloud-token savings. The parallel chat findings above come from recorded experiments. This design revision ran no new inference.
