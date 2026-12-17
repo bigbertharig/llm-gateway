@@ -293,6 +293,36 @@ assert.equal(target.kids[0].kids[2].attachments[0], image);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_explorer_retries_after_gateway_restart_and_caches_success():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    loader = source[source.index("async function loadCodingWorkspace"):source.index('$("#coding-refresh").onclick')]
+    script = """
+const assert = require("node:assert/strict");
+const chatId = "a", codingChatId = "a", tab = "coding";
+const chatSnapshots = new Map([[chatId, {cwd:"workspace", model:"Codex"}]]);
+const tree = {}, $ = selector => selector === "#coding-tree" ? tree : {};
+let attempts = 0;
+async function loadCodingTree() {
+  if (++attempts === 1) throw new Error("temporarily unavailable");
+  tree.firstElementChild = {tagName:"UL"};
+}
+""" + loader + """
+(async () => {
+  await loadCodingWorkspace();
+  assert.equal(tree.textContent, "temporarily unavailable");
+  tree.firstChild = {nodeType:3};
+  await loadCodingWorkspace();
+  await loadCodingWorkspace();
+  assert.equal(attempts, 2);
+})();
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_codex_allowance_uses_actual_duration_and_local_reset_date():
     from pathlib import Path
     import subprocess

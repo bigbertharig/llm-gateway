@@ -2595,9 +2595,10 @@ async function loadCodingWorkspace(force = false) {
   $("#coding-root").textContent = conversation.cwd || "Workspace";
   $("#coding-status-workspace").textContent = conversation.cwd || "Workspace";
   $("#coding-status-agent").textContent = conversation.model || "Coding conversation";
-  if (force || changed || !$("#coding-tree").firstChild) {
+  // A failed request leaves a text message. Only a rendered list counts as cached.
+  if (force || changed || !$("#coding-tree").firstElementChild) {
     try { await loadCodingTree(); }
-    catch (error) { $("#coding-tree").textContent = error.message; }
+    catch (error) { if (chatId === id && tab === "coding") $("#coding-tree").textContent = error.message; }
   }
 }
 $("#coding-refresh").onclick = () => loadCodingWorkspace(true).catch((error) => toast(error.message, "bad"));
