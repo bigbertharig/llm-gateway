@@ -2731,6 +2731,54 @@ async function loadCodingFile(path) {
   }
   activateCodingDocument(codingDocuments.get(key));
 }
+function relativeChatWorkspacePath(raw, root = activeChatWorkspace) {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 1200) return null;
+  let path = raw.trim().replace(/^<|>$/g, "");
+  try {
+    if (/^file:\/\//i.test(path)) {
+      const file = new URL(path);
+      if (file.protocol !== "file:" || file.host && file.host !== "localhost") return null;
+      path = decodeURIComponent(file.pathname);
+      if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+    } else path = decodeURIComponent(path);
+  } catch (error) { return null; }
+  path = path.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[A-Za-z]:\//.test(path)) return null;
+  const absolute = path.startsWith("/") || /^[A-Za-z]:\//.test(path);
+  if (absolute) {
+    if (typeof root !== "string" || !root) return null;
+    const normalizedRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const windows = /^[A-Za-z]:\//.test(normalizedRoot);
+    const comparablePath = windows ? path.toLocaleLowerCase("en-US") : path;
+    const comparableRoot = windows ? normalizedRoot.toLocaleLowerCase("en-US") : normalizedRoot;
+    if (!comparablePath.startsWith(comparableRoot + "/")) return null;
+    path = path.slice(normalizedRoot.length + 1);
+  }
+  path = path.replace(/^\.\//, "");
+  const parts = path.split("/");
+  if (!path || path.length > 400 || parts.some((part) => !part || part === ".." || part.startsWith(".") || part.includes("\0")))
+    return null;
+  return parts.join("/");
+}
+async function openChatWorkspacePath(raw) {
+  if (currentChatSnapshot?.mode !== "coding" || !chatId) {
+    toast("Workspace files can be opened from a Coding conversation.", "bad"); return;
+  }
+  const path = relativeChatWorkspacePath(raw);
+  if (!path) {
+    toast("That link is outside this conversation's workspace.", "bad"); return;
+  }
+  try {
+    if (narrowCodingLayout.matches) setMobileCodingView("files");
+    await loadCodingFile(path);
+    const doc = codingDocuments.get("file:" + path);
+    if (doc && splitLayout.matches) {
+      doc.right = true;
+      if (codingFile === doc) showCodingEmptyState();
+      showRightFile(doc);
+    }
+  } catch (error) { toast("Could not open " + path + ": " + error.message, "bad"); }
+}
 $("#coding-edit").onclick = () => {
   if (!codingFile || codingFile.kind !== "text" || codingFile.truncated) return;
   codingFile.editing = true; codingFile.draft ??= codingFile.content; activateCodingDocument(codingFile);
