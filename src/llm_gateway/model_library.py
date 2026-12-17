@@ -4,14 +4,23 @@ import json
 from pathlib import Path
 
 
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate model-library field")
+        result[key] = value
+    return result
+
+
 def read_library(path: Path) -> dict:
-    artifact = json.loads(path.read_text(encoding="utf-8"))
-    if artifact.get("schema") != "gpu-rig-model-library/2":
+    artifact = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    if not isinstance(artifact, dict) or artifact.get("schema") != "gpu-rig-model-library/2":
         raise ValueError("unsupported model-library schema")
     digest = artifact.get("source_sha256")
     payload = {key: value for key, value in artifact.items() if key != "source_sha256"}
     calculated = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                                            ensure_ascii=True).encode("utf-8")).hexdigest()
+                                            ensure_ascii=True, allow_nan=False).encode("utf-8")).hexdigest()
     if digest != calculated:
         raise ValueError("invalid model-library source hash")
     return artifact
