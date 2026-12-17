@@ -29,6 +29,7 @@ from ..orchestration_client import OrchestrationClient as Manager
 from ..orchestration_client import ManagerError
 from ..orchestration_client import RigUnavailable
 from ..orchestration_client import Profiles
+from ..context_policy import CONTEXT_TIERS
 from .codex_bridge import (CodexAppServerExited, CodexBridge, CodexBridgeError, CodexTurnInterrupted,
                            CodexUsageLimitError)
 from .claude_api import ClaudeApi, ClaudeApiError
@@ -466,6 +467,58 @@ def malformed_reasoning(text: str) -> bool:
     # is saved or continued into an even more poisoned chat context.
     compact = re.sub(r"\s+", " ", text).strip()
     return len(text) >= 400 and len(compact) * 3 < len(text)
+
+
+def shared_replay_bytes(capacity: int, incoming_bytes: int) -> int:
+    """Budget history separately from the current turn and compaction reserve."""
+    if type(capacity) is not int or capacity <= 0:
+        return 0
+    reserve = 512 + max(4096, capacity // 20)
+    window = (int(capacity * 0.8) - reserve - 1) * 3
+    return max(0, min(64000, window - incoming_bytes, 1024 * 1024 - incoming_bytes - 4096))
+
+
+def chat_context_demand(conversation, prompt="", file_context="", *, shared, checkpoint=None):
+    """Estimate incoming work using the checkpoint policy's UTF-8 heuristic.
+
+    The owner checks actual capacity. Do not sum historical KV with a replay
+    of the same messages or change a warm session's size as history grows.
+    """
+    incoming = prompt.strip() + ("\n\n" + file_context if file_context else "")
+    incoming_bytes = len(incoming.encode("utf-8"))
+    history_bytes = 0
+    if shared and conversation.get("messages") and not conversation.get("shared_chat_id"):
+        history = active_context(conversation["messages"], checkpoint)
+        history_bytes = len(shared_history_handoff(
+            history, CONTEXT_TIERS[-1],
+            max_bytes=shared_replay_bytes(CONTEXT_TIERS[-1], incoming_bytes),
+            checkpoint_summary=checkpoint["summary"] if checkpoint else None,
+        ).encode("utf-8"))
+    if not incoming_bytes and not history_bytes:
+        return None  # An empty prewarm keeps Orchestration's published default.
+    cost = (incoming_bytes + history_bytes + 2) // 3
+    # Mirror the compaction boundary and reserve space for generation and tools.
+    for tier in CONTEXT_TIERS:
+        if cost + 512 + max(4096, tier // 20) < int(tier * 0.8):
+            # Small ordinary requests use the profile's own fit and context.
+            return tier if shared or tier > CONTEXT_TIERS[0] else None
+    raise ManagerError(422, "Message and attachments exceed the largest chat window",
+                       context_capacity_exhausted=True)
+
+
+def observed_chat_capacity(status, service):
+    """Only a live, healthy observation with a declared window can quote slots."""
+    cap = service.get("worker_capacity")
+    if (status.get("from_copy") or status.get("reachable") is False
+            or (status.get("rig") or {}).get("reachable") is False
+            or (status.get("guard") or {}).get("loads_admitted") is False
+            or (status.get("guard") or {}).get("level") in ("bad", "stop")
+            or (status.get("gpu_scan") or {}).get("ok") is False
+            or not service.get("instance_id") or service.get("status") != "ready"
+            or not isinstance(cap, dict) or cap.get("status") != "observed"
+            or type(cap.get("context_capacity")) is not int or cap["context_capacity"] < 1):
+        return {}
+    return cap
 
 
 def context_history(messages: list[dict], context_length: int | None, max_chars: int = 100000) -> list[dict]:
@@ -1359,12 +1412,16 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     def offered() -> dict[str, dict]:
         return profiles.chat_offers if manager is not None else {}
 
-    async def prepare_shared(cid: str, conversation: dict) -> dict:
+    async def prepare_shared(cid: str, conversation: dict, prompt="", file_context="") -> dict:
         if shared_inference is None:
             raise ManagerError(503, 'Shared inference is unavailable')
         async with shared_setup:
             profile = conversation['model']
-            result = await require_manager(manager).prepare_chat_profile(profile, owner=cid)
+            checkpoint = await asyncio.to_thread(get_store(cid).context_checkpoint, cid)
+            demand = chat_context_demand(conversation, prompt, file_context,
+                                         shared=True, checkpoint=checkpoint)
+            result = await require_manager(manager).prepare_chat_profile(
+                profile, owner=cid, context_tokens=demand)
             current = await asyncio.to_thread(get_store(cid).get, cid)
             if current['model'] != profile:
                 raise ManagerError(409, 'Conversation model changed during runtime admission')
@@ -1452,7 +1509,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         if rig_available and getattr(manager, "rig", None) is not None:
             try:
                 rig_status = await require_manager(manager).rig.status()
-                shared = rig_status.get("shared_kv_service") or {}
+                if (rig_status.get("from_copy") or rig_status.get("reachable") is False
+                        or (rig_status.get("rig") or {}).get("reachable") is False):
+                    rig_available = False
+                    ready.clear()
+                    availability = {"busy": True, "reason": "rig status stale", "ready_profiles": []}
+                else:
+                    shared = rig_status.get("shared_kv_service") or {}
                 shared_profile = next((pid for pid, spec in SHARED_PROFILES.items()
                                        if spec["model"] == shared.get("model") and pid in choices), None)
                 if shared.get("status") == "ready" and shared_profile:
@@ -1473,14 +1536,14 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         if shared.get("status") == "ready" and isinstance(shared.get("model"), str):
             shared_profile = next((pid for pid, spec in SHARED_PROFILES.items()
                                    if spec["model"] == shared["model"]), shared["model"])
-            worker_capacity = shared.get("worker_capacity") or {}
+            worker_capacity = observed_chat_capacity(rig_status, shared)
             observed_capacity = worker_capacity.get("status") == "observed"
             free_gpu_count = worker_capacity.get("free_gpu_count") if observed_capacity else None
             free_gpu_ids = worker_capacity.get("free_gpu_ids") if observed_capacity else []
             available_chat_slots = (worker_capacity.get("available_chat_slots")
                                     if observed_capacity else None)
-            if not isinstance(available_chat_slots, int):
-                available_chat_slots = free_gpu_count
+            if type(available_chat_slots) is not int or available_chat_slots < 0:
+                available_chat_slots = None
             loaded_models.append({"id": shared_profile, "model": shared["model"], "kind": "shared",
                                   "service_instance_id": shared.get("instance_id"),
                                   "gpu_ids": sorted({row["gpu"] for row in shared.get("chats", [])
@@ -2251,10 +2314,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             raise ManagerError(409, "conversation uses another model; switch it explicitly or start a new conversation")
         spec = choices[model]
         if model in SHARED_PROFILES:
-            prepared = await asyncio.wait_for(prepare_shared(cid, conversation), timeout=900)
+            prepared = await asyncio.wait_for(
+                prepare_shared(cid, conversation, prompt, file_context), timeout=900)
             port = None
         else:
-            prepared = await asyncio.wait_for(manager.prepare_chat_profile(model, owner=cid), timeout=900)
+            demand = chat_context_demand(conversation, prompt, file_context, shared=False)
+            prepared = await asyncio.wait_for(
+                manager.prepare_chat_profile(model, owner=cid, context_tokens=demand), timeout=900)
             port = prepared["runtime_route"]
         shared_history = None
         if model in SHARED_PROFILES:
@@ -2441,13 +2507,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "Do not repeat an identical tool call; change its path, query, or line range.\n\nUser request:\n" +
                 messages[-1]["content"])
         if model in SHARED_PROFILES and prepared.get("used_tokens") == 0 and conversation["messages"]:
-            # The rig's shared turn endpoint accepts at most 65,536 message
-            # bytes. Leave space for the current request and tool instructions.
+            # Cap replay by the actual token window and the transport envelope.
+            # A cold rebind can have less context than the original chat.
             current = messages[-1]["content"]
             checkpoint = get_store(cid).context_checkpoint(cid)
             handoff = shared_history_handoff(
                 history, prepared.get("context_length"),
-                max_bytes=max(0, 65536 - len(current.encode("utf-8")) - 4096),
+                max_bytes=shared_replay_bytes(prepared.get("context_length"), len(current.encode("utf-8"))),
                 checkpoint_summary=checkpoint["summary"] if checkpoint else None)
             if handoff:
                 messages[-1]["content"] = handoff + current
@@ -2750,7 +2816,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             if not isinstance(answer, str) or not answer.strip() or malformed_reasoning(answer):
                 raise ManagerError(502, "shared model produced malformed reasoning markers; please retry")
         answer = re.sub(r"</?think>", "", answer, flags=re.I).lstrip()
-        # The shared KV server limits each generation to 512 tokens. Continue a
+        # The request can end at its output budget. Continue a
         # length-limited answer on the same chat so users receive a complete reply.
         if model in SHARED_PROFILES and result["choices"][0].get("finish_reason") == "length":
             for _ in range(3):

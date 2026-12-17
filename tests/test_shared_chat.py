@@ -27,7 +27,7 @@ class SharedRig:
                 "chats": [dict(row) for row in self.chats]} if self.ready else None)}
 
     async def shared_kv(self, action, *, model=None, chat_id=None, message=None, max_tokens=None,
-                        context_tokens=None):
+                        context_tokens=None, expected_instance=None, expected_reservation=None):
         self.calls.append((action, chat_id, message, max_tokens))
         if action == "start":
             self.ready = True
@@ -49,6 +49,7 @@ class SharedRig:
             self.chats = [row for row in self.chats if row["chat_id"] != chat_id]
             return {"detached": chat_id, "released_reservation": row.get("reservation")}
         if action == "turn":
+            self.observed_instance = expected_instance
             row = next(row for row in self.chats if row["chat_id"] == chat_id)
             row["used_tokens"] += 32
             return {"content": json.dumps({"name": "delegate_task", "arguments": {
@@ -69,7 +70,7 @@ def test_nemo_ready_route_uses_model_scoped_shared_service(tmp_path):
                 "chats": [dict(row) for row in self.chats]}}
 
         async def shared_kv(self, action, *, model=None, chat_id=None, message=None, max_tokens=None,
-                            context_tokens=None):
+                            context_tokens=None, expected_instance=None, expected_reservation=None):
             assert model == "nemotron-3.5-bolt:74b-a9b"
             assert action == "turn" and chat_id == "main"
             return {"content": "Nemo works", "generated_tokens": 2, "used_tokens": 6,
@@ -172,7 +173,7 @@ def test_shared_route_translates_tool_call_after_tool_result(tmp_path):
 def test_shared_route_repairs_bare_tool_json_when_tools_are_unavailable(tmp_path):
     class Rig(SharedRig):
         async def shared_kv(self, action, *, model=None, chat_id=None, message=None, max_tokens=None,
-                            context_tokens=None):
+                            context_tokens=None, expected_instance=None, expected_reservation=None):
             if action == "turn" and "no tools are available" in (message or ""):
                 self.calls.append((action, chat_id, message, max_tokens))
                 return {"content": "A 44 by 44 inch poster should emphasize the research question and key result.",
@@ -232,3 +233,17 @@ def test_single_call_wrapper_is_translated(tmp_path):
                        "parameters": {"type": "object"}}}]})
         assert response.status_code == 200
         assert response.json()["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_shared_route_allows_reviewed_output_budget_with_generation(tmp_path):
+    rig = SharedRig()
+    with TestClient(create_app(settings(tmp_path), orchestration=fake_owner(rig=rig))) as client:
+        for requested, actual in [(768, 768), (4096, 4096), (8000, 4096)]:
+            response = client.post("/v1/chat/completions", json={
+                "model": "gpu-rig/shared-35b-main", "max_tokens": requested,
+                "messages": [{"role": "user", "content": "Ask a child"}],
+                "tools": [{"type": "function", "function": {"name": "delegate_task",
+                          "description": "delegate", "parameters": {"type": "object"}}}]})
+            assert response.status_code == 200, response.text
+            assert rig.calls[-1][3] == actual
+            assert rig.observed_instance == "qwen-load-1"

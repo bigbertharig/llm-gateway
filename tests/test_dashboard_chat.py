@@ -1455,6 +1455,7 @@ def test_shared_chat_compacts_in_its_own_slot_and_recovers_pending_reset(tmp_pat
             self.used = 6500
             self.resets = []
         async def prepare_chat_profile(self, model, **kwargs):
+            assert kwargs["context_tokens"] == 16384
             return {"state": "ready", "route": "shared-35b-main",
                     "chat_id": "main", "instance_id": "instance-1",
                     "context_length": 8192, "used_tokens": self.used}
@@ -1626,3 +1627,60 @@ def test_sidebar_and_recent_transcript_leave_full_history_intact(tmp_path, monke
         assert recent["messages"] == full["messages"][-16:]
         assert len(full["messages"][0]["attachments"][0]["data_url"]) == 50000
         assert len(json.dumps(recent)) < len(json.dumps(full)) / 4
+
+
+def test_shared_demand_counts_file_bytes_and_cold_handoff_only():
+    from llm_gateway.dashboard.chat import chat_context_demand, shared_replay_bytes
+
+    assert shared_replay_bytes(16384, 26000) == 0
+    assert shared_replay_bytes(262144, 72000) == 64000
+
+    assert chat_context_demand({}, shared=True) is None
+    assert chat_context_demand({}, "hello", shared=True) == 16384
+    assert chat_context_demand({}, "hello", "文" * 12000, shared=True) == 32768
+    assert chat_context_demand({}, "hello", shared=False) is None
+    saved = {"messages": [{"role": "user", "content": "a" * 45000}]}
+    assert chat_context_demand(saved, "hello", shared=True) == 32768
+    saved["shared_chat_id"] = "dash-1"
+    assert chat_context_demand(saved, "hello", shared=True) == 16384
+
+
+def test_shared_options_require_explicit_fresh_slot_observation(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+
+    class Profiles:
+        shared = {"shared-35b": {"model": "example", "prefix": "shared-35b-"}}
+        chat_offers = shared
+
+    class Manager:
+        def __init__(self):
+            self.rig = self
+            self.status_fields = {}
+            self.capacity = {"status": "observed", "free_gpu_count": 1,
+                             "free_gpu_ids": [1], "context_capacity": 32768}
+
+        async def chat_availability(self):
+            return {"ready_profiles": [], "reason": "", "busy": False}
+
+        async def status(self):
+            return {**self.status_fields, "shared_kv_service": {
+                "instance_id": "instance1", "status": "ready", "model": "example",
+                "worker_capacity": self.capacity, "chats": []}}
+
+    manager = Manager()
+    app = FastAPI()
+    app.include_router(router(manager, Profiles(), None))
+    with TestClient(app) as client:
+        def options():
+            return client.get("/dashboard/api/chat/options").json()
+
+        assert options()["loaded_models"][0]["available_chat_slots"] is None
+        for slots, expected in [(False, None), (-1, None), (0, 0), (4, 4)]:
+            manager.capacity["available_chat_slots"] = slots
+            assert options()["loaded_models"][0]["available_chat_slots"] == expected
+        manager.status_fields = {"guard": {"loads_admitted": False}}
+        assert options()["loaded_models"][0]["available_chat_slots"] is None
+        manager.status_fields = {"from_copy": True}
+        stale = options()
+        assert stale["loaded_models"] == [] and stale["rig_available"] is False
+        assert not stale["models"][0]["ready"]

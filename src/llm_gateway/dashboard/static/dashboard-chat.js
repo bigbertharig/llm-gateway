@@ -241,10 +241,11 @@ narrowChatLayout.addEventListener("change", (event) => {
   if (!event.matches) setMobileChatSidebar(false);
   else if (!chatId) setMobileChatSidebar(true);
 });
-function sharedSlotsFull(model) {
-  const loaded = (chatOptions?.loaded_models || []).find((m) => m.id === model);
-  const free = Number.isInteger(loaded?.available_chat_slots) ? loaded.available_chat_slots : loaded?.free_gpu_count;
-  return loaded?.kind === "shared" && free === 0;
+function sharedCapacity(loaded) {
+  if (loaded?.kind !== "shared" || !Number.isInteger(loaded.available_chat_slots) ||
+      loaded.available_chat_slots < 0 || !Number.isInteger(loaded.capacity_context_tokens) ||
+      loaded.capacity_context_tokens < 1) return null;
+  return loaded.available_chat_slots;
 }
 function renderLoadedChatModels() {
   const box = $("#chat-loaded");
@@ -264,8 +265,7 @@ function renderLoadedChatModels() {
     if (m.reserved_context_tokens) details.push(`${m.reserved_context_tokens} context tokens reserved`);
     if (m.occupied_context_tokens) details.push(`${m.occupied_context_tokens} occupied`);
     if (saved) details.push(`${saved} saved ${saved === 1 ? "conversation" : "conversations"}`);
-    if (m.kind === "shared" && (Number.isInteger(m.available_chat_slots) ?
-        m.available_chat_slots : m.free_gpu_count) === 0) details.push("no safe placement for another attached chat");
+    if (m.kind === "shared" && sharedCapacity(m) === null) details.push("new chat capacity unconfirmed");
     if (!details.length) details.push("Loaded; no active chat");
     return `<div class="chat-loaded-item"><b>${esc(m.model)}</b><small>${esc(details.join(" · "))}</small>` +
       (hasDashboardPermission("model-control") ?
@@ -276,10 +276,9 @@ function renderLoadedChatModels() {
   slots.innerHTML = loaded.filter((m) => m.kind === "shared").map((m) => {
     const chats = hot.filter((c) => c.model_id === m.id).sort((a, b) =>
       (a.chat_id === "main" ? -1 : b.chat_id === "main" ? 1 : (a.gpu_ids[0] || 0) - (b.gpu_ids[0] || 0)));
-    const free = Number.isInteger(m.available_chat_slots) ? m.available_chat_slots :
-      Number.isInteger(m.free_gpu_count) ? m.free_gpu_count : null;
+    const free = sharedCapacity(m);
     const heading = free === null ? `${chats.length} hot · free capacity unknown` :
-      `${chats.length + free} reported slots · ${chats.length} hot · ${free} free`;
+      `${chats.length} hot · ${free} more at ${m.capacity_context_tokens.toLocaleString()} tokens each`;
     const occupied = chats.map((c, index) => {
       const working = c.working || busyChats.has(c.conversation_id);
       return `<div class="chat-slot"><b>Slot ${index + 1} · ${esc(conversationName(c))}</b>` +
@@ -290,12 +289,8 @@ function renderLoadedChatModels() {
           ` data-instance="${esc(c.instance_id)}" data-runtime-chat="${esc(c.chat_id)}">Park chat</button>` : "") +
         `</div>`;
     }).join("");
-    const empty = Array.from({length: free || 0}, (_, index) =>
-      `<div class="chat-slot free"><b>Slot ${chats.length + index + 1} · Free</b>` +
-      `<small>${Number.isInteger(m.free_gpu_ids?.[index]) ? `GPU ${m.free_gpu_ids[index]} · ` : ""}` +
-      `candidate for an attached chat</small></div>`).join("");
     return `<div class="chat-slot-group"><h3>${esc(m.model)}</h3><small>${esc(heading)}</small>` +
-      occupied + empty + (free ? `<small>Free GPUs are candidates; the runtime confirms placement.</small>` : "") + `</div>`;
+      occupied + `<small>Orchestration checks placement for each request.</small></div>`;
   }).join("");
   slots.querySelectorAll("[data-park-chat]").forEach((button) => button.onclick = async () => {
     const target = button.dataset.parkChat;
@@ -357,18 +352,16 @@ function renderModelAvailability() {
   const selectedLoaded = loaded.find((m) => m.id === selected);
   const info = chatLoadInfo.get(selected);
   const name = selectedLoaded?.model || info?.model || selected || "No model selected";
-  const free = Number.isInteger(selectedLoaded?.available_chat_slots)
-    ? selectedLoaded.available_chat_slots : selectedLoaded?.free_gpu_count;
-  const full = selectedLoaded?.kind === "shared" && free === 0;
+  const free = sharedCapacity(selectedLoaded);
   let message;
   if (!selected) message = "Choose a model to see whether it is ready.";
   else if (isCodexChoice(selected)) message = "Codex is ready through its configured Cloud connection.";
   else if (selected === "Claude") message = "Claude is ready through its API connection.";
   else if (selected.startsWith("local-endpoint/")) message = "Use an Orchestration model in a new conversation.";
   else if (selected.startsWith("openrouter/")) message = "OpenRouter is ready through its configured API connection.";
-  else if (full) message = `${name} is loaded, but all attached-chat slots are occupied. A new chat will be saved cold.`;
-  else if (selectedLoaded?.kind === "shared" && Number.isInteger(selectedLoaded.available_chat_slots))
-    message = `${name} is loaded. ${free} additional chat ${free === 1 ? "slot is" : "slots are"} available at the default context size.`;
+  else if (selectedLoaded?.kind === "shared")
+    message = free === null ? `${name} is loaded. New chat capacity is unconfirmed.` :
+      `${name} is loaded. ${free} more chats at ${selectedLoaded.capacity_context_tokens.toLocaleString()} tokens each. Placement is checked on request.`;
   else if (selectedLoaded || info?.ready) message = `${name} is loaded and ready.`;
   else if (!chatOptions?.rig_available) message = `${name} is cold. The rig is currently unavailable.`;
   else if (chatOptions?.rig_busy) {
@@ -1796,10 +1789,6 @@ $("#chat-switch").onclick = async () => {
 $("#chat-restore").onclick = async () => {
   if (!chatId || busyChats.has(chatId) || !chatBoundModel || isCodexChoice(chatBoundModel)) return;
   const target = chatBoundModel;
-  if (sharedSlotsFull(target)) {
-    toast("Hot chat slots are full. Open Rig details, park an idle attached chat, then activate this saved chat.", "bad");
-    return;
-  }
   const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== target);
   if (loaded.some((m) => !chatLoadInfo.has(m.id))) {
     toast("A non-chat rig model is loaded. Release it from Rig before restoring this chat.", "bad"); return;
@@ -1888,9 +1877,8 @@ $("#chat-new").onclick = async () => {
     await openChat(c.id);
     if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
     $("#chat-input").focus();
-    if (sharedSlotsFull(selected)) {
-      $("#chat-status").textContent = "Saved as a cold chat. Park an idle attached chat to free a GPU slot, then activate this chat.";
-      toast("Cold chat saved. Park an idle hot chat to activate it.", "good");
+    if (chatOptions?.loaded_models?.some(m => m.kind === "shared" && m.id === selected)) {
+      $("#chat-status").textContent = "Conversation saved. The first message will request a context sized for its contents.";
     } else if (hasDashboardPermission("model-control")) prepareChat(c.id, c.model);
     else $("#chat-status").textContent = "Conversation saved. Its first message will request the selected model.";
   } catch (e) { toast(e.message, "bad"); }
@@ -2039,10 +2027,6 @@ $("#chat-form").onsubmit = async (event) => {
       toast("Could not steer Codex: " + e.message, "bad");
       await refreshCodexApprovals(chatId);
     }
-    return;
-  }
-  if (!cloud && sharedSlotsFull(model) && !chatPlacement(currentChatSnapshot)) {
-    $("#chat-status").textContent = "This chat is cold and hot slots are full. Park an idle attached chat in the model sidebar, then activate this chat.";
     return;
   }
   const pendingPrompt = input.value;

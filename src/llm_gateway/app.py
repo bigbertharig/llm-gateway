@@ -427,7 +427,8 @@ def create_app(
                              "model": service["model"], "state": "ready",
                              "gpu_ids": [gpu], "context_length": cap,
                              "used_tokens": chat.get("used_tokens", 0),
-                             "instance_id": service.get("instance_id")})
+                             "instance_id": service.get("instance_id"),
+                             "reservation_id": (chat.get("reservation") or {}).get("reservation_id")})
         return rows
 
     async def shared_completion(pid: str, body: dict) -> Response:
@@ -487,9 +488,13 @@ def create_app(
         limit = body.get("max_tokens", 256)
         if type(limit) is not int or limit < 1:
             raise GatewayError(400, "max_tokens must be positive", "invalid_request")
-        limit = min(limit, 512)
+        # Match the shared server's verified request envelope. The server
+        # still enforces tokenized input + output against the actual chat.
+        limit = min(limit, 4096)
+        identities = dict(expected_instance=ready.get("instance_id"),
+                          expected_reservation=ready.get("reservation_id"))
         prefix = shared_routes[ready["model"]]
-        result = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix),
+        result = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix), **identities,
                                      message=prompt, max_tokens=limit)
         content = result.get("content")
         if not isinstance(content, str):
@@ -516,7 +521,7 @@ def create_app(
             proposed = strict_proposal(content)
             if proposed is None and '"name"' in content and any(name in content for name in allowed):
                 log.info("shared tool format repair route=%s", route)
-                repair = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix),
+                repair = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix), **identities,
                     message=("Your previous reply attempted a tool call but was not a valid call. "
                              "If you intend to call a tool, reply with exactly one raw JSON object "
                              "with name and arguments using the advertised schema. "
@@ -548,7 +553,7 @@ def create_app(
                 return (isinstance(parsed, dict) and isinstance(parsed.get("name"), str)
                         and isinstance(parsed.get("arguments"), dict))
             if is_bare_tool_request(content):
-                repair = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix),
+                repair = await rig.shared_kv("turn", model=ready["model"], chat_id=pid.removeprefix(prefix), **identities,
                     message=("Your previous reply was an internal tool request, but no tools are available "
                              "for this turn. Answer the user's request directly in natural language. "
                              "Do not output JSON or a tool call."), max_tokens=limit)
