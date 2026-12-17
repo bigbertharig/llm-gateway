@@ -254,7 +254,7 @@ async function fetchChatSnapshot(id) {
 function chatSnapshotChanged(previous, next) {
   return !previous || previous.id !== next.id || previous.updated_at !== next.updated_at ||
     previous.messages.length !== next.messages.length || previous.events.length !== next.events.length ||
-    previous.model !== next.model || previous.thread_id !== next.thread_id ||
+    previous.anchor_state !== next.anchor_state || previous.model !== next.model || previous.thread_id !== next.thread_id ||
     previous._history_token !== next._history_token || previous._turn_token !== next._turn_token;
 }
 const narrowChatLayout = window.matchMedia("(max-width: 760px)");
@@ -1083,12 +1083,46 @@ function conversationName(conversation) {
   return conversation.display_name || conversation.title;
 }
 
+function anchorIcon(c) {
+  const fork = c.anchor_state === "forked";
+  if (!fork && c.anchor_state !== "linked") return "";
+  const checked = Date.parse(c.anchor_checked_at);
+  const waiting = !(Date.now() - checked <= 60000);
+  const label = fork ? "Histories diverged. Both copies are independent." :
+    (waiting ? "Waiting for LAN sync" : "Linked chat") +
+    (Number.isFinite(checked) ? " \u00b7 Last checked " + new Date(checked).toLocaleString() : "");
+  return '<span class="chat-anchor' + (waiting || fork ? ' stale' : '') +
+    '" role="img" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
+    (fork ? "&#128279;&#65038; &#215;" : "&#9875;&#65038;") + "</span> ";
+}
+function setChatHeading(title, c) {
+  title.textContent = conversationName(c);
+  const icon = anchorIcon(c);
+  if (!icon) return;
+  const canUnlink = c.anchor_state === "linked" && document.body.dataset.surface !== "remote";
+  const badge = document.createElement(canUnlink ? "button" : "span");
+  badge.innerHTML = icon;
+  if (canUnlink) {
+    badge.type = "button"; badge.className = "chat-unlink";
+    badge.firstChild.title += ". Click to unlink.";
+    badge.setAttribute("aria-label", "Unlink this chat");
+    badge.onclick = async () => {
+      if (!confirm("Stop syncing this conversation? Both copies will be kept.")) return;
+      try {
+        await api("chat/conversations/" + encodeURIComponent(c.id) + "/unlink", {});
+        await loadChat();
+      } catch (error) { toast("Could not unlink: " + error.message, "bad"); }
+    };
+  }
+  title.prepend(badge);
+}
+
 function updateCachedConversationName(id, name) {
   const cached = chatSnapshots.get(id);
   if (cached) cached.display_name = name;
   if (currentChatSnapshot?.id === id) {
     currentChatSnapshot.display_name = name;
-    if (displayedChatId === id) $("#chat-title").textContent = conversationName(currentChatSnapshot);
+    if (displayedChatId === id) setChatHeading($("#chat-title"), currentChatSnapshot);
   }
 }
 
@@ -1366,7 +1400,7 @@ function renderSavedConversationList(mode) {
   const canRename = hasDashboardPermission("continue");
   list.innerHTML = visible.map((c) => `<div class="chat-conversation-row">
     <button type="button" class="chat-conversation" data-chat-id="${esc(c.id)}" aria-current="${c.id === chatId}">
-      ${esc(conversationName(c))}<small>${esc(c.model)}${chatPlacement(c) ? " · hot · GPU " + esc(chatPlacement(c).gpu_ids.join(", ")) : c.model.startsWith("shared-") ? " · cold" : ""} · ${esc(c.updated_at)}${c.last_turn_state && c.last_turn_state !== "completed" ? " · " + esc(c.last_turn_state) : ""}</small>
+      ${anchorIcon(c)}${esc(conversationName(c))}<small>${esc(c.model)}${chatPlacement(c) ? " · hot · GPU " + esc(chatPlacement(c).gpu_ids.join(", ")) : c.model.startsWith("shared-") ? " · cold" : ""} · ${esc(c.updated_at)}${c.last_turn_state && c.last_turn_state !== "completed" ? " · " + esc(c.last_turn_state) : ""}</small>
     </button>
     ${canRename && Object.hasOwn(c, "display_name") ? `<button type="button" class="chat-rename" data-rename-chat-id="${esc(c.id)}"
       title="Rename conversation" aria-label="Rename ${esc(conversationName(c))}">✎</button>` : ""}
@@ -1466,6 +1500,12 @@ async function loadChat() {
     displayedChatId = "";
   }
   for (const c of saved.conversations) {
+    for (const snapshot of [chatSnapshots.get(c.id), currentChatSnapshot, sideSnapshot]) {
+      if (snapshot?.id !== c.id) continue;
+      snapshot.anchor_state = c.anchor_state;
+      snapshot.anchor_checked_at = c.anchor_checked_at;
+    }
+    if (sideSnapshot?.id === c.id) setChatHeading($("#side-chat-title"), sideSnapshot);
     updateCachedConversationName(c.id, c.display_name);
     if (c.last_turn_state === "running") busyChats.add(c.id);
     else busyChats.delete(c.id);
@@ -1765,7 +1805,7 @@ function showChatSnapshot(c, preserveSelection = false) {
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
   $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
   $("#chat-model").disabled = chatBusy;
-  $("#chat-title").textContent = conversationName(c);
+  setChatHeading($("#chat-title"), c);
   const placement = placementLabel(c);
   $("#chat-placement").textContent = placement;
   $("#chat-placement").hidden = !placement;
@@ -3114,7 +3154,7 @@ function renderSideChat(c, state = null) {
   const running = c.last_turn?.state === "running";
   const pending = sidePending.get(c.id);
   const title = $("#side-chat-title");
-  title.textContent = conversationName(c);
+  setChatHeading(title, c);
   title.title = c.model + " · " + (c.cwd || "");
   const anchor = box.querySelector(".side-live");
   const append = anchor && prior?.id === c.id && prior._history_token && prior._history_token === c._history_token &&
