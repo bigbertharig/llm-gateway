@@ -406,7 +406,7 @@ def test_dashboard_lazy_selection_cache_and_expand():
 const assert = require("node:assert/strict");
 let tab="chat", chatId="", displayedChatId="", currentChatSnapshot=null, chatOpening=0,
  chatListOpening=0, chatNoSelection=false, chatListCached=false, chatOptions=null,
- chatSavedConversations=[], chatVisibleToolRows=0, version=1, reads=0;
+ chatSavedConversations=[], chatVisibleToolRows=0, sideSnapshot=null, version=1, reads=0;
 const chatSnapshots=new Map(), selectedChats=new Map(), chatScrollPositions=new Map(), busyChats=new Set();
 const $=()=>({hidden:true}), saveChatScroll=()=>{}, showChatCommandOutput=()=>{}, showChatComposer=()=>{},
  showChatModeLoading=()=>{}, connectChatActivity=()=>{}, refreshChatOptions=()=>{},
@@ -414,7 +414,7 @@ const $=()=>({hidden:true}), saveChatScroll=()=>{}, showChatCommandOutput=()=>{}
  updateChatSwitchUI=()=>{}, chatContextStatus=()=>"", placementLabel=()=>"";
 function showChatSnapshot(c){currentChatSnapshot=c; displayedChatId=c.id;}
 async function api(path) {
- const summary = id => ({id, mode:"chat", updated_at:version,last_turn_state:null});
+ const summary = id => ({id, mode:"chat", updated_at:version,last_turn_state:null,anchor_state:"linked"});
  if(path==="chat/conversations?summary=true") return {conversations:["a","b"].map(summary)};
  reads++;
  if(path.includes("/delta?")) {
@@ -434,6 +434,7 @@ async function api(path) {
  version++; await loadChat();
  assert.equal(reads,3);
  assert.equal(currentChatSnapshot.message_count,31);
+ assert.equal(currentChatSnapshot.anchor_state,"linked");
  assert.equal(currentChatSnapshot.messages.length,17);
  expandedTranscripts.add("a"); await openChat("a",false,true);
  assert.equal(currentChatSnapshot.messages.length,31);
