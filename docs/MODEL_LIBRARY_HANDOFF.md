@@ -33,7 +33,7 @@ python3 tools/sync_model_library.py query --model qwen4:35b-a3b
 
 The source is the sibling Benchmarking checkout's model_library_export.json.
 GATEWAY_MODEL_LIBRARY or --source selects a different export file. The default
-destination is ~/.local/share/llm-gateway/model_capabilities.json. Use
+destination is ~/.local/state/llm-gateway/model_capabilities.json. Use
 --destination to choose another file. Only sync writes the snapshot. It locks
 updates, verifies the export digest, checks the scenario references and replaces
 the file atomically. A failed import leaves the previous snapshot in place.

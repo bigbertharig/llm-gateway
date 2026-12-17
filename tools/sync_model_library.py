@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from llm_gateway.model_capabilities import STATES, project, query, read_view  # noqa: E402
 
 SOURCE = ROOT.parent / "benchmarking/model_library_export.json"
-DESTINATION = Path.home() / ".local/share/llm-gateway/model_capabilities.json"
+DESTINATION = Path.home() / ".local/state/llm-gateway/model_capabilities.json"
 
 
 @contextmanager
