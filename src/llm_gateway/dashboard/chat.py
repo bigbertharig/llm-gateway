@@ -359,10 +359,26 @@ async def _collect_stream(response: StreamingResponse, on_delta) -> dict:
                          "finish_reason": finish or "stop"}], "usage": usage}
 
 
+def requests_local_agents(prompt: str) -> bool:
+    """Select discovery for a direct request, excluding quotes, examples and refusals."""
+    text = re.sub(r'\x60\x60\x60.*?(?:\x60\x60\x60|$)|\x60[^\x60]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)\'[^\']*\'(?!\w)',
+                  ' ', prompt.lower(), flags=re.S)
+    text = re.sub(r'(?m)^\s*>[^\n]*', ' ', text)
+    for clause in re.split(r'[.!?;\n]', text):
+        if re.search(r"\b(?:no|not|never|without|avoid|skip|don['’]?t|do\s+not|stop)\b"
+                     r"[^,]*\b(?:agents?|subagents?|delegate|spawn)\b", clause):
+            return False
+    return bool(re.search(
+        r"\b(?:use|ask|spawn|launch|run|delegate to|have)\s+"
+        r"(?:(?:a|an|the|some|two|three|multiple|several|\d+|parallel|local|model|research|coding)\s+)*(?:sub)?agents?\b"
+        r"|(?:^|\n)\s*(?:please\s+)?delegate\b(?![^\n.!?]*\bcloud\b)|\bdelegate\s+(?:this|that|it|work|tasks?|the work)\b|(?:^|\n)\s*/local-agent\b",
+        text))
+
+
 def chat_tool_servers(prompt: str) -> frozenset[str]:
     """Keep ordinary Chat turns conversational; expose tools for explicit needs."""
     servers = set()
-    if re.search(r"\b(?:spawn|delegate|subagent|local agents?|ask (?:an? )?agent|use (?:an? )?agent)\b", prompt, re.I):
+    if requests_local_agents(prompt):
         servers.add("local_agents")
     if (re.search(r"\b(?:search|look up|browse|web|online|sources?|citations?|latest|current)\b", prompt, re.I)
             or requested_page_url(prompt) or requested_link_navigation(prompt)):

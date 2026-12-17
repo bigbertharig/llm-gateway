@@ -23,6 +23,7 @@ print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}))
     from pathlib import Path
     published = json.loads((Path(__file__).parents[1] / 'src/llm_gateway/dashboard/tool_catalog.json').read_text())
     schemas = {row['name']: row['input_schema'] for row in published['servers']['local_agents']['tools']}
+    schemas['delegate_task']['properties'].pop('candidate_id')
     source = script.read_text()
     source = source.replace("print(json.dumps", "if request['method'] == 'tools/list':\n    result['tools'] = [{'name': name, 'inputSchema': schema} for name, schema in " + repr(schemas) + ".items()]\nprint(json.dumps")
     script.write_text(source)

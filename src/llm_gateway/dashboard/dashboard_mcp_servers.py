@@ -104,7 +104,7 @@ def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,
         receipts = Path(os.getenv("CODEX_LOCAL_AGENT_RECEIPTS") or
                         (Path.home() / ".local/share/llm-gateway/local-agent-receipts"))
         receipts.mkdir(parents=True, exist_ok=True)
-        parent = ["--cloud-parent"] if cloud else ["--parent-route", str(parent_route)]
+        parent = ["--cloud-parent"] if cloud and parent_route is None else ["--parent-route", str(parent_route)]
         scope = (["--workspace-root", str(workspace), "--coding-only"]
                  if workspace is not None else [])
         return [sys.executable, str(script), *parent, "--receipt-dir", str(receipts), *scope]
@@ -202,14 +202,14 @@ def tool_enabled(server: str, tool: dict) -> bool:
     return True
 
 
-def cloud_config(workspace: Path | None = None, *, mode: str = 'coding',
+def cloud_config(workspace: Path | None = None, *, cloud_route: str | None = None, mode: str = 'coding',
                  conversation_id: str | None = None, surface: str = "local") -> dict:
     allowed = surface_servers(mode, surface) | ({"gateway_reset"} if conversation_id and surface == "local" else set())
     servers = {}
     for name, entry in catalog_servers().items():
         if name not in allowed:
             continue
-        command = launch(name, cloud=True, workspace=workspace, conversation_id=conversation_id)
+        command = launch(name, cloud_route if name == "local_agents" else None, cloud=True, workspace=workspace, conversation_id=conversation_id)
         if command is None:
             continue
         enabled = [row["name"] for row in entry["tools"] if tool_enabled(name, row)]

@@ -209,7 +209,7 @@ class ClaudeCodeBridge:
         # Safe mode excludes personal hooks/plugins/settings. Restricted mode confines
         # built-in file tools to the selected dashboard workspace and removes shell/WebFetch.
         gateway_config = dashboard_mcp_servers.cloud_config(
-            workspace if mode == "coding" else None, mode=mode, surface=surface)
+            workspace if mode == "coding" else None, cloud_route="cloud/claude-code", mode=mode, surface=surface)
         servers, allowed = {}, []
         for name, value in gateway_config.get("mcp_servers", {}).items():
             servers[name] = {"type": "stdio", "command": value["command"], "args": value["args"]}

@@ -58,6 +58,14 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
     for server, entry in catalog.items():
         if allowed_servers is not None and server not in allowed_servers:
             continue
+        if server == 'local_agents':
+            if parent_route in ("cloud/codex", "cloud/claude-code", "cloud/claude", "cloud/openrouter"):
+                parent_kind = 'cloud'
+            elif parent_route.startswith('gpu-rig/') and parent_route != 'gpu-rig/':
+                parent_kind = 'route'
+            else:
+                raise DashboardToolError('Unknown delegation parent')
+            variant = parent_kind + ('/coding' if workspace is not None else '/chat')
         command = _launch(server, parent_route, workspace)
         if command is None:
             continue
@@ -65,6 +73,8 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
         schemas = {tool["name"]: tool for tool in live.get("tools", [])}
         for row in entry["tools"]:
             name = row["name"]
+            if server == 'local_agents' and name == 'swap_local_agent_model' and parent_kind == 'route':
+                continue
             if not dashboard_mcp_servers.tool_enabled(server, row):
                 continue
             if name not in schemas or name in dispatch:
@@ -72,6 +82,11 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
             schema = schemas[name]
             digest = hashlib.sha256(json.dumps(schema.get('inputSchema'),sort_keys=True,separators=(',',':')).encode()).hexdigest()
             expected = row.get('input_schema_sha256')
+            if server == 'local_agents' and name == 'delegate_task':
+                variants = row.get('launcher_schemas')
+                if not isinstance(variants, dict) or variants.get('version') != 1 or not isinstance(variants.get('sha256'), dict):
+                    raise DashboardToolError('Unsupported delegation launcher schemas')
+                expected = variants['sha256'].get(variant)
             if not expected or expected != digest:
                 raise DashboardToolError(f'Reviewed and live MCP schemas disagree on {server}.{name}; refresh the reviewed catalog')
             advertised.append({"type": "function", "function": {
