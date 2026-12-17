@@ -878,8 +878,7 @@ if (dashboardSurface === "remote") {
   $("#upload-info").textContent =
     "Upload PNG, JPEG or WebP images, documents, PDFs or source listings. Staged files expire after 24 hours.";
 }
-async function uploadDocuments(files, attachToChat) {
-  const owner = chatComposerKey;
+async function uploadDocuments(files, attachToChat, owner = chatComposerKey) {
   if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
   const supported = (name) => dashboardSurface === "remote"
     ? remoteDocuments.some((ext) => name.toLowerCase().endsWith(ext)) ||
@@ -974,14 +973,13 @@ async function loadUploads() {
   }
   if (!uploadedFiles.length) list.textContent = "No uploaded files yet.";
 }
-async function addChatImages(files) {
+async function addChatImages(files, owner = chatComposerKey, model = $("#chat-model").value) {
   if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
-  if (!isCodexChoice($("#chat-model").value)) {
+  if (!isCodexChoice(model)) {
     chatImageWarning = "This local model cannot read images. Start a Codex chat to send a picture.";
     renderPendingChatImages();
     return;
   }
-  const owner = chatComposerKey;
   const supported = new Set(["image/png", "image/jpeg", "image/webp"]);
   for (const file of files) {
     if (!supported.has(file.type)) { toast(file.name + " is not a supported image type.", "bad"); continue; }
@@ -1059,6 +1057,7 @@ function clearChatView() {
   $("#chat-limit-alert").hidden = true;
   $("#chat-send").disabled = $("#chat-model").value === "Codex" && !codexConnected;
   syncChatLive();
+  if (tab === "coding") updatePaneViews();
   if (tab === "coding") loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
 }
 function conversationName(conversation) {
@@ -1095,13 +1094,23 @@ async function renameSavedConversation(conversation) {
 }
 
 function renderChatTabs(conversations, mode) {
+  if (paneDrag) return;
   const known = new Map(conversations.map((c) => [c.id, c]));
   openChatTabs = openChatTabs.filter((id) => known.has(id));
-  const tabs = $("#chat-tabs"); tabs.replaceChildren();
+  const tabs = $("#chat-tabs");
+  const scroll = tabs.scrollLeft;
+  tabs.replaceChildren();
+  if (mode === "coding") {
+    for (const id of leftChats) if (!openChatTabs.includes(id)) leftChats.delete(id);
+    if (sideId && !leftChats.has(sideId)) selectSideChat("");
+    $("#coding-editor-tabs").querySelectorAll(".chat-tab-wrap").forEach((item) => item.remove());
+  }
   for (const id of openChatTabs) {
     const c = known.get(id);
     if ((c.mode || "chat") !== mode) continue;
+    const left = mode === "coding" && splitLayout.matches && leftChats.has(id);
     const wrap = document.createElement("div"); wrap.className = "chat-tab-wrap";
+    enablePaneDrag(wrap, "chat:" + id, left);
     wrap.dataset.chatId = id;
     wrap.setAttribute("role", "presentation"); wrap.setAttribute("aria-current", String(id === chatId));
     const button = document.createElement("button");
@@ -1110,6 +1119,7 @@ function renderChatTabs(conversations, mode) {
     const placement = chatPlacement(c);
     button.textContent = (c.provider === "codex" ? "Codex: " : "Local: ") + conversationName(c) +
       (placement ? " · GPU " + placement.gpu_ids.join(", ") : "");
+    button.title = conversationName(c) + " · Drag to reorder" + (mode === "coding" ? " or move between panes" : "");
     button.onclick = () => openSavedChat(id, false);
     wrap.append(button);
     const close = document.createElement("button"); close.type = "button"; close.className = "chat-tab-close";
@@ -1118,9 +1128,12 @@ function renderChatTabs(conversations, mode) {
       if (chatId === id && tab === "coding" && codingHasDirtyDocuments() &&
           !confirm("Discard unsaved edits in the open workspace files?")) return;
       openChatTabs = openChatTabs.filter((x) => x !== id); saveChatTabs();
+      leftChats.delete(id);
+      if (sideId === id) selectSideChat([...leftChats].at(-1) || "");
+      savePaneLayout();
       if (chatId === id) {
         const remaining = openChatTabs.filter((x) => (known.get(x)?.mode || "chat") === mode);
-        if (remaining.length) openChat(remaining.at(-1), false)
+        if (remaining.length) openChat(remaining.filter((x) => !splitLayout.matches || !leftChats.has(x)).at(-1) || sideId || remaining.at(-1), false)
           .then(() => renderChatTabs(conversations, mode)).catch((error) => toast(error.message, "bad"));
         else {
           chatNoSelection = true;
@@ -1129,13 +1142,22 @@ function renderChatTabs(conversations, mode) {
         }
       } else renderChatTabs(conversations, mode);
     };
-    wrap.append(close); tabs.append(wrap);
+    wrap.append(close);
+    if (left) $("#coding-editor-tabs").append(wrap);
+    else tabs.append(wrap);
   }
+  if (mode === "coding") {
+    renderCodingDocumentTabs();
+    updatePaneViews();
+  }
+  tabs.scrollLeft = scroll;
+  syncChatTabSelection();
   saveChatTabs();
 }
 function syncChatTabSelection() {
-  for (const wrap of $("#chat-tabs").querySelectorAll(".chat-tab-wrap")) {
-    const selected = wrap.dataset.chatId === chatId;
+  for (const wrap of document.querySelectorAll("#chat-tabs .chat-tab-wrap, #coding-editor-tabs .chat-tab-wrap")) {
+    const selected = wrap.parentElement.id === "coding-editor-tabs"
+      ? sideId === wrap.dataset.chatId : wrap.dataset.chatId === chatId && !(tab === "coding" && rightFile);
     wrap.setAttribute("aria-current", String(selected));
     wrap.querySelector(".chat-tab").setAttribute("aria-selected", String(selected));
   }
@@ -1275,9 +1297,14 @@ for (const type of ["dragover", "drop"]) {
   document.addEventListener(type, (event) => {
     if (!["chat", "coding"].includes(tab) || !event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
-    const allowed = !$("#chat-form").hidden && hasDashboardPermission("transfer-write");
+    const form = event.target.closest("#coding-side-chat") ? $("#side-form") : $("#chat-form");
+    const allowed = !form.hidden && hasDashboardPermission("transfer-write");
     event.dataTransfer.dropEffect = allowed ? "copy" : "none";
-    if (type === "drop" && allowed) attachChatSelection([...event.dataTransfer.files]);
+    if (type === "drop" && allowed) {
+      if (event.target.closest("#coding-side-chat")) attachSideFiles([...event.dataTransfer.files]);
+      else if (mainPaneCovered()) toast("Drop the file on a visible chat.", "bad");
+      else attachChatSelection([...event.dataTransfer.files]);
+    }
   });
 }
 function selectSavedChatModel(model) {
@@ -1389,7 +1416,8 @@ async function loadChat() {
   }
   for (const id of chatScrollPositions.keys()) if (!ids.has(id)) chatScrollPositions.delete(id);
   if (openingAtStart === chatOpening && !visible.some((c) => c.id === chatId)) {
-    chatId = chatNoSelection ? "" : visible[0]?.id || "";
+    const first = mode === "coding" && splitLayout.matches ? visible.find((row) => !leftChats.has(row.id)) : null;
+    chatId = chatNoSelection ? "" : first?.id || visible[0]?.id || "";
     displayedChatId = "";
   }
   for (const c of saved.conversations) {
@@ -1421,6 +1449,8 @@ function clearChatCache() {
   chatOpening++;
   chatListOpening++;
   chatSnapshots.clear();
+  selectSideChat("");
+  $("#side-messages").replaceChildren();
   chatScrollPositions.clear();
   codexActivityCache.clear();
   chatSavedConversations = [];
@@ -1435,6 +1465,11 @@ function clearChatCache() {
   }
 }
 function openSavedChat(id, reloadList = true) {
+  if (tab === "coding" && splitLayout.matches && leftChats.has(id)) {
+    selectSideChat(id);
+    return;
+  }
+  if (tab === "coding") showRightFile(null);
   if (narrowChatLayout.matches) setMobileChatSidebar(false);
   openChat(id, reloadList).catch((error) => toast("Could not open saved chat: " + error.message, "bad"));
 }
@@ -1485,7 +1520,8 @@ function addCodexRecoveryActions(notice, id) {
 async function openChat(id, reloadList = true, preserveSelection = false,
                         expectedMode = tab === "coding" ? "coding" : "chat") {
   if (tab !== expectedMode) return;
-  if (tab === "coding" && chatId !== id && codingHasDirtyDocuments() &&
+  if (tab === "coding" && id !== chatId && rightFile) showRightFile(null);
+  if (tab === "coding" && chatId !== id && !sameCodingWorkspace(id) && codingHasDirtyDocuments() &&
       !confirm("Discard unsaved edits in the open workspace files?")) return;
   const opening = ++chatOpening;
   const selecting = displayedChatId !== id;
@@ -1529,66 +1565,8 @@ async function openChat(id, reloadList = true, preserveSelection = false,
   if (tab === "coding" && chatId === id) await loadCodingWorkspace();
 }
 
-function showChatSnapshot(c, preserveSelection = false) {
-  const id = c.id;
-  const refreshingDisplayedChat = displayedChatId === id;
-  const prior = currentChatSnapshot;
-  const boundary = $("#chat-history-end");
-  const appendOnly = refreshingDisplayedChat && boundary && prior?._history_token &&
-    prior._history_token === c._history_token && prior.events.length === c.events.length &&
-    prior.messages.length <= c.messages.length && (!prior.messages.length ||
-      prior.messages.at(-1) === c.messages[prior.messages.length - 1]);
-  if (refreshingDisplayedChat) saveChatScroll();
-  const pendingModel = preserveSelection && refreshingDisplayedChat ? $("#chat-model").value : "";
-  showChatComposer(c.mode || "chat", id);
-  currentChatSnapshot = c;
-  chatNoSelection = false;
-  chatId = c.id;
-  syncChatTabSelection();
-  if (!refreshingDisplayedChat && !chatDrafts.has(id) && !$("#chat-input").value &&
-      c.provider === "local" && ["failed", "interrupted"].includes(c.last_turn?.state)) {
-    $("#chat-input").value = c.last_turn.prompt;
-  }
-  if (!openChatTabs.includes(id)) { openChatTabs.push(id); saveChatTabs(); }
-  chatBoundModel = c.model;
-  activeChatWorkspace = c.mode === "coding" ? c.cwd || null : null;
-  if (c.provider === "local") localAccessChoice = c.local_access || "local";
-  if (c.provider === "codex") {
-    codexModelChoice = c.codex_model || null;
-    codexEffortChoice = c.codex_effort || null;
-    codexReviewerChoice = c.codex_reviewer || "user";
-    codexAccessChoice = c.codex_access || "local";
-  }
-  try { localStorage.setItem("dash-chat-id-" + (c.mode || "chat"), id); } catch (e) { /* private window */ }
-  $("#chat-retry").hidden = true;
-  if (c.last_turn?.state === "running") busyChats.add(id);
-  else busyChats.delete(id);
-  chatBusy = busyChats.has(id);
-  $("#chat-progress").hidden = !chatBusy;
-  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
-    (c.provider === "codex" && !codexConnected);
-  $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
-  $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
-  $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
-  $("#chat-model").disabled = chatBusy;
-  $("#chat-title").textContent = conversationName(c);
-  const placement = placementLabel(c);
-  $("#chat-placement").textContent = placement;
-  $("#chat-placement").hidden = !placement;
-  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
-  $("#chat-toggle-tools").hidden = false;
-  const box = $("#chat-messages");
-  const live = $("#chat-live");
-  $("#chat-agent-events").replaceChildren();
-  $("#chat-agent-events").dataset.signature = "";
-  $("#chat-agent-events").hidden = true;
-  $("#chat-approvals").hidden = true;
-  $("#chat-approvals").dataset.signature = "";
-  // Only the live turn and newly committed messages need rebuilding.
-  if (appendOnly) {
-    while (boundary.nextSibling) boundary.nextSibling.remove();
-    boundary.remove();
-  } else box.replaceChildren();
+function appendSavedMessages(box, c, prior) {
+  const appendOnly = !!prior;
   const historicalTurns = appendOnly ? [] : [...(c.historical_turns || [])];
   const conversationEvents = appendOnly ? [] : [...(c.events || [])];
   const renderHistoricalTurn = (turn) => {
@@ -1631,7 +1609,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     item.dataset.chatScrollKey = `${m.created_at || ""}/${index}`;
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = m.role + " ? " + m.model +
+    meta.textContent = m.role + " · " + m.model +
       (m.role === "assistant" && m.timing?.wall_since_first_tool_ms != null
         ? " · wall from first tool " + loadDuration(m.timing.wall_since_first_tool_ms / 1000)
         : m.role === "assistant" && m.duration_ms != null
@@ -1668,6 +1646,73 @@ function showChatSnapshot(c, preserveSelection = false) {
     }
   }
   flushTranscriptHistory();
+}
+
+function showChatSnapshot(c, preserveSelection = false) {
+  const id = c.id;
+  const refreshingDisplayedChat = displayedChatId === id;
+  const prior = currentChatSnapshot;
+  const boundary = $("#chat-history-end");
+  const appendOnly = refreshingDisplayedChat && boundary && prior?._history_token &&
+    prior._history_token === c._history_token && prior.events.length === c.events.length &&
+    prior.messages.length <= c.messages.length && (!prior.messages.length ||
+      prior.messages.at(-1) === c.messages[prior.messages.length - 1]);
+  if (refreshingDisplayedChat) saveChatScroll();
+  const pendingModel = preserveSelection && refreshingDisplayedChat ? $("#chat-model").value : "";
+  showChatComposer(c.mode || "chat", id);
+  currentChatSnapshot = c;
+  chatNoSelection = false;
+  chatId = c.id;
+  syncChatTabSelection();
+  if (!refreshingDisplayedChat && !chatDrafts.has(id) && !$("#chat-input").value &&
+      c.provider === "local" && ["failed", "interrupted"].includes(c.last_turn?.state)) {
+    $("#chat-input").value = c.last_turn.prompt;
+  }
+  if (!openChatTabs.includes(id)) {
+    openChatTabs.push(id); saveChatTabs();
+    if (chatSavedConversations.some((row) => row.id === id)) renderChatTabs(chatSavedConversations, tab);
+  }
+  if (tab === "coding") updatePaneViews();
+  chatBoundModel = c.model;
+  activeChatWorkspace = c.mode === "coding" ? c.cwd || null : null;
+  if (c.provider === "local") localAccessChoice = c.local_access || "local";
+  if (c.provider === "codex") {
+    codexModelChoice = c.codex_model || null;
+    codexEffortChoice = c.codex_effort || null;
+    codexReviewerChoice = c.codex_reviewer || "user";
+    codexAccessChoice = c.codex_access || "local";
+  }
+  try { localStorage.setItem("dash-chat-id-" + (c.mode || "chat"), id); } catch (e) { /* private window */ }
+  $("#chat-retry").hidden = true;
+  if (c.last_turn?.state === "running") busyChats.add(id);
+  else busyChats.delete(id);
+  chatBusy = busyChats.has(id);
+  $("#chat-progress").hidden = !chatBusy;
+  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
+    (c.provider === "codex" && !codexConnected);
+  $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
+  $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
+  $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
+  $("#chat-model").disabled = chatBusy;
+  $("#chat-title").textContent = conversationName(c);
+  const placement = placementLabel(c);
+  $("#chat-placement").textContent = placement;
+  $("#chat-placement").hidden = !placement;
+  $("#chat-delete").hidden = !hasDashboardPermission("conversation-delete");
+  $("#chat-toggle-tools").hidden = false;
+  const box = $("#chat-messages");
+  const live = $("#chat-live");
+  $("#chat-agent-events").replaceChildren();
+  $("#chat-agent-events").dataset.signature = "";
+  $("#chat-agent-events").hidden = true;
+  $("#chat-approvals").hidden = true;
+  $("#chat-approvals").dataset.signature = "";
+  // Only the live turn and newly committed messages need rebuilding.
+  if (appendOnly) {
+    while (boundary.nextSibling) boundary.nextSibling.remove();
+    boundary.remove();
+  } else box.replaceChildren();
+  appendSavedMessages(box, c, appendOnly ? prior : null);
   const end = document.createElement("span");
   end.id = "chat-history-end"; end.hidden = true; box.append(end);
   if (c.last_turn && c.last_turn.state !== "completed") {
@@ -1763,6 +1808,7 @@ function connectChatActivity(c) {
 }
 
 function restoreChatView(mode) {
+  updatePaneViews();
   if (chatListCached) renderSavedConversationList(mode);
   if (currentChatSnapshot?.id === chatId && displayedChatId === chatId) {
     restoreChatScroll(chatId);
@@ -2141,7 +2187,7 @@ $("#chat-form").onsubmit = async (event) => {
     let out;
     if (!cloud) {
       streamingAnswer = document.createElement("div"); streamingAnswer.className = "chat-message assistant";
-      const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "assistant ? " + model;
+      const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "assistant · " + model;
       const content = document.createElement("div"); content.className = "chat-body";
       content.style.whiteSpace = "pre-wrap"; content.textContent = "Thinking…";
       const toolActivity = document.createElement("details"); toolActivity.className = "chat-activity";
@@ -2215,6 +2261,30 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   stopActiveCodexTurn();
 });
+
+function renderAgentApprovals(box, id, state, refresh) {
+  const approvalSignature = JSON.stringify(state.approvals || []);
+  if (box.dataset.signature !== approvalSignature) {
+    box.replaceChildren(); box.dataset.signature = approvalSignature;
+    box.hidden = !(state.approvals || []).length;
+    for (const approval of state.approvals || []) {
+      const detail = document.createElement("div"), p = approval.params || {};
+      detail.textContent = (p.reason || "Codex requests approval") + "\n" +
+        (p.command || p.cwd || p.grantRoot || "File change in workspace") +
+        ((approval.preview && approval.preview.changes) ? "\n" +
+          approval.preview.changes.map((change) => change.path + "\n" + (change.diff || "")).join("\n").slice(0, 20000) : "");
+      box.append(detail);
+      for (const decision of hasDashboardPermission("approve") ? ["accept", "decline"] : []) {
+        const button = document.createElement("button"); button.className = "act"; button.type = "button";
+        button.textContent = decision === "accept" ? "Approve once" : "Decline";
+        button.onclick = async () => { try { await api("chat/conversations/" + encodeURIComponent(id) +
+          "/agent/approval", {request_id: approval.id, decision}); await refresh(); }
+          catch (e) { toast("Approval failed: " + e.message, "bad"); } };
+        box.append(button);
+      }
+    }
+  }
+}
 
 let agentRefresh = null;
 async function refreshCodexApprovals(id) {
@@ -2298,27 +2368,7 @@ async function updateCodexAgent(id) {
     } else renderChatActivity($("#chat-agent-events"), activity, busyChats.has(id));
     applyDesktopToolPagination();
     const box = $("#chat-approvals");
-    const approvalSignature = JSON.stringify(state.approvals || []);
-    if (box.dataset.signature !== approvalSignature) {
-      box.replaceChildren(); box.dataset.signature = approvalSignature;
-      box.hidden = !(state.approvals || []).length;
-    for (const approval of state.approvals || []) {
-      const detail = document.createElement("div"), p = approval.params || {};
-      detail.textContent = (p.reason || "Codex requests approval") + "\n" +
-        (p.command || p.cwd || p.grantRoot || "File change in workspace") +
-        ((approval.preview && approval.preview.changes) ? "\n" +
-          approval.preview.changes.map((change) => change.path + "\n" + (change.diff || "")).join("\n").slice(0, 20000) : "");
-      box.append(detail);
-      for (const decision of hasDashboardPermission("approve") ? ["accept", "decline"] : []) {
-        const button = document.createElement("button"); button.className = "act"; button.type = "button";
-        button.textContent = decision === "accept" ? "Approve once" : "Decline";
-        button.onclick = async () => { try { await api("chat/conversations/" + encodeURIComponent(id) +
-          "/agent/approval", {request_id: approval.id, decision}); await refreshCodexApprovals(id); }
-          catch (e) { toast("Approval failed: " + e.message, "bad"); } };
-        box.append(button);
-      }
-    }
-    }
+    renderAgentApprovals(box, id, state, () => refreshCodexApprovals(id));
     const last = (state.events || []).at(-1);
     if (busyChats.has(id) && last && last.item && chatId === id)
       $("#chat-progress").textContent = "Codex: " + last.item.type + (last.item.command ? " — " + last.item.command : "");
@@ -2392,7 +2442,8 @@ function codingHasDirtyDocuments() {
 }
 function resetCodingDocuments() {
   codingDocuments = new Map(); codingDocumentOrder = []; codingFile = null;
-  $("#coding-editor-tabs").replaceChildren();
+  showRightFile(null);
+  renderCodingDocumentTabs();
 }
 async function renderCodingDirectory(cid, path, list) {
   const tree = await api("chat/conversations/" + encodeURIComponent(cid) +
@@ -2444,8 +2495,7 @@ async function loadCodingTree() {
   const root = document.createElement("ul"); box.append(root);
   await renderCodingDirectory(chatId, ".", root);
 }
-function renderCodingPreview(content, numbered = false) {
-  const preview = $("#coding-file-content");
+function renderCodingPreview(content, numbered = false, preview = $("#coding-file-content")) {
   preview.replaceChildren();
   if (!numbered) {
     const plain = document.createElement("div"); plain.className = "coding-preview-plain";
@@ -2465,24 +2515,30 @@ function renderCodingPreview(content, numbered = false) {
   preview.append(fragment);
 }
 function renderCodingDocumentTabs() {
-  const tabs = $("#coding-editor-tabs"); tabs.replaceChildren();
+  if (paneDrag) return;
+  const tabs = $("#coding-editor-tabs");
+  const coding = tab === "coding";
+  document.querySelectorAll("#coding-editor-tabs .coding-editor-tab, #chat-tabs .coding-editor-tab").forEach((el) => el.remove());
   for (const key of codingDocumentOrder) {
     const doc = codingDocuments.get(key);
-    if (!doc) continue;
+    if (!doc || (doc.right && !coding)) continue;
     const tab = document.createElement("div");
     tab.className = "coding-editor-tab " + doc.kind + (codingDocumentDirty(doc) ? " dirty" : "");
-    tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(doc === codingFile));
+    const right = splitLayout.matches && doc.right;
+    doc.key = key;
+    enablePaneDrag(tab, key, !right);
+    tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(right ? rightFile === doc : (!splitLayout.matches || !sideId) && doc === codingFile));
     tab.title = doc.path;
     const label = document.createElement("button"); label.type = "button"; label.className = "coding-editor-tab-label";
     label.textContent = doc.label || doc.path.split("/").at(-1);
-    label.onclick = () => activateCodingDocument(doc);
+    label.onclick = () => right ? showRightFile(doc) : activateCodingDocument(doc);
     const close = document.createElement("button"); close.type = "button"; close.className = "coding-editor-tab-close";
     close.textContent = "×"; close.setAttribute("aria-label", "Close " + (doc.label || doc.path));
     close.onclick = (event) => { event.stopPropagation(); closeCodingDocument(key); };
-    tab.append(label, close); tabs.append(tab);
+    tab.append(label, close); (right ? $("#chat-tabs") : tabs).append(tab);
   }
 }
-function showCodingEmptyState(message = "Select a file or show the workspace diff.") {
+function showCodingEmptyState(message = "Open a file, show the workspace diff, or drag a chat tab here.") {
   codingFile = null; renderCodingDocumentTabs();
   $("#coding-window-title").textContent = "Coding workspace";
   $("#coding-file-path").textContent = "";
@@ -2491,7 +2547,10 @@ function showCodingEmptyState(message = "Select a file or show the workspace dif
   $("#coding-edit").hidden = true; $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
 }
 function activateCodingDocument(doc) {
-  snapshotCodingEditor(); codingFile = doc;
+  if (doc.right && splitLayout.matches) { showRightFile(doc); return; }
+  if (sideId) selectSideChat("");
+  if (codingFile !== doc) snapshotCodingEditor();
+  codingFile = doc;
   renderCodingDocumentTabs();
   document.querySelectorAll("#coding-tree button[aria-current]").forEach((button) =>
     button.setAttribute("aria-current", String(button.title === doc.path)));
@@ -2522,22 +2581,28 @@ function closeCodingDocument(key) {
   const doc = codingDocuments.get(key);
   snapshotCodingEditor();
   if (doc && codingDocumentDirty(doc) && !confirm("Discard unsaved edits to " + doc.path + "?")) return;
+  if (doc === rightFile) showRightFile(null);
   const index = codingDocumentOrder.indexOf(key);
   codingDocuments.delete(key); codingDocumentOrder = codingDocumentOrder.filter((item) => item !== key);
   if (doc === codingFile) {
-    const nextKey = codingDocumentOrder[Math.min(index, codingDocumentOrder.length - 1)];
+    const left = codingDocumentOrder.filter((item) => !codingDocuments.get(item).right);
+    const nextKey = left[Math.min(index, left.length - 1)];
     if (nextKey) activateCodingDocument(codingDocuments.get(nextKey));
     else showCodingEmptyState();
   } else renderCodingDocumentTabs();
 }
 async function loadCodingFile(path) {
-  const key = "file:" + path;
+  const id = chatId, key = "file:" + path;
   if (codingDocuments.has(key)) { activateCodingDocument(codingDocuments.get(key)); return; }
   let file;
   if (codingImagePattern.test(path)) file = {path, kind: "image", truncated: false};
   else file = {...await api("chat/conversations/" + encodeURIComponent(chatId) +
     "/workspace/file?path=" + encodeURIComponent(path)), kind: "text"};
-  codingDocuments.set(key, file); codingDocumentOrder.push(key); activateCodingDocument(file);
+  if (chatId !== id || tab !== "coding") return;
+  if (!codingDocuments.has(key)) {
+    codingDocuments.set(key, file); codingDocumentOrder.push(key);
+  }
+  activateCodingDocument(codingDocuments.get(key));
 }
 $("#coding-edit").onclick = () => {
   if (!codingFile || codingFile.kind !== "text" || codingFile.truncated) return;
@@ -2550,12 +2615,14 @@ $("#coding-discard").onclick = () => {
 $("#coding-save").onclick = async () => {
   if (!codingFile || codingFile.kind !== "text" || !chatId) return;
   try {
-    const savedContent = $("#coding-editor").value;
+    const doc = codingFile, savedContent = $("#coding-editor").value;
     const saved = await api("chat/conversations/" + encodeURIComponent(chatId) + "/workspace/file", {
-      path: codingFile.path, content: savedContent, expected_sha256: codingFile.sha256});
-    codingFile.content = savedContent; codingFile.draft = savedContent; codingFile.sha256 = saved.sha256;
-    codingFile.editing = false; activateCodingDocument(codingFile);
-    toast("Saved " + codingFile.path, "good");
+      path: doc.path, content: savedContent, expected_sha256: doc.sha256});
+    doc.content = savedContent; doc.sha256 = saved.sha256;
+    doc.editing = codingDocumentDirty(doc);
+    if (doc === codingFile && !sideId && !doc.editing) activateCodingDocument(doc);
+    else renderCodingDocumentTabs();
+    toast("Saved " + doc.path, "good");
   } catch (error) { toast("Save failed: " + error.message, "bad"); }
 };
 $("#coding-editor").oninput = () => { if (codingFile) { codingFile.draft = $("#coding-editor").value; renderCodingDocumentTabs(); } };
@@ -2587,7 +2654,9 @@ async function loadCodingWorkspace(force = false) {
   }
   const changed = codingChatId !== chatId;
   if (changed) {
-    codingChatId = chatId; codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState();
+    const retain = sameCodingWorkspace(chatId);
+    codingChatId = chatId;
+    if (!retain) { codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState(); }
   }
   const id = chatId;
   const conversation = chatSnapshots.get(id) || await fetchChatSnapshot(id);
@@ -2738,3 +2807,417 @@ window.addEventListener("resize", () => {
   setCodingPaneWidth("left", codingPaneWidth("left"));
   setCodingPaneWidth("middle", codingPaneWidth("middle"));
 });
+
+// Coding has two tab groups. Keep the workspace bound to the main conversation,
+// even when its last tab is temporarily in the left group.
+const splitLayout = matchMedia("(min-width: 1101px)");
+let paneDrag = null, rightFile = null, sideId = "", sideSnapshot = null;
+const leftChats = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem("dash-coding-panes") || "{}");
+  for (const id of saved.left || []) if (openChatTabs.includes(id)) leftChats.add(id);
+  if (leftChats.has(saved.active)) sideId = saved.active;
+} catch (error) { /* Ignore invalid or disabled storage. */ }
+function savePaneLayout() {
+  try { localStorage.setItem("dash-coding-panes", JSON.stringify({left: [...leftChats], active: sideId})); }
+  catch (error) { /* Private browsing. */ }
+}
+function sameCodingWorkspace(id) {
+  const root = (key) => chatSavedConversations.find((item) => item.id === key)?.cwd || chatSnapshots.get(key)?.cwd;
+  return !!codingChatId && !!root(id) && root(id) === root(codingChatId);
+}
+function mainPaneCovered() {
+  return tab === "coding" && splitLayout.matches && (rightFile || leftChats.has(chatId));
+}
+function updatePaneViews() {
+  const split = tab === "coding" && splitLayout.matches;
+  const side = split && !!sideId;
+  $(".coding-editor-panel").classList.toggle("side-active", side);
+  $("#coding-side-chat").hidden = !side;
+  const view = $("#coding-right-view");
+  view.hidden = !mainPaneCovered();
+  $(".chat-main").classList.toggle("file-active", !view.hidden);
+  if (!view.hidden && !rightFile && !view.querySelector(".pane-empty")) {
+    const empty = document.createElement("div"); empty.className = "pane-empty";
+    empty.textContent = "Drag a chat or file here, or open another conversation.";
+    view.replaceChildren(empty);
+  }
+  if (side && $("#side-input").dataset.owner !== sideId) mountSideChat();
+  syncChatTabSelection();
+}
+function showRightFile(doc) {
+  rightFile = doc;
+  const view = $("#coding-right-view");
+  view.replaceChildren();
+  if (doc) {
+    const header = document.createElement("div"); header.className = "chat-heading";
+    const path = document.createElement("span"); path.className = "coding-path";
+    path.textContent = doc.path + (doc.truncated ? " · truncated" : "");
+    const back = document.createElement("button"); back.className = "act"; back.type = "button";
+    back.textContent = "Move to editor"; back.onclick = () => movePaneTab(doc.key, true);
+    header.append(path, back); view.append(header);
+    if (doc.kind === "image") {
+      const img = document.createElement("img"); img.alt = doc.path;
+      img.src = dashboardApiUrl("chat/conversations/" + encodeURIComponent(chatId) +
+        "/workspace/image?path=" + encodeURIComponent(doc.path));
+      view.append(img);
+    } else {
+      const preview = document.createElement("div"); preview.className = "coding-preview";
+      renderCodingPreview(doc.draft ?? doc.content, doc.kind === "text", preview);
+      view.append(preview);
+    }
+  }
+  updatePaneViews();
+  renderCodingDocumentTabs();
+  if (doc) $("#chat-tabs [aria-selected=true]")?.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+function enablePaneDrag(node, key, left) {
+  node.dataset.paneKey = key; node.draggable = true;
+  node.ondragstart = (event) => {
+    if (event.target.closest("button")?.matches(".chat-tab-close,.coding-editor-tab-close")) {
+      event.preventDefault(); return;
+    }
+    paneDrag = {key, left};
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-gateway-tab", key);
+  };
+  node.ondragend = finishPaneDrag;
+  node.onkeydown = (event) => {
+    if (!event.altKey || !event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" ? -1 : 1;
+    const peer = step < 0 ? node.previousElementSibling : node.nextElementSibling;
+    if (peer && peer.dataset.paneKey?.startsWith("chat:") === key.startsWith("chat:"))
+      movePaneTab(key, left, peer.dataset.paneKey, step > 0);
+    else if (tab === "coding" && splitLayout.matches && left === (step > 0))
+      movePaneTab(key, !left);
+    [...document.querySelectorAll("[data-pane-key]")].find((item) => item.dataset.paneKey === key)
+      ?.querySelector("button")?.focus();
+  };
+}
+function clearPaneMarkers() {
+  document.querySelectorAll(".pane-drop,.insert-before,.insert-after").forEach((el) =>
+    el.classList.remove("pane-drop", "insert-before", "insert-after"));
+}
+function finishPaneDrag() {
+  paneDrag = null;
+  clearPaneMarkers();
+}
+function reorderPaneItems(items, key, peer, after) {
+  if (!items.includes(key) || key === peer) return items;
+  const result = items.filter((item) => item !== key);
+  const index = result.indexOf(peer);
+  result.splice(index < 0 ? result.length : index + Number(after), 0, key);
+  return result;
+}
+function movePaneTab(key, left, peer = "", after = false) {
+  if (left && (tab !== "coding" || !splitLayout.matches)) return;
+  if (key.startsWith("chat:")) {
+    const id = key.slice(5);
+    if (!openChatTabs.includes(id)) return;
+    const crossing = tab === "coding" && splitLayout.matches && left !== leftChats.has(id);
+    if (crossing && (sidePending.has(id) || uploadingChats.has(id))) {
+      toast("Wait for this message or upload to finish before moving the tab."); return;
+    }
+    const other = openChatTabs.find((item) => item !== id && !leftChats.has(item) &&
+      chatSavedConversations.some((c) => c.id === item && c.mode === "coding"));
+    const next = left && id === chatId ? other : !left ? id : "";
+    if (crossing && next && next !== chatId && !sameCodingWorkspace(next) && codingHasDirtyDocuments()) {
+      toast("Save or discard edits before changing workspaces.", "bad"); return;
+    }
+    openChatTabs = reorderPaneItems(openChatTabs, id, peer.startsWith("chat:") ? peer.slice(5) : "", after);
+    saveChatTabs();
+    if (crossing) {
+      saveChatComposer();
+      if (left) {
+        leftChats.add(id);
+        selectSideChat(id);
+        if (next) openSavedChat(next, false);
+      } else {
+        leftChats.delete(id);
+        if (id === sideId) selectSideChat([...leftChats].at(-1) || "");
+        openSavedChat(id, false);
+      }
+      savePaneLayout();
+    }
+    renderChatTabs(chatSavedConversations, tab);
+  } else {
+    const doc = codingDocuments.get(key);
+    if (!doc) return;
+    snapshotCodingEditor();
+    codingDocumentOrder = reorderPaneItems(codingDocumentOrder, key, peer, after);
+    if (!!doc.right === left) {
+      doc.right = !left;
+      if (left) {
+        if (rightFile === doc) showRightFile(null);
+        activateCodingDocument(doc);
+      } else {
+        if (codingFile === doc) {
+          const next = codingDocumentOrder.map((k) => codingDocuments.get(k)).find((item) => !item.right);
+          if (next && !sideId) activateCodingDocument(next);
+          else showCodingEmptyState();
+        }
+        showRightFile(doc);
+      }
+    }
+    renderCodingDocumentTabs();
+  }
+}
+for (const [host, left] of [[$(".coding-editor-panel"), true], [$(".chat-main"), false]]) {
+  const strip = left ? $("#coding-editor-tabs") : $("#chat-tabs");
+  for (const type of ["dragover", "drop"]) host.addEventListener(type, (event) => {
+    if (!paneDrag || (left && (tab !== "coding" || !splitLayout.matches))) return;
+    event.preventDefault(); event.stopPropagation();
+    const {key} = paneDrag;
+    event.dataTransfer.dropEffect = "move";
+    const peer = event.target.closest("[data-pane-key]");
+    const rect = peer?.getBoundingClientRect();
+    const offset = rect && event.clientX - rect.left - rect.width / 2;
+    const after = !!rect && (Math.abs(offset) < 2
+      ? [...strip.children].findIndex((item) => item.dataset.paneKey === key) < [...strip.children].indexOf(peer)
+      : offset > 0);
+    if (type === "drop") {
+      finishPaneDrag();
+      movePaneTab(key, left, peer?.dataset.paneKey, after);
+      return;
+    }
+    clearPaneMarkers();
+    host.classList.add("pane-drop");
+    if (peer) peer.classList.add(after ? "insert-after" : "insert-before");
+    const bounds = strip.getBoundingClientRect();
+    if (event.clientY <= bounds.bottom) {
+      if (event.clientX < bounds.left + 30) strip.scrollLeft -= 18;
+      if (event.clientX > bounds.right - 30) strip.scrollLeft += 18;
+    }
+  });
+  host.addEventListener("dragleave", (event) => {
+    if (paneDrag && !host.contains(event.relatedTarget)) clearPaneMarkers();
+  });
+}
+document.addEventListener("dragend", finishPaneDrag);
+splitLayout.addEventListener("change", () => {
+  if (tab !== "coding") return;
+  saveChatComposer();
+  $("#side-input").dataset.owner = "";
+  sideRequest = null;
+  if (!splitLayout.matches) {
+    for (const doc of codingDocuments.values()) doc.right = false;
+    showRightFile(null);
+  }
+  renderChatTabs(chatSavedConversations, tab);
+});
+
+// The secondary composer never changes the selected model or workspace in the main pane.
+const sidePending = new Map(), sideScroll = new Map();
+let sideRequest = null, sideRefreshAt = 0;
+function selectSideChat(id) {
+  if (sideId !== id) {
+    if (sideId) sideScroll.set(sideId, $("#side-messages").scrollTop);
+    if (!id) $("#side-messages").replaceChildren();
+    sideId = id;
+    sideSnapshot = null;
+    sideRequest = null;
+    $("#side-input").dataset.owner = "";
+    savePaneLayout();
+  }
+  updatePaneViews();
+  renderCodingDocumentTabs();
+}
+function mountSideChat() {
+  const input = $("#side-input");
+  input.dataset.owner = sideId;
+  input.value = chatDrafts.get(sideId) || "";
+  $("#side-chat-title").textContent = "Loading conversation…";
+  $("#side-status").textContent = "";
+  $("#side-send").disabled = true;
+  $("#side-stop").hidden = true;
+  $("#side-form").hidden = !hasDashboardPermission("continue");
+  $("#side-approvals").hidden = true; $("#side-approvals").dataset.signature = "";
+  $("#side-messages").replaceChildren();
+  const cached = chatSnapshots.get(sideId);
+  if (cached) renderSideChat(cached);
+  refreshSideChat();
+}
+function renderSideChat(c, state = null) {
+  if (c.id !== sideId || c.mode !== "coding") return;
+  const box = $("#side-messages"), prior = sideSnapshot;
+  const follow = !prior || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const running = c.last_turn?.state === "running";
+  const pending = sidePending.get(c.id);
+  const title = $("#side-chat-title");
+  title.textContent = conversationName(c);
+  title.title = c.model + " · " + (c.cwd || "");
+  const anchor = box.querySelector(".side-live");
+  const append = anchor && prior?.id === c.id && prior._history_token && prior._history_token === c._history_token &&
+    prior.events.length === c.events.length && prior.messages.length <= c.messages.length &&
+    (!prior.messages.length || prior.messages.at(-1) === c.messages[prior.messages.length - 1]);
+  if (append) anchor.remove();
+  else box.replaceChildren();
+  appendSavedMessages(box, c, append ? prior : null);
+  const live = document.createElement("div"); live.className = "side-live";
+  if (c.last_turn && c.last_turn.state !== "completed") {
+    const activity = mergeCodexActivity(c.id, c.last_turn,
+      [...(c.last_turn.activity || []), ...(state?.events || [])]);
+    renderCodexTurnTimeline(live, c.last_turn, activity);
+    if (!running) {
+      const notice = document.createElement("div"); notice.className = "line bad";
+      notice.textContent = c.last_turn.error || c.last_turn.state;
+      live.append(notice);
+    }
+  }
+  if (pending && pending.turn === c._turn_token) {
+    const user = document.createElement("div"); user.className = "chat-message user";
+    user.textContent = pending.prompt || "Attached file"; live.append(user);
+  }
+  box.append(live);
+  if (state) renderAgentApprovals($("#side-approvals"), c.id, state, refreshSideChat);
+  else if (!running) $("#side-approvals").hidden = true;
+  const cloud = isCodexChoice(c.model);
+  $("#side-status").textContent = pending ? "Sending…" : c.model + (running ? " · Working…" : "");
+  $("#side-send").disabled = !!pending || (running && !cloud);
+  $("#side-send").textContent = running && cloud ? "↗" : "↑";
+  $("#side-send").title = running && cloud ? "Steer active turn" : "Send message";
+  $("#side-stop").hidden = !(running && cloud && hasDashboardPermission("interrupt"));
+  $("#side-attach").hidden = !hasDashboardPermission("transfer-write");
+  $("#side-files").accept = $("#chat-file-input").accept + (cloud ? "," + $("#chat-image-input").accept : "");
+  sideSnapshot = c;
+  renderSideAttachments();
+  if (!prior && sideScroll.has(c.id)) box.scrollTop = sideScroll.get(c.id);
+  else if (follow || pending) box.scrollTop = box.scrollHeight;
+}
+async function refreshSideChat() {
+  const id = sideId;
+  if (!id || tab !== "coding" || !splitLayout.matches || document.hidden || sideRequest) return;
+  const request = {};
+  sideRequest = request;
+  try {
+    const c = await fetchChatSnapshot(id);
+    if (sideRequest !== request || id !== sideId || c.mode !== "coding") return;
+    const running = c.last_turn?.state === "running";
+    if (running) busyChats.add(id); else busyChats.delete(id);
+    rememberChatSnapshot(c);
+    if (chatSnapshotChanged(sideSnapshot, c) || $("#side-status").textContent === "Reconnecting…" ||
+        (!sidePending.has(id) && $("#side-status").textContent === "Sending…"))
+      renderSideChat(c);
+    if (running && isCodexChoice(c.model)) {
+      const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent", undefined, 12000);
+      if (sideRequest === request && id === sideId && state.turn?.id === c.last_turn.id)
+        renderSideChat(c, state);
+    }
+    sideRefreshAt = Date.now() + (running ? 2000 : 9500);
+  } catch (error) {
+    if (sideId !== id || sideRequest !== request) return;
+    if ([401, 403, 404].includes(error.status)) {
+      chatSnapshots.delete(id); selectSideChat("");
+    } else $("#side-status").textContent = "Reconnecting…";
+  } finally {
+    if (sideRequest === request) sideRequest = null;
+  }
+}
+setInterval(() => { if (sideId && Date.now() >= sideRefreshAt) refreshSideChat(); }, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSideChat(); });
+$("#side-chat-expand").onclick = () => movePaneTab("chat:" + sideId, false);
+$("#side-input").oninput = (event) => {
+  chatDrafts.set(sideId, event.target.value);
+  if (sideId === chatComposerKey) $("#chat-input").value = event.target.value;
+};
+$("#side-input").onkeydown = (event) => {
+  if (event.key !== "Enter" || event.isComposing || event.shiftKey || !chatEnterSends) return;
+  event.preventDefault();
+  $("#side-form").requestSubmit();
+};
+$("#side-stop").onclick = async () => {
+  const id = sideId;
+  try { await api("chat/conversations/" + encodeURIComponent(id) + "/agent/interrupt", {}); }
+  catch (error) { toast("Could not stop turn: " + error.message, "bad"); }
+  if (sideId === id) refreshSideChat();
+};
+function sideFiles(images) {
+  if (sideId === chatComposerKey) return images ? chatImages : chatFiles;
+  return (images ? chatImageDrafts : chatFileDrafts).get(sideId) || [];
+}
+function renderSideAttachments() {
+  const box = $("#side-attachments");
+  box.replaceChildren();
+  for (const files of [sideFiles(true), sideFiles(false)]) {
+    for (const [index, file] of files.entries()) {
+      const remove = document.createElement("button"); remove.className = "act"; remove.type = "button";
+      remove.textContent = file.name + " ×"; remove.title = "Remove attachment";
+      remove.onclick = () => { files.splice(index, 1); renderSideAttachments(); };
+      box.append(remove);
+    }
+  }
+  box.hidden = !box.childElementCount;
+}
+async function attachSideFiles(files) {
+  const id = sideId;
+  if (!id || sideSnapshot?.id !== id || !hasDashboardPermission("transfer-write") || uploadingChats.has(id)) return;
+  uploadingChats.add(id);
+  $("#side-status").textContent = "Preparing attachments…";
+  try {
+    const images = files.filter((item) => item.type.startsWith("image/"));
+    if (images.length) {
+      if (!isCodexChoice(sideSnapshot.model)) throw new Error("Images require Codex.");
+      await addChatImages(images, id, sideSnapshot.model);
+    }
+    const documents = files.filter((item) => !images.includes(item));
+    if (documents.length) await uploadDocuments(documents, true, id);
+  } catch (error) { toast(error.message, "bad"); }
+  finally {
+    uploadingChats.delete(id);
+    if (id === sideId) {
+      renderSideAttachments();
+      $("#side-status").textContent = sideSnapshot?.model || "";
+    }
+  }
+}
+$("#side-attach").onclick = () => $("#side-files").click();
+$("#side-files").onchange = (event) => {
+  attachSideFiles([...event.target.files]); event.target.value = "";
+};
+$("#side-input").onpaste = (event) => {
+  if (!event.clipboardData?.files.length) return;
+  event.preventDefault(); attachSideFiles([...event.clipboardData.files]);
+};
+$("#side-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const id = sideId, c = sideSnapshot, input = $("#side-input");
+  if (!id || c?.id !== id || sidePending.has(id) || !hasDashboardPermission("continue")) return;
+  if (uploadingChats.has(id)) return toast("Wait for the upload to finish.", "bad");
+  const prompt = input.value.trim();
+  const images = sideFiles(true), files = sideFiles(false);
+  if (!prompt && !images.length && !files.length) return;
+  const running = c.last_turn?.state === "running", cloud = isCodexChoice(c.model);
+  if (running && !cloud) return;
+  if (cloud && prompt.startsWith("/")) return toast("Move this chat right to use slash commands.", "bad");
+  const body = {model: c.model, message: prompt, compact_response: true,
+    images: images.filter((image) => !image.transfer_id).map(({name,type,data_url}) => ({name,type,data_url})),
+    image_transfers: images.filter((image) => image.transfer_id).map((image) => image.transfer_id),
+    transfers: files.map((file) => file.id)};
+  const imageCount = images.length, fileCount = files.length;
+  sidePending.set(id, {prompt, turn: c._turn_token});
+  input.value = ""; input.dispatchEvent(new Event("input"));
+  renderSideChat(c);
+  try {
+    if (cloud) await deliverCodexAtNextBoundary(id, body, running);
+    else await api("chat/conversations/" + encodeURIComponent(id) + "/turn", body);
+    (id === chatComposerKey ? chatImages : chatImageDrafts.get(id))?.splice(0, imageCount);
+    (id === chatComposerKey ? chatFiles : chatFileDrafts.get(id))?.splice(0, fileCount);
+    if (id === chatId) renderPendingChatImages();
+  } catch (error) {
+    if (!chatDrafts.get(id)) chatDrafts.set(id, prompt);
+    if (sideId === id && !input.value) input.value = prompt;
+    if (chatComposerKey === id && !$("#chat-input").value) $("#chat-input").value = prompt;
+    toast("Could not send: " + error.message, "bad");
+  } finally {
+    sidePending.delete(id);
+    if (sideId === id) {
+      sideRequest = null;
+      await refreshSideChat();
+      if (sideId === id && sideSnapshot && $("#side-send").disabled && !sidePending.has(id))
+        renderSideChat(sideSnapshot);
+    }
+    if (chatId === id) await syncAcceptedChat(id);
+  }
+};

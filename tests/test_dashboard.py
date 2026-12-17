@@ -293,6 +293,48 @@ assert.equal(target.kids[0].kids[2].attachments[0], image);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_dashboard_tabs_reorder_move_and_protect_dirty_workspace():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    moves = source[source.index("function reorderPaneItems"):source.index("for (const [host, left]")]
+    script = """
+const assert = require("node:assert/strict");
+let openChatTabs = ["a","b","c"], chatId = "a", sideId = "", dirty = false, saves = 0;
+const leftChats = new Set(), sidePending = new Map(), uploadingChats = new Set();
+const chatSavedConversations = openChatTabs.map(id => ({id, mode: "coding"}));
+const splitLayout = {matches: true}, tab = "coding";
+const sameCodingWorkspace = () => false, codingHasDirtyDocuments = () => dirty;
+const saveChatComposer = () => saves++, openSavedChat = id => chatId = id;
+const selectSideChat = id => sideId = id;
+const toast = () => {}, saveChatTabs = () => {}, savePaneLayout = () => {}, renderChatTabs = () => {};
+""" + moves + """
+movePaneTab("chat:c", false, "chat:a", false);
+assert.deepEqual(openChatTabs, ["c","a","b"]);
+movePaneTab("chat:c", false, "chat:b", true);
+assert.deepEqual(openChatTabs, ["a","b","c"]);
+dirty = true;
+movePaneTab("chat:a", true);
+assert.equal(leftChats.size, 0);
+assert.equal(saves, 0);
+dirty = false;
+movePaneTab("chat:a", true);
+assert.deepEqual([chatId, sideId, saves], ["b","a",1]);
+movePaneTab("chat:c", true);
+assert.deepEqual([chatId, sideId], ["b","c"]);
+movePaneTab("chat:c", false, "chat:b", false);
+assert.deepEqual([chatId, sideId], ["c","a"]);
+assert.deepEqual([...leftChats], ["a"]);
+splitLayout.matches = false;
+movePaneTab("chat:a", false, "chat:c", false);
+assert.deepEqual([...leftChats], ["a"]);
+assert.deepEqual(openChatTabs, ["a","c","b"]);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_explorer_retries_after_gateway_restart_and_caches_success():
     from pathlib import Path
     import subprocess
