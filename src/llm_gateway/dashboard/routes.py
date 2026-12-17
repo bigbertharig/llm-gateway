@@ -129,6 +129,23 @@ def router(manager: Manager, fleet: FleetInventory,
             evidence = {"error": "Cannot read the configured Benchmarking export. Check GATEWAY_MODEL_LIBRARY and its version and hash."}
     r = APIRouter(prefix="/dashboard")
 
+    @r.api_route("/api/connections", methods=["GET", "POST"])
+    async def manage_connections(request: Request):
+        from . import connections, dashboard_mcp_servers as servers
+        if request.method == "POST":
+            if (request.headers.get("content-type", "").split(";")[0] != "application/json"
+                    or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+                raise HTTPException(403)
+            body = await _body(request)
+            if set(body) != {"id", "enabled", "version"} or not isinstance(body["id"], str):
+                raise HTTPException(400)
+            try:
+                connections.toggle(body["id"], body["enabled"], body["version"])
+            except ValueError as exc:
+                raise HTTPException(409, "Refresh and check connection setup") from exc
+        rows = connections.inventory(servers.catalog_servers(), servers.remote_tool_servers(), True)
+        return JSONResponse({"connections":rows}, headers={"Cache-Control":"no-store"})
+
     @r.get("", include_in_schema=False)
     async def bare():
         return RedirectResponse("/dashboard/")

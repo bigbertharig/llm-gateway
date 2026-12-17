@@ -608,3 +608,9 @@ a { color: var(--cool); }
 }
 
 .remote-dashboard [data-local-provider-control] { display: none !important; }
+
+.mcp-row { display:flex; align-items:flex-start; justify-content:space-between; gap:.75rem; padding:.65rem 0; border-bottom:1px solid currentColor; }
+.mcp-row details { min-width:0; overflow-wrap:anywhere; }
+.mcp-row summary { cursor:pointer; padding:.45rem 0; }
+.mcp-row .act { flex:none; min-height:44px; }
+#mcp-rows h3 { margin:1rem 0 .25rem; }

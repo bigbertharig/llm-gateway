@@ -5,8 +5,17 @@ from __future__ import annotations
 import json
 import hashlib
 import subprocess
+import time
+import sqlite3
+from . import connections
 from pathlib import Path
 from . import dashboard_mcp_servers
+
+
+class Dispatch(dict):
+    def __init__(self):
+        super().__init__()
+        self.owners = {}
 
 
 class DashboardToolError(RuntimeError):
@@ -44,7 +53,7 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
         catalog = dashboard_mcp_servers.catalog_servers()
     except ValueError as exc:
         raise DashboardToolError("Dashboard tool catalog is unavailable") from exc
-    advertised, dispatch = [], {}
+    advertised, dispatch = [], Dispatch()
     allowed_servers = allowed_servers or frozenset()
     for server, entry in catalog.items():
         if allowed_servers is not None and server not in allowed_servers:
@@ -69,10 +78,30 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
                 "name": name, "description": schema.get("description", ""),
                 "parameters": schema["inputSchema"]}})
             dispatch[name] = (command, schema["inputSchema"])
+            dispatch.owners[name] = server
     return advertised, dispatch
 
 
 def call(dispatch: dict, name: str, arguments: dict) -> dict:
+    server = getattr(dispatch, "owners", {}).get(name)
+    if not server or server in connections.OFFICIAL:
+        return _invoke(dispatch, name, arguments)
+    if not connections.enabled(server):
+        raise DashboardToolError("Connection disabled")
+    start = time.monotonic()
+    ok = False
+    try:
+        result = _invoke(dispatch, name, arguments)
+        ok = True
+        return result
+    finally:
+        try:
+            connections.stats(server, name, time.monotonic()-start, ok)
+        except (OSError, sqlite3.Error):
+            pass  # Metrics must never cause an already completed action to be retried.
+
+
+def _invoke(dispatch, name, arguments):
     if name not in dispatch or not isinstance(arguments, dict):
         raise DashboardToolError("Tool is unavailable")
     command, schema = dispatch[name]

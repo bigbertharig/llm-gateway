@@ -76,3 +76,39 @@ provider key to the browser.
 As with the Google token, a same-user Pi process with unrestricted filesystem access can still read this file. Moving credentialed connectors to a separate service identity is required for a stronger OS boundary.
 
 The Claude Messages path records a saved dashboard conversation, usage counts, bounded tool activity, and failures. Tool dispatch reuses Gateway's `tool_runtime`, which gets schemas from the Harness-authored catalog. A configured Claude model must pass a live account and tool round-trip before this path is considered production ready.
+
+## Tool connections
+
+Open **Settings → Tool connections · MCP**. Scope identifies the service the model invokes. Rig Search is an internal service that can fetch public pages. Outgoing connections target a provider account or public API. Source identifies who maintains the adapter. The existing Google Workspace and public GitHub adapters are custom. An official GitHub server is a separate optional connection.
+
+The allowed switch controls eligibility. A tool also needs a configured launcher, a matching conversation mode and any deployment grants. Existing desktop and mobile access policies still apply. Restart an existing cloud agent session to refresh its tool list. A disabled official bridge checks the switch again on each call. Usage shows counts, errors and average latency for Gateway-dispatched tools and the official bridge. Direct cloud calls to existing custom stdio tools bypass these counters.
+
+### Enroll a provider on the controller
+
+Install the Gateway mcp extra in its virtual environment. Run these commands as the same account that runs Gateway, from the checkout with the same GATEWAY_MCP_DIR if configured. The default location is ~/.local/share/llm-gateway/mcp. The controller stores private local token and registration files. Keep this directory outside model workspaces.
+
+```sh
+bridge=src/llm_gateway/dashboard/official_mcp.py
+.venv/bin/python -I "$bridge" inspect railway
+# After checking the returned names, scopes and schemas, select exact reads.
+.venv/bin/python -I "$bridge" approve railway list_projects
+```
+
+Inspect starts OAuth when required. Open the provider URL, verify its host and account, then authorize only the intended access. The browser redirects to loopback port 8797. The page may be unreachable on a different computer. Paste the full redirect URL into the hidden controller prompt only. Never paste it into a chat. For GitHub, first run `token github` through the same bridge with a fine-grained read-only token. The token command also supports providers that issue compatible bearer tokens. Removing a connection with `remove railway` clears its local enrollment. Revoke access separately with the provider.
+
+Only the reviewed subset of the live list is offered. Approval saves a disabled snapshot. Enable it from Settings. Reinspect and approve again after a schema change. The bridge compares the live schema before each read, limits discovery to 12 pages, limits calls to 40 seconds and marks results truncated above 16,000 characters. Use narrower queries or the provider's own pagination. The bridge excludes generic execution, publishing, deployments and other writes. Google retains its separate confirmation and receipt checks.
+
+| Provider | Official service | Operator notes |
+|---|---|---|
+| Cloudflare | [Cloudflare MCP](https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/) | Documentation, identity and API search only |
+| Railway | [Railway MCP](https://docs.railway.com/reference/mcp-server) | Hosted discovery of projects, services, workspaces and deployments |
+| WordPress.com | [WordPress.com MCP](https://developer.wordpress.com/docs/mcp/) | Enable MCP in the account. Self-hosted sites require separate review |
+| GitHub | [GitHub MCP](https://github.com/github/github-mcp-server) | Read-only remote endpoint, separate from public GitHub reads |
+
+Remote observation uses the existing observe permission. Changing a global switch through the authenticated mobile proxy requires the separate opt-in mcp-manage permission. Using an official connection on mobile also requires its ID in REMOTE_TOOL_SERVERS. Mobile management never accepts a token, endpoint or command.
+
+### Review a community project
+
+Run Harness tools/stage_mcp_candidate.py with a local Git checkout, a short slug, Internal or Outgoing, and the controller's MCP candidates subdirectory. The command records the commit and review checklist without running the project. A candidate cannot be enabled. Review dependencies, data destinations, permissions and tests, then implement and register an adapter in Harness. Label a locally maintained fork as custom. The packaged mcp_connections.json is a reviewed copy of Harness tools/mcp_connections.json. Compare both files before a release.
+
+Windows desktop and SOLIDWORKS are reserved entries. Each requires a paired Windows host, an interactive user session, scoped resources, operator approval and receipts in a future implementation. Neither entry supplies a command, endpoint or tool.

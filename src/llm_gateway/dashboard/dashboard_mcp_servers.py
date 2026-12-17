@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from . import connections
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -48,7 +49,7 @@ def catalog_servers() -> dict:
         data = json.loads(TOOL_CATALOG.read_text(encoding="utf-8"))
         if data.get("schema_version") != 1 or not isinstance(data.get("servers"), dict):
             raise ValueError("unsupported catalog")
-        return data["servers"]
+        return {**data["servers"], **dict(connections.entries())}
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError("Dashboard tool catalog is unavailable; sync from harness") from exc
 
@@ -57,7 +58,9 @@ def mode_servers(mode: str) -> frozenset[str]:
     """Select the permitted surfaces from the one harness-owned dashboard catalog."""
     if mode not in MODE_SERVERS:
         raise ValueError("invalid dashboard tool mode")
-    return MODE_SERVERS[mode] & catalog_servers().keys()
+    return frozenset(name for name in catalog_servers()
+                     if (name in MODE_SERVERS[mode] or name in connections.OFFICIAL)
+                     and connections.enabled(name))
 
 
 def surface_servers(mode: str, surface: str = "local") -> frozenset[str]:
@@ -87,6 +90,10 @@ def surface_control_servers(surface: str, access: str) -> frozenset[str]:
 def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,
            workspace: Path | None = None, conversation_id: str | None = None) -> list[str] | None:
     """Build the same harness MCP server for either dashboard model family."""
+    if not connections.enabled(server):
+        return None
+    if server in connections.OFFICIAL:
+        return [sys.executable, "-I", str(Path(__file__).with_name("official_mcp.py")), "serve", server]
     if server == "local_agents":
         configured = os.getenv("CODEX_LOCAL_AGENT_MCP_SCRIPT")
         if not configured:
@@ -208,5 +215,5 @@ def cloud_config(workspace: Path | None = None, *, mode: str = 'coding',
         enabled = [row["name"] for row in entry["tools"] if tool_enabled(name, row)]
         servers[name] = {"command": command[0], "args": command[1:],
                          "enabled_tools": enabled,
-                         "tool_timeout_sec": 480 if name == "local_agents" else 60 if name == "rig_search" else 30}
+                         "tool_timeout_sec": 480 if name == "local_agents" else 60 if name == "rig_search" or name in connections.OFFICIAL else 30}
     return {"mcp_servers": servers}

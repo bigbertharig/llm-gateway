@@ -43,6 +43,7 @@
     "tests": [
       "tests/test_tool_catalog_sync.py",
       "tests/test_tool_family_modes.py",
+      "tests/test_connections.py",
       "tests/test_dashboard_tool_runtime.py",
       "tests/test_harness_client.py",
       "tests/test_analyzer_swarm_runner.py"

@@ -371,6 +371,11 @@ def chat_tool_servers(prompt: str) -> frozenset[str]:
         servers.add("github_public")
     if re.search(r"\b(?:rig|gpu|vram|hardware|model status|loaded models?)\b", prompt, re.I):
         servers.add("rig_info")
+    for name in dashboard_mcp_servers.connections.OFFICIAL:
+        if re.search(rf"\b{re.escape(name)}\b", prompt, re.I):
+            servers.add(name)
+    if re.search(r"\b(?:gmail|google (?:workspace|drive|docs|sheets))\b", prompt, re.I):
+        servers.add("google_workspace")
     return frozenset(servers) & dashboard_mcp_servers.mode_servers("chat")
 
 

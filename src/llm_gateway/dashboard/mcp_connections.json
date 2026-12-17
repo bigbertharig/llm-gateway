@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "official": {
+    "cloudflare": {
+      "label": "Cloudflare",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "tools": [
+        "docs",
+        "search",
+        "whoami"
+      ]
+    },
+    "railway": {
+      "label": "Railway",
+      "url": "https://mcp.railway.com",
+      "tools": [
+        "list-deployments",
+        "list-projects",
+        "list-services",
+        "list_deployments",
+        "list_projects",
+        "list_services",
+        "list_workspaces"
+      ]
+    },
+    "wordpress": {
+      "label": "WordPress.com",
+      "url": "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
+      "tools": [
+        "wpcom-mcp-posts-get",
+        "wpcom-mcp-posts-list",
+        "wpcom-user-sites"
+      ]
+    },
+    "github": {
+      "label": "GitHub",
+      "url": "https://api.githubcopilot.com/mcp/readonly",
+      "tools": [
+        "get_file_contents",
+        "get_me",
+        "list_commits",
+        "list_issues",
+        "list_pull_requests",
+        "search_repositories"
+      ]
+    }
+  },
+  "planned": {
+    "desktop": {
+      "label": "Windows desktop",
+      "host": "windows-desktop",
+      "transport": "unassigned",
+      "tools": [],
+      "enabled": false,
+      "requires": [
+        "paired_host",
+        "interactive_session",
+        "scoped_resources",
+        "operator_approval",
+        "receipt"
+      ]
+    },
+    "solidworks": {
+      "label": "SOLIDWORKS",
+      "host": "windows-desktop",
+      "transport": "unassigned",
+      "tools": [],
+      "enabled": false,
+      "requires": [
+        "paired_host",
+        "interactive_session",
+        "scoped_resources",
+        "operator_approval",
+        "receipt"
+      ]
+    }
+  }
+}

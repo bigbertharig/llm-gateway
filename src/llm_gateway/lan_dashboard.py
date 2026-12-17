@@ -48,6 +48,8 @@ SECURITY_HEADERS = {
 
 
 def _allowed(method: str, path: str) -> bool:
+    if path == "/dashboard/api/connections":
+        return method in ("GET", "POST")
     transfer = re.fullmatch(r'/dashboard/api/transfers(?:/[0-9a-f]{32})?', path)
     if transfer:
         collection = path == '/dashboard/api/transfers'

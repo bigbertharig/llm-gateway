@@ -163,7 +163,7 @@ async function refresh(now) {
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
       if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
       if (refreshTab === "cloud" && due("cloud")) {
-        await Promise.all([loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
+        await Promise.all([loadConnections(), loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
         last.cloud = Date.now();
       }
       if ((refreshTab === "chat" || refreshTab === "coding") && due(refreshTab) && !chatBusy) {
@@ -222,3 +222,65 @@ if (dashboardSurface === "remote") {
 }
 show(tab, "replace");
 setInterval(() => { if (!document.hidden) refresh(false); }, 2500);
+
+async function loadConnections() {
+  const panel = $("#mcp-rows");
+  if (!panel || !hasDashboardPermission("observe")) return;
+  try {
+    const {connections} = await api("connections");
+    const section = document.createDocumentFragment();
+    const expanded = new Set(Array.from(panel.querySelectorAll("details[open]"), item => item.dataset.id));
+    for (const scope of ["Outgoing", "Internal"]) {
+      const heading = document.createElement("h3");
+      heading.textContent = scope;
+      section.append(heading);
+      for (const row of connections.filter(item => item.scope === scope)) {
+        const box = document.createElement("div");
+        box.className = "mcp-row";
+        const details = document.createElement("details");
+        details.dataset.id = row.id;
+        details.open = expanded.has(row.id);
+        const label = document.createElement("summary");
+        label.textContent = [row.label, row.source, row.status].join(" · ");
+        details.append(label);
+        const description = document.createElement("p");
+        description.className = "line";
+        description.textContent = row.status === "Needs setup"
+          ? "On the controller, run official_mcp.py " + (row.id === "github" ? "token github, then " : "") + "inspect " + row.id + ". Review the schemas and approve specific reads before enabling."
+          : row.status === "Planned" ? "Reserved for a future desktop adapter. No access."
+          : row.status === "Review required" ? "Community candidate. No tools installed."
+          : (row.mobile ? "On mobile allowlist" : "Outside mobile allowlist") + " · " + row.tools.join(", ");
+        details.append(description);
+        for (const item of row.usage) {
+          const line = document.createElement("div");
+          line.className = "line";
+          line.textContent = [item.tool, item.calls + " calls", item.errors + " errors", item.mean_ms + " ms average"].join(" · ");
+          details.append(line);
+        }
+        box.append(details);
+        if (row.editable && hasDashboardPermission("mcp-manage")) {
+          const action = document.createElement("button");
+          action.className = "act";
+          action.textContent = row.enabled ? "Disable" : "Enable";
+          action.onclick = async () => {
+            if (!confirm(action.textContent + " " + row.label + " across Gateway sessions?")) return;
+            action.disabled = true;
+            try {
+              await api("connections", {id:row.id, enabled:!row.enabled, version:row.version});
+            } catch (e) { toast("Could not save. Check connection settings and refresh.", "bad"); }
+            await loadConnections();
+          };
+          box.append(action);
+        }
+        section.append(box);
+      }
+    }
+    const footer = document.createElement("p");
+    footer.className = "line";
+    footer.textContent = "Community projects require review before use. Usage covers Gateway-dispatched calls and official connections.";
+    section.append(footer);
+    panel.replaceChildren(section);
+  } catch (e) {
+    panel.textContent = "Unable to load tool connections. Check Gateway availability and permissions.";
+  }
+}
