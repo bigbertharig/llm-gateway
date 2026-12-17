@@ -62,6 +62,8 @@ def _allowed(method: str, path: str) -> bool:
     if method in ("GET", "HEAD"):
         if re.fullmatch(r"/gpurig/(?:rig|models|benchmarks|upload|cloud|chat|coding)", path):
             return True
+        if re.fullmatch(r"/dashboard/api/chat/conversations/[0-9a-f]{32}/delta", path):
+            return True
         return path in GET_PATHS or (path.startswith("/dashboard/api/chat/conversations/")
                                      and (len(path.rsplit("/", 1)[-1]) == 32 or
                                           (path.endswith("/agent") and len(path.split("/")[-2]) == 32)))

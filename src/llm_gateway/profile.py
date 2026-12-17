@@ -81,7 +81,7 @@ def configure(cfg):
         GATEWAY_MODE=cfg["mode"], GATEWAY_BIND="127.0.0.1",
         GATEWAY_PORT=str(cfg["gateway_port"]), GATEWAY_API_KEYS_FILE=str(cfg["api_keys_file"]),
         CHAT_DATA_ROOT=str(root / "chat"), CLOUD_SETTINGS_ROOT=str(root / "cloud"),
-        DASHBOARD_TRANSFER_ROOT=str(root / "transfers"), GATEWAY_FLEET_DB="",
+        DASHBOARD_TRANSFER_ROOT=str(root / ("transfers/inbox" if os.name == "nt" else "transfers")), GATEWAY_FLEET_DB="",
         GATEWAY_RESTART_ENABLED="0", MOBILE_GATEWAY_PORT=str(cfg["gateway_port"]),
         MOBILE_TAILSCALE_HOST=m["tailscale_host"], MOBILE_TAILSCALE_USER=m["tailscale_user"],
         MOBILE_PERMISSIONS=",".join(m["permissions"]),

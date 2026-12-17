@@ -7,7 +7,7 @@ import re
 import stat
 import hashlib
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 MAX_FILE_BYTES = 1_000_000
@@ -21,14 +21,63 @@ def _parts(raw: str) -> tuple[str, ...]:
     if not isinstance(raw, str) or len(raw) > 400 or '\\' in raw:
         raise ValueError('Invalid workspace path')
     path = Path(raw or '.')
+    if os.name == 'nt' and (path.anchor or any(
+            ':' in part or part.endswith((' ', '.')) or Path(part).is_reserved()
+            for part in path.parts)):
+        raise ValueError('Invalid Windows workspace path')
     if path.is_absolute() or any(part == '..' or part.startswith('.') for part in path.parts):
         raise ValueError('Workspace path is not visible')
     return tuple(part for part in path.parts if part != '.')
 
 
 @contextmanager
+def _windows_open(root: Path, parts: tuple[str, ...], directory: bool):
+    """Pin each component against rename and reject junctions before descending."""
+    import msvcrt
+    import pywintypes
+    import win32file
+
+    open_reparse_point = 0x00200000
+    with ExitStack() as stack:
+        path = root
+        for index, name in enumerate(('', *parts)):
+            path = path / name
+            want_dir = directory or index < len(parts)
+            try:
+                handle = win32file.CreateFile(
+                    str(path), win32file.GENERIC_READ, win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE, None,
+                    win32file.OPEN_EXISTING, win32file.FILE_FLAG_BACKUP_SEMANTICS | open_reparse_point, None)
+                attributes = win32file.GetFileInformationByHandle(handle)[0]
+            except pywintypes.error as exc:
+                raise ValueError('Workspace path is unavailable') from exc
+            if (attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or
+                    bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY) != want_dir):
+                handle.Close()
+                raise ValueError('Workspace path is unavailable')
+            if want_dir:
+                stack.callback(handle.Close)
+            else:
+                fd = msvcrt.open_osfhandle(handle.Detach(), os.O_RDONLY | os.O_BINARY)
+                stack.callback(os.close, fd)
+        yield path if directory else fd
+
+
+def _child_info(parent, name):
+    if os.name == 'nt':
+        info = (parent / name).lstat()
+        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError('Workspace link is unavailable')
+        return info
+    return os.stat(name, dir_fd=parent, follow_symlinks=False)
+
+
+@contextmanager
 def _open(root: Path, raw: str, directory: bool):
     parts = _parts(raw)
+    if os.name == 'nt':
+        with _windows_open(root, parts, directory) as opened:
+            yield opened, Path(*parts).as_posix()
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for index, part in enumerate(parts):
@@ -56,7 +105,7 @@ def list_files(root: Path, path: str = '.') -> dict:
         entries = []
         for name in names:
             try:
-                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+                mode = _child_info(fd, name).st_mode
             except OSError:
                 continue
             if stat.S_ISLNK(mode):
@@ -109,20 +158,34 @@ def read_image(root: Path, path: str) -> tuple[bytes, str]:
     return data, media_type
 
 
+@contextmanager
+def _search_child(parent, name, directory):
+    if os.name == 'nt':
+        with _windows_open(parent, _parts(name), directory) as child:
+            yield child
+        return
+    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else 0)
+    fd = os.open(name, flags, dir_fd=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def search_files(root: Path, query: str) -> dict:
     if not isinstance(query, str) or not 2 <= len(query) <= 100 or '\x00' in query:
         raise ValueError('Search text must be 2 to 100 characters')
     matches, scanned, directories = [], 0, 0
     needle = query.casefold()
     with _open(root, '.', True) as (root_fd, _):
-        def walk(fd: int, prefix: Path):
+        def walk(fd: int | Path, prefix: Path):
             nonlocal scanned, directories
             directories += 1
             with os.scandir(fd) as scan:
                 names = sorted((entry.name for entry in scan if not entry.name.startswith('.')))
             for name in names:
                 try:
-                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    info = _child_info(fd, name)
                 except OSError:
                     continue
                 path = prefix / name
@@ -130,18 +193,15 @@ def search_files(root: Path, query: str) -> dict:
                     if name in SKIP_SEARCH_DIRS or directories >= 1500 or len(path.parts) > 20:
                         continue
                     try:
-                        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                    except OSError:
+                        with _search_child(fd, name, True) as child_fd:
+                            walk(child_fd, path)
+                    except (OSError, ValueError):
                         continue
-                    try:
-                        walk(child_fd, path)
-                    finally:
-                        os.close(child_fd)
                 elif stat.S_ISREG(info.st_mode) and info.st_size <= MAX_FILE_BYTES:
                     scanned += 1
                     try:
-                        file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
-                        with os.fdopen(file_fd, 'r', encoding='utf-8') as source:
+                        with _search_child(fd, name, False) as file_fd, os.fdopen(
+                                file_fd, 'r', encoding='utf-8', closefd=False) as source:
                             for number, line in enumerate(source, 1):
                                 if number > 5000:
                                     break
@@ -150,7 +210,7 @@ def search_files(root: Path, query: str) -> dict:
                                                     'preview': line.strip()[:220]})
                                     if len(matches) >= 100:
                                         break
-                    except (OSError, UnicodeError):
+                    except (OSError, ValueError):
                         pass
                 if len(matches) >= 100 or scanned >= 2000:
                     return
@@ -168,6 +228,24 @@ def save_file(root: Path, path: str, content: str, expected_sha256: str) -> dict
         raise ValueError('Invalid workspace save request')
     parent = '/'.join(parts[:-1]) or '.'
     with _open(root, parent, True) as (parent_fd, _):
+        if os.name == 'nt':
+            # Windows requires the destination handle closed for replacement.
+            # Keep the parent pinned throughout, including the version check.
+            data = content.encode('utf-8')
+            temporary = parent_fd / ('.dashboard-edit-' + uuid.uuid4().hex)
+            target = temporary.open('xb')
+            try:
+                with target:
+                    target.write(data)
+                    target.flush()
+                    os.fsync(target.fileno())
+                if read_file(root, path)['sha256'] != expected_sha256:
+                    raise FileExistsError('Workspace file changed since it was opened; reload before saving')
+                os.replace(temporary, parent_fd / parts[-1])
+            finally:
+                temporary.unlink(missing_ok=True)
+            return {'path': Path(*parts).as_posix(), 'sha256': hashlib.sha256(data).hexdigest(),
+                    'size_bytes': len(data)}
         try:
             fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
         except OSError as exc:

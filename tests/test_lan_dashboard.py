@@ -20,6 +20,9 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
     with TestClient(create_app(transport)) as client:
         headers = {"host": "raspberrypi.local"}
         assert client.get("/gpurig", headers=headers).status_code == 200
+        delta = "/dashboard/api/chat/conversations/" + "a" * 32 + "/delta"
+        assert client.get(delta + "?after_message_id=42", headers=headers).status_code == 200
+        assert client.get(delta + "/extra", headers=headers).status_code == 404
         for view in ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding"):
             assert client.get("/gpurig/" + view, headers=headers).status_code == 200
         assert client.get("/gpurig/unknown", headers=headers).status_code == 404
@@ -51,6 +54,7 @@ def test_only_dashboard_routes_are_forwarded(monkeypatch):
         assert client.post("/dashboard/api/rig/kill", headers=post_headers,
                            content=b"x" * (MAX_BODY + 1)).status_code == 413
         assert calls == [("GET", "/dashboard/"),
+                         ("GET", delta),
                          *(("GET", "/dashboard/" + view) for view in
                            ("rig", "models", "benchmarks", "upload", "cloud", "chat", "coding")),
                          *(("GET", "/dashboard/assets/" + name) for name in

@@ -85,7 +85,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     if method == "POST" and path == "/mobile/api/conversations":
         return "create", "/dashboard/api/chat/conversations"
     if method == "POST" and path == "/mobile/api/transfers":
-        return "transfer-write", "/dashboard/api/transfers"
+        # A proxy updated before Core must never fall back to legacy file admission.
+        return "transfer-write", "/dashboard/api/transfers/remote"
     if method == "DELETE" and re.fullmatch(r"/mobile/api/transfers/[0-9a-f]{32}", path):
         return "transfer-delete", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD") and re.fullmatch(r"/mobile/api/transfers(?:/[0-9a-f]{32})?", path):
@@ -216,7 +217,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
             if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
                 return JSONResponse({"error": "JSON required"}, status_code=415, headers=HEADERS)
             limit = (MAX_TURN_BODY if upstream.endswith("/turn") else
-                     MAX_TRANSFER_BODY if upstream == "/dashboard/api/transfers" else MAX_BODY)
+                     MAX_TRANSFER_BODY if permission == "transfer-write" else MAX_BODY)
             try:
                 length = int(request.headers.get("content-length", "0"))
             except ValueError:

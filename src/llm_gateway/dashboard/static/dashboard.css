@@ -624,3 +624,29 @@ a { color: var(--cool); }
   #rig-content .rig-metric strong { font-size: 17px; }
   #rig-content .rig-lower, #rig-content .board { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The two Coding panes share a tab strip and accept drops across their bodies. */
+.chat-tabs, .coding-editor-tabs { flex-shrink: 0; scrollbar-width: thin; }
+[data-pane-key] { cursor: grab; }
+[data-pane-key] > button:first-child { cursor: inherit; }
+[data-pane-key].insert-before { box-shadow: inset 3px 0 var(--cool) !important; }
+[data-pane-key].insert-after { box-shadow: inset -3px 0 var(--cool) !important; }
+.pane-drop { outline: 2px solid var(--cool); outline-offset: -2px; }
+.pane-view:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+#coding-right-view[hidden], #coding-side-chat[hidden], #side-form[hidden],
+.coding-editor-panel.side-active > :not(#coding-editor-tabs):not(#coding-side-chat),
+#coding-chat-host .chat-main.file-active > :not(#chat-tabs):not(#coding-right-view) { display: none; }
+#coding-editor-tabs .chat-tab-wrap { max-width: 245px; border: 0; border-right: 1px solid var(--line); border-radius: 0; }
+#coding-editor-tabs .chat-tab-wrap[aria-current="true"] { background: var(--code-bg); box-shadow: inset 0 2px var(--cool); }
+#coding-side-chat { background: var(--code-surface); overflow: hidden; }
+#coding-side-chat .chat-heading, #coding-right-view .chat-heading { min-height: 42px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+#coding-side-chat h2, #coding-right-view .coding-path { margin: 0; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; text-transform: none; letter-spacing: 0; }
+#coding-side-chat .act, #coding-right-view .act { flex: none; }
+#side-messages { min-height: 60px; max-height: none; padding: 10px 12px; }
+#side-form { margin: 0 10px 8px; padding: 10px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; max-height: 48%; overflow: auto; }
+#side-input { width: 100%; min-height: 64px; resize: vertical; background: transparent; border: none; }
+#side-send { border-radius: 50%; width: 32px; height: 32px; padding: 0; font-size: 18px; }
+#side-approvals { max-height: 30%; overflow: auto; }
+#side-attachments[hidden] { display: none; }
+#coding-right-view .pane-empty { margin: auto; padding: 1em; color: var(--muted); }
+#coding-right-view img { max-height: 100%; max-width: 100%; object-fit: contain; min-height: 0; }

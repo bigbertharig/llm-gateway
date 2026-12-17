@@ -11,6 +11,7 @@
       "tests/test_entrypoint.py",
       "tests/test_compatibility_manifest.py",
       "tests/test_rigctl_transport.py",
+      "tests/test_model_capabilities.py",
       "tests/test_fleet.py",
       "tests/test_runtime_nodes.py",
       "tests/test_runtime_node_rollout.py"
@@ -43,6 +44,8 @@
     "tests": [
       "tests/test_tool_catalog_sync.py",
       "tests/test_tool_family_modes.py",
+      "tests/test_delegation_discovery.py",
+      "tests/test_local_tool_parity.py",
       "tests/test_connections.py",
       "tests/test_dashboard_tool_runtime.py",
       "tests/test_harness_client.py",

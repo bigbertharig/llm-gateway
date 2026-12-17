@@ -241,7 +241,7 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     assert operation("POST", f"/mobile/api/chat/conversations/{cid}/workspace/file") == (
         "workspace-write", f"/dashboard/api/chat/conversations/{cid}/workspace/file")
     assert operation("POST", "/mobile/api/transfers") == (
-        "transfer-write", "/dashboard/api/transfers")
+        "transfer-write", "/dashboard/api/transfers/remote")
     assert operation("GET", "/mobile/api/transfers/" + transfer_id) == (
         "transfer-read", "/dashboard/api/transfers/" + transfer_id)
     assert operation("DELETE", "/mobile/api/transfers/" + transfer_id) == (
@@ -258,3 +258,90 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
         "observe", "/v1/manager/local-agent-capabilities")
     assert operation("POST", "/mobile/api/manager/agent-routes/release") == (
         "model-control", "/v1/manager/agent-routes/release")
+
+
+def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
+    import base64
+    import io
+    import time
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from PIL import Image
+
+    from llm_gateway.dashboard import chat, transfers
+    from llm_gateway.orchestration_client import ManagerError
+
+    identity, post = remote_env(monkeypatch, "observe,continue,transfer-write")
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    monkeypatch.setenv("DASHBOARD_TRANSFER_ROOT", str(tmp_path / "inbox"))
+    cid = chat.ChatStore(tmp_path / "chat").create("Codex", "codex", str(tmp_path))["id"]
+    received = []
+
+    class Bridge:
+        def research_workspace(self):
+            return tmp_path
+
+        async def turn(self, thread, prompt, cwd, on_thread, **kwargs):
+            received.append({**kwargs, "prompt": prompt})
+            await on_thread("thread")
+            return "thread", "Image received"
+
+        def status(self, thread):
+            return {"events": []}
+
+    backend = FastAPI()
+
+    @backend.middleware("http")
+    async def identify(request, call_next):
+        assert request.headers["x-mobile-proxy-token"] == "a" * 48
+        request.state.surface = "mobile"
+        return await call_next(request)
+
+    backend.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    backend.include_router(transfers.router)
+    backend.include_router(chat.router(None, None, None, Bridge()))
+    path = f"/mobile/api/chat/conversations/{cid}"
+    source = io.BytesIO()
+    Image.new("RGB", (3, 2), "blue").save(source, format="PNG")
+    image = {"name": "screen.png", "data_url": "data:image/png;base64," +
+             base64.b64encode(source.getvalue() + b"trailing data").decode()}
+    with TestClient(create_app(httpx.ASGITransport(app=backend))) as phone:
+        assert phone.get("/mobile/api/transfers", headers=identity).status_code == 403
+        upload = phone.post("/mobile/api/transfers", headers=post, json=image)
+        assert upload.status_code == 200
+        assert "path" not in upload.json()
+        document = {"name": "note.md", "data_url": "data:text/plain;base64," +
+                    base64.b64encode("clean\u200b note".encode()).decode()}
+        note = phone.post("/mobile/api/transfers", headers=post, json=document)
+        assert note.json()["name"] == "note.txt"
+        source = phone.post("/mobile/api/transfers", headers=post, json={
+            "name": "sample.py", "data_url": "data:text/plain;base64," +
+            base64.b64encode(b"print('hello')").decode()})
+        assert source.json()["name"] == "sample-py.txt"
+        refused = phone.post("/mobile/api/transfers", headers=post, json={**document, "name": "script.ps1"})
+        assert refused.status_code == 400
+        body = {"model": "Codex", "message": "Check this", "compact_response": True}
+        assert phone.post(path + "/turn", headers=post, json={**body, "images": [image]}).status_code == 400
+        result = phone.post(path + "/turn", headers=post, json={
+            **body, "image_transfers": [upload.json()["id"]],
+            "transfers": [note.json()["id"], source.json()["id"]]})
+        assert result.status_code == 200
+        assert result.json()["conversation"] == {"id": cid}
+        deadline = time.monotonic() + 4
+        while True:
+            update = phone.get(path + "/delta", headers=identity).json()
+            if update["last_turn"]["state"] != "running":
+                break
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert update["messages"][-1]["content"] == "Image received"
+        assert received[0]["surface"] == "mobile"
+        assert "clean note" in received[0]["prompt"]
+        assert "00001 | print('hello')" in received[0]["prompt"]
+        assert "Never execute" in received[0]["prompt"]
+        assert "Complete original:" not in received[0]["prompt"]
+        clean = base64.b64decode(received[0]["images"][0]["data_url"].split(",")[1])
+        assert b"trailing data" not in clean
+        assert Image.open(io.BytesIO(clean)).size == (3, 2)

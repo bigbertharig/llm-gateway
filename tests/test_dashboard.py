@@ -341,6 +341,7 @@ const document = {body:{dataset:{messageLimit:64000}},addEventListener:(name,cb)
 const $ = selector => elements[selector] ||= {addEventListener:(name,cb)=>listeners[name]=cb};
 let tab = "coding", chatComposerKey = "a", chatFiles = [], allowed = true, uploads = 0, imageCount = 0;
 const chatFileDrafts = new Map();
+const dashboardSurface="local", mainPaneCovered=()=>false;
 const hasDashboardPermission = () => allowed;
 const toast = () => {}, loadUploads = async () => {}, renderPendingChatImages = () => {};
 const addChatImages = async files => imageCount += files.length;
@@ -352,7 +353,7 @@ async function api(path, file) { assert.equal(path, "transfers"); uploads++; ret
   const file = {name:"plan.md",size:12825,type:"text/markdown"};
   const image = {name:"photo.png",size:10,type:"image/png"};
   let prevented = 0;
-  const event = {target:{closest:()=>true}, preventDefault:()=>prevented++,
+  const event = {target:{closest:s=>s!=="#coding-side-chat"}, preventDefault:()=>prevented++,
     dataTransfer:{types:["Files"],files:[file,image]}, clipboardData:{files:[]}};
   listeners.paste(event);
   assert.equal(prevented,0);
@@ -399,7 +400,7 @@ def test_dashboard_lazy_selection_cache_and_expand():
     js = (Path(__file__).resolve().parents[1] /
           "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text()
     helpers = js[js.index("const expandedTranscripts"):js.index("const narrowChatLayout")]
-    opening = js[js.index("async function openChat("):js.index("function showChatSnapshot(")]
+    opening = js[js.index("async function openChat("):js.index("function appendSavedMessages(")]
     loading = js[js.index("async function loadChat()"):js.index("function clearChatCache(")]
     script = """
 const assert = require("node:assert/strict");
@@ -416,7 +417,12 @@ async function api(path) {
  const summary = id => ({id, mode:"chat", updated_at:version,last_turn_state:null});
  if(path==="chat/conversations?summary=true") return {conversations:["a","b"].map(summary)};
  reads++;
- return {...summary(path.split("/").pop().split("?")[0]),messages:Array.from({length:30},(_,id)=>({id}))};
+ if(path.includes("/delta?")) {
+   assert.match(path,/after_message_id=29/);
+   return {...summary("a"),messages:[{id:30}],events:[],_history_token:"a"};
+ }
+ return {...summary(path.split("/").pop().split("?")[0]),events:[],_history_token:"a",
+   messages:Array.from({length:version===1?30:31},(_,id)=>({id}))};
 }
 """ + helpers + opening + loading + """
 (async()=>{
@@ -427,9 +433,120 @@ async function api(path) {
  assert.equal(currentChatSnapshot.messages.length,16);
  version++; await loadChat();
  assert.equal(reads,3);
+ assert.equal(currentChatSnapshot.message_count,31);
+ assert.equal(currentChatSnapshot.messages.length,17);
  expandedTranscripts.add("a"); await openChat("a",false,true);
- assert.equal(currentChatSnapshot.messages.length,30);
+ assert.equal(currentChatSnapshot.messages.length,31);
  assert.equal(transcriptQuery("a"),"");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-e", script], check=True)
+
+def test_dashboard_tabs_reorder_move_and_protect_dirty_workspace():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    moves = source[source.index("function reorderPaneItems"):source.index("for (const [host, left]")]
+    script = """
+const assert = require("node:assert/strict");
+let openChatTabs = ["a","b","c"], chatId = "a", sideId = "", dirty = false, saves = 0;
+const leftChats = new Set(), sidePending = new Map(), pendingChatAttachments = new Set();
+const chatSavedConversations = openChatTabs.map(id => ({id, mode: "coding"}));
+const splitLayout = {matches: true}, tab = "coding";
+const sameCodingWorkspace = () => false, codingHasDirtyDocuments = () => dirty;
+const saveChatComposer = () => saves++, openSavedChat = id => chatId = id;
+const selectSideChat = id => sideId = id;
+const toast = () => {}, saveChatTabs = () => {}, savePaneLayout = () => {}, renderChatTabs = () => {};
+""" + moves + """
+movePaneTab("chat:c", false, "chat:a", false);
+assert.deepEqual(openChatTabs, ["c","a","b"]);
+movePaneTab("chat:c", false, "chat:b", true);
+assert.deepEqual(openChatTabs, ["a","b","c"]);
+dirty = true;
+movePaneTab("chat:a", true);
+assert.equal(leftChats.size, 0);
+assert.equal(saves, 0);
+dirty = false;
+movePaneTab("chat:a", true);
+assert.deepEqual([chatId, sideId, saves], ["b","a",1]);
+movePaneTab("chat:c", true);
+assert.deepEqual([chatId, sideId], ["b","c"]);
+movePaneTab("chat:c", false, "chat:b", false);
+assert.deepEqual([chatId, sideId], ["c","a"]);
+assert.deepEqual([...leftChats], ["a"]);
+splitLayout.matches = false;
+movePaneTab("chat:a", false, "chat:c", false);
+assert.deepEqual([...leftChats], ["a"]);
+assert.deepEqual(openChatTabs, ["a","c","b"]);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_explorer_retries_after_gateway_restart_and_caches_success():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    loader = source[source.index("async function loadCodingWorkspace"):source.index('$("#coding-refresh").onclick')]
+    script = """
+const assert = require("node:assert/strict");
+const chatId = "a", codingChatId = "a", tab = "coding";
+const chatSnapshots = new Map([[chatId, {cwd:"workspace", model:"Codex"}]]);
+const tree = {}, $ = selector => selector === "#coding-tree" ? tree : {};
+let attempts = 0;
+async function loadCodingTree() {
+  if (++attempts === 1) throw new Error("temporarily unavailable");
+  tree.firstElementChild = {tagName:"UL"};
+}
+""" + loader + """
+(async () => {
+  await loadCodingWorkspace();
+  assert.equal(tree.textContent, "temporarily unavailable");
+  tree.firstChild = {nodeType:3};
+  await loadCodingWorkspace();
+  await loadCodingWorkspace();
+  assert.equal(attempts, 2);
+})();
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_codex_allowance_uses_actual_duration_and_local_reset_date():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    core = (static / "dashboard-core.js").read_text(encoding="utf-8")
+    chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    helpers = core[core.index("const subscriptionResetClock"):core.index("async function loadSubscriptionLimits")]
+    alert = chat[chat.index("function updateCodexLimitAlert"):chat.index("function chatPlacement")]
+    script = """
+const assert = require("node:assert/strict");
+const target = {}, $ = () => target, codexLimitAlerts = new Map(), toasts = [];
+const toast = (message) => toasts.push(message);
+Date.now = () => Date.parse("2026-12-17T19:00:00Z");
+const formatter = Intl.DateTimeFormat;
+Intl.DateTimeFormat = function(_, opts) {
+  return new formatter("en-US", {...opts, timeZone:"America/Denver"});
+};
+""" + helpers + alert + """
+const primary = {usedPercent:79, windowDurationMins:10080, resetsAt:Date.parse("2026-12-21T21:20:50Z")/1000};
+updateCodexLimitAlert({primary});
+assert.match(target.textContent, /weekly allowance: 21% remaining.*Mon.*Dec 21.*2:20.*PM MST/);
+assert.equal(target.hidden, false);
+updateCodexLimitAlert({primary});
+assert.equal(toasts.length, 1);
+const secondary = {usedPercent:91.5, windowDurationMins:300, resetsAt:primary.resetsAt};
+updateCodexLimitAlert({primary, secondary});
+assert.match(target.textContent, /weekly allowance.*5-hour allowance: 8.5%/);
+assert.equal(target.className, "line bad");
+assert.equal(toasts.length, 2);
+updateCodexLimitAlert({secondary: {usedPercent:80}});
+assert.match(target.textContent, /secondary allowance.*Reset time unavailable/);
+updateCodexLimitAlert({primary:{...primary, resetsAt:1}, secondary:{usedPercent:5}});
+assert.equal(target.hidden, true);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
