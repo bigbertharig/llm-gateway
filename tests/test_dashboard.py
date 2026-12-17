@@ -291,3 +291,41 @@ renderCodexTurnTimeline(target, {prompt: "Check this", attachments: [image]}, []
 assert.equal(target.kids[0].kids[2].attachments[0], image);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_codex_allowance_uses_actual_duration_and_local_reset_date():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    core = (static / "dashboard-core.js").read_text(encoding="utf-8")
+    chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    helpers = core[core.index("const subscriptionResetClock"):core.index("async function loadSubscriptionLimits")]
+    alert = chat[chat.index("function updateCodexLimitAlert"):chat.index("function chatPlacement")]
+    script = """
+const assert = require("node:assert/strict");
+const target = {}, $ = () => target, codexLimitAlerts = new Map(), toasts = [];
+const toast = (message) => toasts.push(message);
+Date.now = () => Date.parse("2026-12-17T19:00:00Z");
+const formatter = Intl.DateTimeFormat;
+Intl.DateTimeFormat = function(_, opts) {
+  return new formatter("en-US", {...opts, timeZone:"America/Denver"});
+};
+""" + helpers + alert + """
+const primary = {usedPercent:79, windowDurationMins:10080, resetsAt:Date.parse("2026-12-21T21:20:50Z")/1000};
+updateCodexLimitAlert({primary});
+assert.match(target.textContent, /weekly allowance: 21% remaining.*Mon.*Dec 21.*2:20.*PM MST/);
+assert.equal(target.hidden, false);
+updateCodexLimitAlert({primary});
+assert.equal(toasts.length, 1);
+const secondary = {usedPercent:91.5, windowDurationMins:300, resetsAt:primary.resetsAt};
+updateCodexLimitAlert({primary, secondary});
+assert.match(target.textContent, /weekly allowance.*5-hour allowance: 8.5%/);
+assert.equal(target.className, "line bad");
+assert.equal(toasts.length, 2);
+updateCodexLimitAlert({secondary: {usedPercent:80}});
+assert.match(target.textContent, /secondary allowance.*Reset time unavailable/);
+updateCodexLimitAlert({primary:{...primary, resetsAt:1}, secondary:{usedPercent:5}});
+assert.equal(target.hidden, true);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

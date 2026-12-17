@@ -230,6 +230,21 @@ function renderOpenRouterModels() {
   }
   table.append(body); target.replaceChildren(table);
 }
+const subscriptionResetClock = new Intl.DateTimeFormat(undefined, {
+  weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  timeZoneName: "short",
+});
+function subscriptionWindowLabel(windowDurationMins, fallback) {
+  if (windowDurationMins === 300) return "5-hour";
+  if (windowDurationMins === 10080) return "Weekly";
+  if (!Number.isInteger(windowDurationMins) || windowDurationMins <= 0) return fallback;
+  return windowDurationMins % 60 === 0 ? (windowDurationMins / 60) + "-hour" : windowDurationMins + "-minute";
+}
+function subscriptionResetTime(seconds) {
+  const reset = new Date(seconds * 1000);
+  return Number.isFinite(seconds) && seconds > 0 && Number.isFinite(reset.getTime())
+    ? subscriptionResetClock.format(reset) : null;
+}
 async function loadSubscriptionLimits(provider) {
   const name = provider === "claude" ? "Claude" : "Codex";
   const target = $("#" + provider + "-subscription-limits");
@@ -241,10 +256,6 @@ async function loadSubscriptionLimits(provider) {
         : name + " usage limits are currently unavailable.";
       return;
     }
-    const resetClock = new Intl.DateTimeFormat(undefined, {
-      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-      timeZoneName: "short",
-    });
     const percent = new Intl.NumberFormat(undefined, {style: "percent", maximumFractionDigits: 1});
     const table = document.createElement("table");
     const heading = table.createTHead().insertRow();
@@ -255,12 +266,9 @@ async function loadSubscriptionLimits(provider) {
     }
     const rows = table.createTBody();
     for (const window of status.windows) {
-      const duration = window.window_minutes;
-      let label = window.name === "primary" ? "Primary window" : "Secondary window";
-      if (duration === 300) label = "5-hour";
-      else if (duration === 10080) label = "Weekly";
-      else if (duration) label = duration % 60 === 0 ? (duration / 60) + "-hour" : duration + "-minute";
-      const reset = window.resets_at ? resetClock.format(new Date(window.resets_at * 1000)) : "Unknown";
+      const label = subscriptionWindowLabel(window.window_minutes,
+        window.name === "primary" ? "Primary window" : "Secondary window");
+      const reset = subscriptionResetTime(window.resets_at) || "Unknown";
       const row = rows.insertRow();
       for (const value of [window.label || label, percent.format((100 - window.used_percent) / 100), reset])
         row.insertCell().textContent = value;

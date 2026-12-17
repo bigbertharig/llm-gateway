@@ -128,27 +128,35 @@ async function refreshLocalContextMeter(id, pending = false) {
 }
 function updateCodexLimitAlert(rateLimits) {
   const target = $("#chat-limit-alert");
-  target.hidden = true;
-  if (!rateLimits || typeof rateLimits !== "object") return;
-  const windows = [rateLimits.primary, rateLimits.secondary].filter((window) =>
-    window && Number.isInteger(window.usedPercent));
-  const window = windows.find((item) => item.windowDurationMins === 300) || windows[0];
-  if (!window) return;
-  const remaining = Math.max(0, 100 - window.usedPercent);
-  const severity = remaining <= 10 ? "bad" : remaining <= 25 ? "warn" : "";
-  if (!severity) return;
-  const reset = Number.isInteger(window.resetsAt)
-    ? " Resets " + new Date(window.resetsAt * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) + "."
-    : "";
-  const message = "Codex five-hour allowance: " + remaining + "% remaining." + reset;
-  target.className = "line " + severity;
-  target.textContent = message;
-  target.hidden = false;
-  const key = String(window.resetsAt || "window") + ":" + severity;
-  if (!codexLimitAlerts.has(key)) {
-    codexLimitAlerts.set(key, true);
-    toast(message, severity);
+  if (!rateLimits || typeof rateLimits !== "object") { target.hidden = true; return; }
+  const messages = [], notifications = [];
+  let level = "warn";
+  for (const slot of ["primary", "secondary"]) {
+    const usage = rateLimits[slot];
+    if (!Number.isFinite(usage?.usedPercent) || usage.usedPercent < 0) continue;
+    const reset = subscriptionResetTime(usage.resetsAt);
+    if (reset && usage.resetsAt * 1000 <= Date.now()) continue;
+    const remaining = Math.max(0, 100 - usage.usedPercent);
+    const severity = remaining <= 10 ? "bad" : remaining <= 25 ? "warn" : "";
+    if (!severity) continue;
+    if (severity === "bad") level = "bad";
+    const label = subscriptionWindowLabel(usage.windowDurationMins, slot).toLowerCase();
+    const amount = remaining.toLocaleString(undefined, {maximumFractionDigits: 1});
+    const message = "Codex " + label + " allowance: " + amount + "% remaining. " +
+      (reset ? "Resets " + reset + "." : "Reset time unavailable.");
+    messages.push(message);
+    const key = [label, usage.resetsAt, severity].join(":");
+    if (!codexLimitAlerts.has(key)) {
+      codexLimitAlerts.set(key, true);
+      notifications.push(message);
+    }
   }
+  if (!messages.length) { target.hidden = true; return; }
+  target.className = "line " + level;
+  const text = messages.join(" ");
+  if (target.textContent !== text) target.textContent = text;
+  target.hidden = false;
+  if (notifications.length) toast(notifications.join(" "), level);
 }
 function chatPlacement(c) {
   if (!c?.shared_chat_id || !c.shared_instance_id) return null;
