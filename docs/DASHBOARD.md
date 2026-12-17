@@ -38,3 +38,21 @@ actual timestamp. Recovery scheduling uses millisecond cutoffs consistently with
 
 Regression coverage lives in the registered `conversations` and `dashboard_ui` suites. The latter
 executes the desktop and mobile activity renderers with Node.js, which must be installed on the test host.
+
+## Interrupted agent turns
+
+Gateway can resume a saved Codex, Codex API or Claude Code request after a Gateway
+restart or a detected agent process crash. A recovery uses the same turn, workspace
+and local or mobile permissions. Claude Code needs a recorded session ID and waits
+for a surviving CLI process to exit. A recovered answer is saved beside the
+original prompt and follow-up instructions. The dashboard labels a resumed turn.
+
+**Stop** and **Escape** record the cancellation before signalling the agent.
+Both also cancel pending recovery. In a split view, focus the intended chat
+before pressing Escape. Closing a browser tab leaves the task running.
+
+Each interrupted request gets one automatic recovery attempt. A newer request
+supersedes it. Ordinary provider errors and user cancellations do not trigger
+crash recovery. Usage-limit scheduling remains separate. The agent is told to
+verify previous actions before continuing. External actions cannot be guaranteed
+to execute exactly once across a crash.
