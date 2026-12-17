@@ -10,9 +10,22 @@ Use the strongest approved local generalist for the lead and its agents. Load it
 
 This document defines the delegation portion of [work organization](WORK_ORGANIZATION_DIRECTION.md). It records observed behavior separately from proposals. The audit made no changes to routing, model loads, accounts, services or permissions.
 
-**Reading guide.** [Parallel chat evidence](#what-parallel-chats-changed) · [Origins](#how-the-brain-and-worker-model-evolved) · [Current audit](#what-exists-today) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
+**Reading guide.** [Implementation update](#implementation-update) · [Capacity limits](#maximum-context-and-simultaneous-chats) · [Parallel chat evidence](#what-parallel-chats-changed) · [Origins](#how-the-brain-and-worker-model-evolved) · [Original inventory](#original-runtime-inventory) · [Architecture](#target-architecture-for-one-accountable-brain-per-goal) · [Worker levels](#four-levels-of-worker-authority) · [Qwen4](#qwen4-as-the-initial-default) · [Retirement](#retirement-register) · [Rollout](#implementation-order-and-evidence-required)
 
-## Executive findings
+## Implementation update
+
+The December 16 follow-up changes the source checkouts. The original audit below describes the pre-fix state. Deployment and live generation remain separate checks.
+
+- Gateway recognizes direct plural delegation requests in local Chat and skips quoted examples and common refusals. This selects available tools. The parent still decides whether to call them.
+- Harness exports four versioned `delegate_task` schema digests. Gateway selects the exact digest by parent class and workspace mode for direct API discovery. Codex and Claude Code use their native stdio configurations. No additional mobile grant is required or implied.
+- Orchestration and Harness preserve the distinct `cloud/codex`, `cloud/claude-code`, `cloud/claude` and `cloud/openrouter` identities. Generic MCP delegation requires a shared service. A full or missing pool returns a refusal. Durable waiting remains future work.
+- Verification uses real launcher discovery and invalid-profile rejection, an MCP invocation with a simulated worker and manager tests with simulated GPUs. Real overlapping inference and a dashboard-to-worker receipt are still required before claiming end-to-end success.
+
+**Checks on December 16.** Gateway `a2f62df` passed 136 focused tests, Harness `0c6b47c` passed 34 plus eight subtests, and Orchestration `992bd5d` passed 26. Both catalog checks were current. With an explicit script path and temporary receipt and workspace directories, the updated Gateway checkout called the actual Harness `list_local_agents` tool against the Pi manager. All ten combinations of five parent identities and two modes returned catalogs. No shared candidate reported loaded. This probe did not load a model or restart services.
+
+**Next live check.** Deploy matching manager, Harness and Gateway revisions together, verify their identities, then use a named Qwen3.6 fixture on an idle rig. Record two distinct chat reservations, overlapping output, private evidence, release and slot reuse. Test the main and headless layouts independently. Leave the production model preference unchanged until the Qwen4 qualification passes.
+
+## Original audit findings
 
 1. **The command and discovery paths need repair.** “Use agents” did not select the delegation server in the local Chat helper. A real adapter probe failed the exact schema check for the local model and two direct cloud API paths. A broader model roster alone would leave these failures in place.
 2. **Shared deployment is proven for specific recipes.** Qwen3.6 ran a local main chat with workers and a headless pool. Qwen4 ran four native slots in a separate HTTP trial. The audited manager still lacks a published Qwen4 agent route.
@@ -26,12 +39,26 @@ The unit of delegation is a chat. The expensive shared resource is a loaded mode
 
 | Experiment | What ran | What it establishes |
 |---|---|---|
+| `kv_overnight_20261107` | Five distinct Qwen3.6 27B chats each reached 235,929 occupied tokens in a 262,144-token context. Concurrent recall at 10%, 50% and 90% passed 15/15 checks. | This measures filled histories and recall. It used a different model and layout from the 16-chat service. |
 | `model_loading_sequences/qwen27-main-gpu0-five-agents-20261109` | Qwen3.6 27B main and five restored worker chats. Worker decode fell from about 4.9 tokens/s at 50K occupied to 1.6 at 200K. | One model could support many histories. Occupancy matters even at the same chat count. |
 | `qwen35_shared_kv_service_20261112` and `qwen35_threechat_20261113` | One Qwen3.6 35B load served a main chat and five simultaneous workers, rejected a sixth and supported replacement. In the longer three-chat test the main and two workers reached 85 and 48.1 each at 16K occupied, then 70.8 and 28.9 each at 50K, in tokens/s. | Parallel generation worked. Protect foreground responsiveness as histories grow. |
 | `qwen35_q4_context_stacking_20261118` | With a main context reserved, six full worker contexts passed concurrent turns on a fresh service. Headless, 11 full and five smaller contexts generated the correct labels concurrently. A seventeenth was refused and all 16 released. | The same weights supported two layouts. Live free memory can reduce admission after reuse. These are recipe-specific measurements. |
 | `independent_chat_bindings_20261210` | A Qwen4 binding served independent A and B contexts. Detaching B left A usable. | Device-bound context lifetime was separable in the prototype. Sustained agent throughput remains unmeasured there. |
 | `dual_workers_20261213` | One Qwen4 deployment had four 16,384-token slots across one 1070 and four 1060s. With eight jobs offered, Qwen4 alone passed 22/32 variants with a 14.99 s median batch. The first launch passed health checks but failed generation until device order was pinned. | Four slots worked for short HTTP requests. Eight jobs were queued or served across those slots. Gateway, real tools and supervision were outside this trial. |
 | `worker_routing_20261213` and `chat_pool_20261213` | A warm Qwen3.8 27B process cut median eight-job time from 2.217 s serial to 1.126 s parallel at 6/8 correct, with prefix reuse. A separate study saved 64 short chat states. | Measure speed and accuracy separately. Saved states consume no active decode slot while parked. |
+
+### Maximum context and simultaneous chats
+
+The November 18 `qwen35_q4_context_stacking_20261118/stacking_receipt.json` records two separate Qwen3.6 35B Q4_0 layouts. The headless run reserved **4,092,584 tokens across 16 concurrent chats**. Each chat generated a short labeled answer. Filling all those histories together remains unverified.
+
+| Service layout | Tested context reservations | Concurrent worker decode | Boundary and cleanup |
+|---|---|---|---|
+| Local main retained | Main at 262,144 plus six workers at 262,144 each | Six workers at 21.65–36.97 tokens/s each | Seventh worker rejected at 16K. GPU0 minimum free memory was 298 MiB. |
+| Headless | Eleven at 262,144, four at 240,000 and one at 249,000 | All 16 at 12.77–37.89 tokens/s each | Seventeenth rejected at 16K. All claims released and worker cards returned to baseline. |
+
+The four 1060s each hosted two full contexts and a 240,000-token chat. The 1070 hosted three full contexts plus the 249,000-token chat. The sweep from 16,384 to 262,144 tokens measured 124 to 1,958 MiB per worker. The production recipe reserved 74 MiB per child on GPU0, 416 MiB parent headroom and 272 MiB worker headroom at admission. Nine idle workers in an earlier main-chat probe left only 80 MiB free during generation. Use direct driver free memory and the recipe’s active-turn margin.
+
+**Regression targets.** Keep the six-worker and 16-worker runs as provider capacity fixtures. Test the separate five-chat occupied-depth fixture for recall. At the application layer start with two sibling leases, then increase admission only after validating the host guard, fairness, cancellation and interactive latency. The two-child gateway integration test does not establish a rig limit.
 
 **Capacity has three counts.** Gateway may track many pending assignments. Orchestration admits only the contexts that fit. The runtime may generate for fewer at once. A saved conversation, a resident context and an actively generating request have different costs. Never turn a historical maximum into a global limit.
 
@@ -97,7 +124,7 @@ The October 27 async completion contract distinguished launching a command from 
 
 **How to inspect the historical sources.** In Orchestration use `git show 4831231:shared/agents/brain.py` and `git show d2eb91f^:shared/agents/brain_goal.py`. The caret selects the last tree before removal (`b70d395`). See also `brain_tasks.py`, `brain_failures.py`, `brain_summary.py` and the tests in that tree. The August and September design studies are in Harness `docs/research/deepseek_harness_research_2026-08-14.md` and `harness_research_summary_2026-09-30.md`. The desktop archive files `Big Bertha LLM System Unification Report.md`, `PLANNED_THREADS_REVIEW.md` and the November 25 `cross repo communication contract.md` were checked as historical design inputs. Current code and live service replies take precedence.
 
-## What exists today
+## Original runtime inventory
 
 Audited Pi checkouts under `/home/bryan` at Gateway `9973865`, Harness `c02af9f`, Orchestration `d3ba429` and Benchmarking `e1f6c12`. Paths below are relative to the named repository. Findings combine source inspection, read-only runtime queries, isolated discovery and targeted tests. No new inference was needed.
 
