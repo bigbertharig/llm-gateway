@@ -101,7 +101,7 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert 'data-dashboard-theme="' in page.text
     assert ':root[data-dashboard-theme="purple"]' in source
     assert 'nav button[data-tab="chat"][aria-selected="true"]' not in source
-    assert "stopActiveCodexTurn" in source
+    assert "stopActiveTurn(side)" in source and "stopActiveTurn(true)" in source
     assert 'event.key !== "Escape"' in source and 'tab === "chat" || tab === "coding"' in source
     assert c.get("/dashboard", follow_redirects=False).status_code in (301, 302, 307)
     rig = c.get("/dashboard/api/rig").json()

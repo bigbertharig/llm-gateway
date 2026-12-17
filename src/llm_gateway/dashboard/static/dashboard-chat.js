@@ -254,6 +254,7 @@ async function fetchChatSnapshot(id) {
 function chatSnapshotChanged(previous, next) {
   return !previous || previous.id !== next.id || previous.updated_at !== next.updated_at ||
     previous.messages.length !== next.messages.length || previous.events.length !== next.events.length ||
+    previous.auto_continue?.state !== next.auto_continue?.state ||
     previous.anchor_state !== next.anchor_state || previous.model !== next.model || previous.thread_id !== next.thread_id ||
     previous._history_token !== next._history_token || previous._turn_token !== next._turn_token;
 }
@@ -461,6 +462,8 @@ function loadingText(model, started) {
 }
 let chatBoundModel = "";
 const isCodexChoice = (value) => value === "Codex" || value === "Codex API";
+const canStopAgent = (model) => (isCodexChoice(model) || model === "Claude Code") &&
+  hasDashboardPermission("interrupt");
 let displayedChatId = "", chatOpening = 0, chatListOpening = 0, activeChatWorkspace = null;
 const busyChats = new Set();
 const codexActivityCache = new Map();
@@ -1803,7 +1806,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     (c.provider === "codex" && !codexConnected);
   $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
-  $("#chat-stop").hidden = !(c.provider === "codex" && chatBusy && hasDashboardPermission("interrupt"));
+  $("#chat-stop").hidden = !(canStopAgent(c.model) && (chatBusy || c.auto_continue));
   $("#chat-model").disabled = chatBusy;
   setChatHeading($("#chat-title"), c);
   const placement = placementLabel(c);
@@ -1832,14 +1835,16 @@ function showChatSnapshot(c, preserveSelection = false) {
     notice.className = "line" + (["failed", "interrupted"].includes(c.last_turn.state) ? " bad" : "");
     if (c.last_turn.state === "failed") notice.setAttribute("role", "alert");
     notice.textContent = c.last_turn.state === "running"
-      ? (c.provider === "codex" ? "Codex" : c.model) + " is working. You can switch tabs and return to this chat."
+      ? c.model + (c.last_turn.resumed ? " is resuming the interrupted request." :
+          " is working. You can switch tabs and return to this chat.")
+      : c.last_turn.stop_requested ? "Stopped by you. This request will not restart automatically."
       : c.provider === "local" && c.last_turn.state === "failed"
         ? "Reply failed: " + (c.last_turn.error || "The model did not return a reply") +
           ". Completed tool steps are saved below. Use Edit message or Retry below."
         : c.provider === "local" && c.last_turn.state === "interrupted"
           ? "Turn interrupted. Completed tool steps are saved below. Use Edit message or Retry below."
         : c.last_turn.state === "interrupted"
-          ? "Codex was interrupted before the dashboard saved a final answer" +
+          ? c.model + " was interrupted before the dashboard saved a final answer" +
             (c.last_turn.error ? ": " + c.last_turn.error : ".") +
             " The original request and completed activity are preserved. Continue the existing thread instead of replaying its actions."
           : "Last turn " + c.last_turn.state + (c.last_turn.error ? ": " + c.last_turn.error : "") +
@@ -1881,7 +1886,9 @@ function showChatSnapshot(c, preserveSelection = false) {
   }
   if (c.auto_continue) {
     const scheduled = document.createElement("div"); scheduled.className = "line";
-    scheduled.textContent = "Automatic Continue scheduled for " +
+    scheduled.textContent = c.auto_continue.kind === "app_server_exit"
+      ? "Waiting to resume this request after an interruption. Stop cancels recovery."
+      : "Automatic Continue scheduled for " +
       new Date(c.auto_continue.due_at).toLocaleString([], {timeZoneName: "short"}) +
       ". Sending a new message first cancels it.";
     box.append(scheduled);
@@ -2103,6 +2110,8 @@ async function streamChatTurn(id, body, onDelta, onProgress) {
         .map((line) => line.slice(5).trimStart()).join("\n");
       if (!data) continue;
       const event = JSON.parse(data);
+      if (event.type === "accepted" && id === chatId && canStopAgent(chatBoundModel))
+        $("#chat-stop").hidden = false;
       if (event.type === "delta") onDelta(event.text || "");
       if (event.type === "activity") onProgress(event.event || {});
       if (event.type === "error") throw new Error(event.message || "Model stream failed");
@@ -2347,27 +2356,37 @@ $("#chat-form").onsubmit = async (event) => {
     loadChat(); }
 };
 
-async function stopActiveCodexTurn() {
-  const id = chatId;
-  if (!id || !isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
-  $("#chat-stop").disabled = true;
-  $("#chat-status").textContent = "Stopping the active Codex turn...";
+async function stopActiveTurn(side = false) {
+  const id = side ? sideId : chatId;
+  const snapshot = side ? sideSnapshot : currentChatSnapshot;
+  const model = side ? snapshot?.model : chatBoundModel;
+  if (!id || !canStopAgent(model) || !(busyChats.has(id) || snapshot?.auto_continue)) return;
+  const button = $(side ? "#side-stop" : "#chat-stop");
+  if (button.disabled) return;
+  button.disabled = true;
+  const turnId = snapshot?.id === id && (snapshot.last_turn?.state === "running" || snapshot.auto_continue)
+    ? snapshot.last_turn?.id : undefined;
   try {
-    await api("chat/conversations/" + encodeURIComponent(id) + "/agent/interrupt", {});
-    toast("Stop requested.");
-  } catch (e) {
-    toast("Could not stop Codex: " + e.message, "bad");
-    await refreshCodexApprovals(id);
+    await api("chat/conversations/" + encodeURIComponent(id) + "/agent/interrupt", {turn_id: turnId});
+    toast("Stop requested. Automatic recovery cancelled.");
+  } catch (error) {
+    toast("Could not stop " + model + ": " + error.message, "bad");
   } finally {
-    if (chatId === id) $("#chat-stop").disabled = false;
+    button.disabled = false;
+    if (side && id === sideId) refreshSideChat();
+    else if (id === chatId) openChat(id, false, true).catch(() => {});
   }
 }
-$("#chat-stop").onclick = stopActiveCodexTurn;
+$("#chat-stop").onclick = () => stopActiveTurn();
+$("#side-stop").onclick = () => stopActiveTurn(true);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.isComposing || event.repeat || event.defaultPrevented ||
-      !(tab === "chat" || tab === "coding") || !isCodexChoice(chatBoundModel) || !busyChats.has(chatId)) return;
+      !(tab === "chat" || tab === "coding")) return;
+  const side = !!event.target.closest?.("#coding-side-chat, #coding-editor-tabs .chat-tab-wrap");
+  if (!side && (mainPaneCovered() || event.target.closest?.(".coding-editor-panel"))) return;
+  if ($(side ? "#side-stop" : "#chat-stop").hidden) return;
   event.preventDefault();
-  stopActiveCodexTurn();
+  stopActiveTurn(side);
 });
 
 function renderAgentApprovals(box, id, state, refresh) {
@@ -2459,7 +2478,7 @@ async function updateCodexAgent(id) {
       }
     }
     chatBusy = busyChats.has(id);
-    $("#chat-stop").hidden = !chatBusy || !hasDashboardPermission("interrupt");
+    $("#chat-stop").hidden = !(chatBusy || currentChatSnapshot?.auto_continue) || !hasDashboardPermission("interrupt");
     $("#chat-send").disabled = !codexConnected;
     $("#chat-send").title = chatBusy ? "Steer active turn" : "Send message";
     $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
@@ -3187,7 +3206,7 @@ function renderSideChat(c, state = null) {
   $("#side-send").disabled = !!pending || (running && !cloud);
   $("#side-send").textContent = running && cloud ? "↗" : "↑";
   $("#side-send").title = running && cloud ? "Steer active turn" : "Send message";
-  $("#side-stop").hidden = !(running && cloud && hasDashboardPermission("interrupt"));
+  $("#side-stop").hidden = !((running || c.auto_continue) && canStopAgent(c.model));
   $("#side-attach").hidden = !hasDashboardPermission("transfer-write");
   $("#side-files").accept = $("#chat-file-input").accept + (cloud ? "," + $("#chat-image-input").accept : "");
   sideSnapshot = c;
@@ -3235,12 +3254,6 @@ $("#side-input").onkeydown = (event) => {
   if (event.key !== "Enter" || event.isComposing || event.shiftKey || !chatEnterSends) return;
   event.preventDefault();
   $("#side-form").requestSubmit();
-};
-$("#side-stop").onclick = async () => {
-  const id = sideId;
-  try { await api("chat/conversations/" + encodeURIComponent(id) + "/agent/interrupt", {}); }
-  catch (error) { toast("Could not stop turn: " + error.message, "bad"); }
-  if (sideId === id) refreshSideChat();
 };
 function sideFiles(images) {
   if (sideId === chatComposerKey) return images ? chatImages : chatFiles;

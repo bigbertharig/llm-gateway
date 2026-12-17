@@ -19,6 +19,10 @@ class ClaudeCodeError(RuntimeError):
     pass
 
 
+class ClaudeCodeExited(ClaudeCodeError):
+    """The CLI died unexpectedly, distinct from a rejected request or a user stop."""
+
+
 class ClaudeCodeBridge:
     def __init__(self, command: str | None = None):
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
@@ -28,7 +32,7 @@ class ClaudeCodeBridge:
         self.usage_cache: tuple[float, dict] | None = None
 
     async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900,
-                   input_data: bytes | None = None) -> tuple[int, str, str]:
+                   input_data: bytes | None = None, on_started=None) -> tuple[int, str, str]:
         if not shutil.which(self.command):
             raise ClaudeCodeError("Claude Code is not installed on the gateway host")
         try:
@@ -36,10 +40,19 @@ class ClaudeCodeBridge:
                 self.command, *args, cwd=str(cwd) if cwd else None,
                 stdin=asyncio.subprocess.PIPE if input_data is not None else None,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
+            try:
+                if on_started:
+                    await on_started(process.pid)
+                stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
+            except BaseException:
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                await process.wait()
+                raise
         except asyncio.TimeoutError as exc:
-            process.kill()
-            await process.communicate()
             raise ClaudeCodeError("Claude Code timed out") from exc
         except OSError as exc:
             raise ClaudeCodeError("Claude Code could not start") from exc
@@ -202,7 +215,7 @@ class ClaudeCodeBridge:
         await self.cancel_login()
 
     async def turn(self, session_id: str | None, prompt: str, *, workspace: Path,
-                   mode: str = "chat", surface: str = "local") -> dict:
+                   mode: str = "chat", surface: str = "local", on_started=None) -> dict:
         existing_session = bool(session_id)
         session_id = session_id or str(uuid.uuid4())
         session = ["--resume", session_id] if existing_session else ["--session-id", session_id]
@@ -220,7 +233,10 @@ class ClaudeCodeBridge:
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
         args.extend([*session, prompt])
-        code, stdout, stderr = await self._run(*args, cwd=workspace)
+        code, stdout, stderr = await self._run(
+            *args, cwd=workspace, on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
+        if code in (-9, -11, -6, 0xC0000005, 0xC0000409):
+            raise ClaudeCodeExited("Claude Code exited unexpectedly")
         try:
             result = json.loads(stdout)
         except ValueError as exc:

@@ -34,7 +34,7 @@ from ..context_policy import CONTEXT_TIERS
 from .codex_bridge import (CodexAppServerExited, CodexBridge, CodexBridgeError, CodexTurnInterrupted,
                            CodexUsageLimitError)
 from .claude_api import ClaudeApi, ClaudeApiError
-from .claude_code import ClaudeCodeBridge, ClaudeCodeError
+from .claude_code import ClaudeCodeBridge, ClaudeCodeError, ClaudeCodeExited
 from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .coding_workspace import _windows_open, list_files, read_file, read_image, search_files, save_file
@@ -646,6 +646,17 @@ APP_SERVER_RECOVERY_PROMPT = (
 )
 
 
+def recovery_prompt(turn: dict) -> str:
+    """Only the runner sees this note. The transcript keeps the original request."""
+    requests = [turn["prompt"], *(item["content"] for item in turn.get("steers", []))]
+    return ("Gateway restarted or lost the agent connection before saving the final answer. "
+            "Resume this same task from the saved session, including any later user guidance. "
+            "Check what already completed first. If the task is done, report the result. "
+            "Do not repeat a side effect whose outcome is uncertain. Verify its result or "
+            "ask the user before proceeding. Original request and follow-ups in order:\n" +
+            "\n".join(requests))
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -787,6 +798,11 @@ class ChatStore:
                 db.execute("ALTER TABLE turns ADD COLUMN steers TEXT NOT NULL DEFAULT '[]'")
             if "surface" not in turn_columns:
                 db.execute("ALTER TABLE turns ADD COLUMN surface TEXT")
+            if "stop_requested" not in turn_columns:
+                db.execute("ALTER TABLE turns ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0")
+            for column, kind in (("agent_pid", "INTEGER"), ("agent_identity", "TEXT")):
+                if column not in turn_columns:
+                    db.execute(f"ALTER TABLE turns ADD COLUMN {column} {kind}")
             auto_columns = {row["name"] for row in db.execute("PRAGMA table_info(auto_continuations)")}
             if "runner_pid" not in auto_columns:
                 db.execute("ALTER TABLE auto_continuations ADD COLUMN runner_pid INTEGER")
@@ -805,10 +821,7 @@ class ChatStore:
             # Only the process that began a turn owns it. Opening the same history from a
             # preview or LAN process must not interrupt work in the live gateway.
             for turn in db.execute(
-                    "SELECT turns.id,turns.conversation_id,turns.prompt,turns.surface,"
-                    "turns.runner_pid,turns.runner_identity,conversations.provider "
-                    "FROM turns JOIN conversations ON conversations.id=turns.conversation_id "
-                    "WHERE turns.state='running'").fetchall():
+                    "SELECT id,runner_pid,runner_identity FROM turns WHERE state='running'").fetchall():
                 pid, identity = turn["runner_pid"], turn["runner_identity"]
                 if (not isinstance(pid, int) or not identity
                         or _process_identity(pid) != identity):
@@ -818,16 +831,7 @@ class ChatStore:
                         "WHERE id=? AND state='running'",
                         (now, "The gateway process that owned this turn stopped before saving a final answer.",
                          turn["id"]))
-                    # Only new turns have a trustworthy surface. Never guess a
-                    # desktop surface for an older mobile turn, and never loop
-                    # if the single recovery attempt itself was interrupted.
-                    if (turn["provider"] in ("codex", "codex_api") and turn["surface"] in ("local", "mobile")
-                            and turn["prompt"] != APP_SERVER_RECOVERY_PROMPT):
-                        db.execute(
-                            "INSERT OR IGNORE INTO auto_continuations "
-                            "(source_turn_id,conversation_id,due_at,surface,state,created_at,updated_at,kind) "
-                            "VALUES (?,?,?,?, 'scheduled',?,?,'app_server_exit')",
-                            (turn["id"], turn["conversation_id"], now, turn["surface"], now, now))
+                    self._queue_restart(db, turn["id"], now)
         os.chmod(self.path, 0o600)
 
     @contextmanager
@@ -995,7 +999,9 @@ class ChatStore:
             messages = [dict(r) for r in db.execute(
                 "SELECT id, role, content, model, created_at, attachments, activity, duration_ms FROM messages "
                 "WHERE conversation_id=? AND id>? ORDER BY id", (cid, after_message_id))]
-            last_turn = db.execute("SELECT id,prompt,state,created_at,updated_at,attachments,activity,error,duration_ms,steers FROM turns "
+            last_turn = db.execute("SELECT id,prompt,state,created_at,updated_at,attachments,activity,error,duration_ms,steers,stop_requested,"
+                                   "EXISTS(SELECT 1 FROM auto_continuations WHERE source_turn_id=turns.id "
+                                   "AND state='dispatched' AND kind='app_server_exit') AS resumed FROM turns "
                                    "WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
             recent_turns = [dict(turn) for turn in db.execute(
                 "SELECT id,prompt,state,created_at,updated_at,duration_ms,attachments,activity,error,steers FROM turns "
@@ -1136,8 +1142,77 @@ class ChatStore:
                 db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (created_at, row["id"]))
             return True
 
+    @staticmethod
+    def _queue_restart(db, turn_id: str, now: str) -> None:
+        # An already dispatched job for this same turn is the one-retry limit.
+        db.execute(
+            "INSERT OR IGNORE INTO auto_continuations "
+            "(source_turn_id,conversation_id,due_at,surface,state,created_at,updated_at,kind) "
+            "SELECT t.id,t.conversation_id,?,t.surface,'scheduled',?,?,'app_server_exit' "
+            "FROM turns t JOIN conversations c ON t.conversation_id=c.id "
+            "WHERE t.id=? AND t.stop_requested=0 AND t.surface IN ('local','mobile') AND t.prompt<>? "
+            "AND (c.provider IN ('codex','codex_api') OR "
+            "(c.provider='claude_code' AND t.agent_pid IS NOT NULL AND c.thread_id IS NOT NULL))",
+            (now, now, now, turn_id, APP_SERVER_RECOVERY_PROMPT))
+
+    def stop_requested(self, turn_id: str) -> bool:
+        with self._db() as db:
+            return bool(db.execute("SELECT 1 FROM turns WHERE id=? AND stop_requested=1", (turn_id,)).fetchone())
+
+    def request_stop(self, cid: str, turn_id: str) -> bool:
+        """Durable before signalling the worker, including during a recovery handoff."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            pending = db.execute(
+                "UPDATE auto_continuations SET state='cancelled',updated_at=?,error='Stopped by user' "
+                "WHERE conversation_id=? AND source_turn_id=? AND state IN ('scheduled','running')",
+                (_now(), cid, turn_id)).rowcount
+            running = db.execute(
+                "UPDATE turns SET stop_requested=1 WHERE conversation_id=? AND id=? AND state='running'",
+                (cid, turn_id)).rowcount
+            if pending:
+                db.execute("UPDATE turns SET stop_requested=1 WHERE id=?", (turn_id,))
+            if not pending and not running:
+                raise ManagerError(409, "This turn is no longer running")
+            return bool(running)
+
+    def save_claude_session(self, turn_id: str, session: str, pid: int, attachments: list[dict]) -> None:
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT conversation_id FROM turns WHERE id=? AND state='running' AND stop_requested=0",
+                             (turn_id,)).fetchone()
+            if not row:
+                raise ManagerError(409, "Claude Code turn is no longer active")
+            db.execute("UPDATE conversations SET thread_id=? WHERE id=? AND provider='claude_code'",
+                       (session, row["conversation_id"]))
+            db.execute("UPDATE turns SET agent_pid=?,agent_identity=?,attachments=? WHERE id=?",
+                       (pid, _process_identity(pid), json.dumps(attachments), turn_id))
+
+    def resume_turn(self, cid: str, source: str, expected_count: int) -> None:
+        """Reclaim the exact interrupted turn and consume its retry in one transaction."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute("SELECT id,state,stop_requested FROM turns WHERE conversation_id=? "
+                                "ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
+            count = db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=?", (cid,)).fetchone()[0]
+            if (not latest or latest["stop_requested"] or latest["id"] != source or latest["state"] not in ("interrupted", "failed")
+                    or count != expected_count):
+                raise ManagerError(409, "A newer request superseded recovery")
+            now = _now()
+            claimed = db.execute(
+                "UPDATE auto_continuations SET state='dispatched',updated_at=?,runner_pid=NULL,runner_identity=NULL "
+                "WHERE source_turn_id=? AND conversation_id=? AND state='running' AND kind='app_server_exit' "
+                "AND runner_pid=? AND runner_identity=?",
+                (now, source, cid, self.runner_pid, self.runner_identity)).rowcount
+            if not claimed:
+                raise ManagerError(409, "Recovery has already been handled")
+            db.execute("UPDATE turns SET state='running',error=NULL,updated_at=?,runner_pid=?,runner_identity=? "
+                       "WHERE id=?", (now, self.runner_pid, self.runner_identity, source))
+            db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, cid))
+
     def schedule_auto_continue(self, cid: str, source_turn_id: str, due_at: datetime,
-                               surface: str, kind: str = "usage_limit") -> dict:
+                               surface: str, kind: str = "usage_limit", *,
+                               failure: tuple[str, list[dict], int] | None = None) -> dict:
         if due_at.tzinfo is None or due_at.utcoffset() is None or surface not in ("local", "mobile"):
             raise ValueError("auto continuation requires an aware time and valid surface")
         if kind not in ("usage_limit", "app_server_exit"):
@@ -1146,8 +1221,15 @@ class ChatStore:
         now = _now()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if failure:
+                error, activity, duration = failure
+                db.execute("UPDATE turns SET state='failed',error=?,activity=?,duration_ms=?,updated_at=? "
+                           "WHERE id=? AND conversation_id=? AND state='running'",
+                           (error[:500], json.dumps(activity), duration, now, source_turn_id, cid))
             turn = db.execute(
-                "SELECT conversation_id,state FROM turns WHERE id=?", (source_turn_id,)).fetchone()
+                "SELECT conversation_id,state,stop_requested FROM turns WHERE id=?", (source_turn_id,)).fetchone()
+            if turn and turn["stop_requested"]:
+                return {}
             allowed_states = ("failed",) if kind == "usage_limit" else ("failed", "interrupted")
             if turn is None or turn["conversation_id"] != cid or turn["state"] not in allowed_states:
                 raise ValueError("source turn cannot schedule this continuation")
@@ -1169,12 +1251,21 @@ class ChatStore:
             rows = [dict(row) for row in db.execute(
                 "SELECT source_turn_id,conversation_id,due_at,surface,kind FROM auto_continuations "
                 "WHERE state='scheduled' AND due_at<=? ORDER BY due_at", (cutoff,))]
+            claimed = []
             for row in rows:
+                if row["kind"] == "app_server_exit":
+                    agent = db.execute("SELECT agent_pid,agent_identity FROM turns WHERE id=?",
+                                       (row["source_turn_id"],)).fetchone()
+                    if (agent and agent["agent_identity"] and
+                            _process_identity(agent["agent_pid"]) == agent["agent_identity"]):
+                        # A Claude CLI child can briefly outlive the Gateway process.
+                        continue
+                claimed.append(row)
                 db.execute("UPDATE auto_continuations SET state='running',updated_at=?,"
                            "runner_pid=?,runner_identity=? "
                            "WHERE source_turn_id=? AND state='scheduled'",
                            (_now(), self.runner_pid, self.runner_identity, row["source_turn_id"]))
-        return rows
+        return claimed
 
     def finish_auto_continuation(self, source_turn_id: str, state: str,
                                  error: str | None = None) -> None:
@@ -1233,13 +1324,16 @@ class ChatStore:
         return turn_id
 
     def set_turn_state(self, turn_id: str, state: str, error: str | None = None,
-                       activity: list[dict] | None = None, duration_ms: int | None = None) -> None:
+                       activity: list[dict] | None = None, duration_ms: int | None = None,
+                       *, recover: bool = False) -> None:
         if state not in ("failed", "interrupted"):
             raise ValueError("invalid turn state")
         with self._db() as db:
-            db.execute("UPDATE turns SET state=?,updated_at=?,error=?,activity=?,duration_ms=? "
+            changed = db.execute("UPDATE turns SET state=?,updated_at=?,error=?,activity=?,duration_ms=? "
                        "WHERE id=? AND state='running'",
-                       (state, _now(), error[:500] if error else None, json.dumps(activity or []), duration_ms, turn_id))
+                       (state, _now(), error[:500] if error else None, json.dumps(activity or []), duration_ms, turn_id)).rowcount
+            if changed and recover:
+                self._queue_restart(db, turn_id, _now())
 
     def set_turn_progress(self, turn_id: str, activity: list[dict]) -> None:
         payload = json.dumps(activity)
@@ -1434,10 +1528,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     parking: set[str] = set()
     codex_tasks: set[asyncio.Task] = set()
     local_tasks: set[asyncio.Task] = set()
+    claude_tasks: dict[str, asyncio.Task] = {}
     shared_setup = asyncio.Lock()
     profiles = profiles or Profiles()
     SHARED_PROFILES = profiles.shared
     auto_continue_wake = asyncio.Event()
+    shutting_down = False
 
     def persist_compaction(thread_id: str, created_at: str) -> None:
         if get_store().add_thread_event(thread_id, "compacted", created_at):
@@ -2072,26 +2168,34 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     async def start_codex_turn(cid: str, conversation: dict, prompt: str,
                                images: list[dict], attachment_meta: list[dict],
-                               file_context: str, surface: str, compact: bool = False) -> dict:
+                               file_context: str, surface: str, compact: bool = False,
+                               recovery: dict | None = None) -> dict:
         codex_bridge = conversation_codex(conversation)
         codex_model_name = "Codex API" if conversation["provider"] == "codex_api" else "Codex"
         if cid in active_codex:
             raise ManagerError(409, "This Codex conversation already has a running turn")
         active_codex.add(cid)
         try:
-            turn_id = await asyncio.to_thread(
-                get_store(cid).begin_turn, cid, len(conversation["messages"]),
-                codex_model_name, prompt, images + attachment_meta, surface)
-        except Exception:
+            if recovery:
+                turn_id = recovery["id"]
+                await asyncio.to_thread(get_store(cid).resume_turn, cid, turn_id, len(conversation["messages"]))
+            else:
+                turn_id = await asyncio.to_thread(
+                    get_store(cid).begin_turn, cid, len(conversation["messages"]),
+                    codex_model_name, prompt, images + attachment_meta, surface)
+        except BaseException:
             active_codex.discard(cid)
             raise
 
         async def run_codex_turn():
             started = time.monotonic()
             checkpoint_task: asyncio.Task | None = None
+            previous = recovery["activity"] if recovery else []
 
             async def save_thread(thread_id):
                 await asyncio.to_thread(get_store(cid).set_thread, cid, thread_id)
+                if await asyncio.to_thread(get_store(cid).stop_requested, turn_id):
+                    raise CodexTurnInterrupted("Stopped by user")
 
             async def checkpoint_progress():
                 while True:
@@ -2102,7 +2206,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                         continue
                     try:
                         events = codex_bridge.status(thread_id).get("events") or []
-                        await asyncio.to_thread(get_store(cid).set_turn_progress, turn_id, events)
+                        await asyncio.to_thread(get_store(cid).set_turn_progress, turn_id, previous + events)
                     except Exception:
                         pass
 
@@ -2110,7 +2214,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 if not thread_id:
                     return []
                 try:
-                    return [event for event in (codex_bridge.status(thread_id).get("events") or [])
+                    return previous + [event for event in (codex_bridge.status(thread_id).get("events") or [])
                             if event.get("method") != "thread/compacted"]
                 except Exception:
                     return []
@@ -2118,7 +2222,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             try:
                 checkpoint_task = asyncio.create_task(checkpoint_progress())
                 thread_id, answer = await codex_bridge.turn(
-                    conversation["thread_id"], codex_prompt(conversation, prompt) +
+                    conversation["thread_id"], codex_prompt(conversation, recovery_prompt(recovery) if recovery else prompt) +
                     ("\n\n" + file_context if file_context else ""),
                     conversation["cwd"], save_thread, images=images,
                     model=conversation["codex_model"], effort=conversation["codex_effort"],
@@ -2131,7 +2235,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                     await asyncio.to_thread(
                         get_store(cid).append_exchange, cid, len(conversation["messages"]),
                         codex_model_name, prompt, answer, turn_id=turn_id,
-                        attachments=images + attachment_meta, activity=status["events"],
+                        attachments=images + attachment_meta, activity=previous + status["events"],
                         context_length=context.get("context_window", conversation.get("context_length")),
                         total_tokens=context.get("used_tokens", conversation.get("last_total_tokens")),
                         duration_ms=round((time.monotonic() - started) * 1000))
@@ -2143,7 +2247,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                     await asyncio.to_thread(
                         get_store(cid).set_turn_state, turn_id, "interrupted",
                         "Gateway stopped while Codex was working; the saved Codex thread may contain additional work.",
-                        events, round((time.monotonic() - started) * 1000))
+                        events, round((time.monotonic() - started) * 1000), recover=shutting_down)
                 raise
             except CodexTurnInterrupted as exc:
                 thread_id = (await asyncio.to_thread(get_store(cid).get, cid))["thread_id"]
@@ -2157,30 +2261,24 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 thread_id = (await asyncio.to_thread(get_store(cid).get, cid))["thread_id"]
                 activity = saved_activity(thread_id)
                 async with codex_turn_locks.setdefault(cid, asyncio.Lock()):
-                    await asyncio.to_thread(
-                        get_store(cid).set_turn_state, turn_id, "failed", str(exc), activity,
-                        round((time.monotonic() - started) * 1000))
+                    duration = round((time.monotonic() - started) * 1000)
                     due_at = usage_limit_resume_at(exc, rate_limits=getattr(codex, "rate_limits", None))
                     if due_at is not None:
-                        try:
-                            await asyncio.to_thread(
-                                get_store(cid).schedule_auto_continue, cid, turn_id, due_at, surface)
-                        except Exception:
-                            log.exception("could not persist automatic continuation for %s", cid)
-                    elif (isinstance(exc, CodexAppServerExited)
-                          and prompt != APP_SERVER_RECOVERY_PROMPT):
-                        try:
-                            await asyncio.to_thread(
-                                get_store(cid).schedule_auto_continue, cid, turn_id,
-                                datetime.now(timezone.utc), surface, "app_server_exit")
+                        await asyncio.to_thread(
+                            get_store(cid).schedule_auto_continue, cid, turn_id, due_at, surface,
+                            failure=(str(exc), activity, duration))
+                    else:
+                        restart = isinstance(exc, CodexAppServerExited) and not recovery
+                        await asyncio.to_thread(
+                            get_store(cid).set_turn_state, turn_id, "failed", str(exc), activity,
+                            duration, recover=restart)
+                        if restart:
                             auto_continue_wake.set()
-                        except Exception:
-                            log.exception("could not persist app-server recovery for %s", cid)
             finally:
+                active_codex.discard(cid)
                 if checkpoint_task is not None:
                     checkpoint_task.cancel()
                     await asyncio.gather(checkpoint_task, return_exceptions=True)
-                active_codex.discard(cid)
 
         task = asyncio.create_task(run_codex_turn())
         codex_tasks.add(task)
@@ -2188,28 +2286,80 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         return {"turn_id": turn_id, "conversation": ({"id": cid} if compact else
                                                      await asyncio.to_thread(get_store(cid).get, cid))}
 
-    async def auto_continue_once(job: dict) -> None:
-        store_for_chat = get_store(job["conversation_id"])
+    async def run_claude(cid, conversation, turn_id, prompt, files, surface, *, recovery=False):
+        store = get_store(cid)
+        started = time.monotonic()
+        claude_tasks[cid] = asyncio.current_task()
+
+        async def session_started(session, pid):
+            await asyncio.to_thread(store.save_claude_session, turn_id, session, pid, files)
+
         try:
-            conversation = await asyncio.to_thread(store_for_chat.get, job["conversation_id"])
+            message = recovery_prompt(conversation["last_turn"]) if recovery else prompt
+            result = await claude_code.turn(
+                conversation.get("thread_id"), message + ("\n\n" + _file_context(files) if files else ""),
+                workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface,
+                on_started=session_started)
+            if not conversation.get("thread_id"):
+                await asyncio.to_thread(store.set_thread, cid, result["session_id"])
+            usage = result["usage"]
+            await asyncio.to_thread(
+                store.append_exchange, cid, len(conversation["messages"]), "Claude Code", prompt,
+                result["answer"], turn_id=turn_id, attachments=files, prompt_tokens=usage.get("input_tokens"),
+                completion_tokens=usage.get("output_tokens"), duration_ms=round((time.monotonic()-started)*1000))
+            return {"answer": result["answer"], "model": "Claude Code"}
+        except asyncio.CancelledError:
+            await asyncio.to_thread(store.set_turn_state, turn_id, "interrupted",
+                                    "Claude Code was interrupted", recover=shutting_down)
+            if not shutting_down:
+                raise ManagerError(409, "Claude Code stopped") from None
+            raise
+        except Exception as exc:
+            await asyncio.to_thread(store.set_turn_state, turn_id, "failed", str(exc),
+                                    recover=isinstance(exc, ClaudeCodeExited) and not recovery)
+            raise
+        finally:
+            claude_tasks.pop(cid, None)
+            if recovery:
+                active_local.discard(cid)
+
+    async def auto_continue_once(job: dict) -> None:
+        cid, source = job["conversation_id"], job["source_turn_id"]
+        store_for_chat = get_store(cid)
+        try:
+            conversation = await asyncio.to_thread(store_for_chat.get, cid)
             last = conversation.get("last_turn") or {}
-            expected_states = ("failed", "interrupted") if job.get("kind") == "app_server_exit" else ("failed",)
-            if (not is_codex(conversation)
-                    or last.get("id") != job["source_turn_id"] or last.get("state") not in expected_states
-                    or job["conversation_id"] in active_codex):
-                await asyncio.to_thread(store_for_chat.finish_auto_continuation,
-                                        job["source_turn_id"], "cancelled",
+            restart = job.get("kind") == "app_server_exit"
+            claude_session = restart and conversation["provider"] == "claude_code" and conversation["thread_id"]
+            expected_states = ("failed", "interrupted") if restart else ("failed",)
+            if (not (is_codex(conversation) or claude_session)
+                    or last.get("id") != source or last.get("state") not in expected_states
+                    or cid in active_codex or cid in active_local):
+                await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "cancelled",
                                         "Conversation changed before automatic continuation")
                 return
-            prompt = (APP_SERVER_RECOVERY_PROMPT
-                      if job.get("kind") == "app_server_exit" else "Continue")
-            await start_codex_turn(job["conversation_id"], conversation, prompt, [], [], "",
-                                   job["surface"])
-            await asyncio.to_thread(store_for_chat.finish_auto_continuation,
-                                    job["source_turn_id"], "dispatched")
+            if claude_session:
+                active_local.add(cid)
+                try:
+                    await asyncio.to_thread(store_for_chat.resume_turn, cid, source, len(conversation["messages"]))
+                except BaseException:
+                    active_local.discard(cid)
+                    raise
+                task = asyncio.create_task(run_claude(cid, conversation, source, last["prompt"],
+                                                      last["attachments"], job["surface"], recovery=True))
+                local_tasks.add(task)
+                task.add_done_callback(local_tasks.discard)
+                task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            elif restart:
+                images = [a for a in last["attachments"] if a.get("data_url")]
+                files = [a for a in last["attachments"] if not a.get("data_url")]
+                await start_codex_turn(cid, conversation, last["prompt"], images, files, _file_context(files),
+                                       job["surface"], recovery=last)
+            else:
+                await start_codex_turn(cid, conversation, "Continue", [], [], "", job["surface"])
+                await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "dispatched")
         except Exception as exc:
-            await asyncio.to_thread(store_for_chat.finish_auto_continuation,
-                                    job["source_turn_id"], "failed", str(exc))
+            await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "failed", str(exc))
 
     async def auto_continue_loop() -> None:
         while True:
@@ -2220,7 +2370,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("automatic Codex continuation scheduler failed")
+                log.exception("automatic chat continuation scheduler failed")
             try:
                 await asyncio.wait_for(auto_continue_wake.wait(),
                                        float(os.getenv("CODEX_AUTO_CONTINUE_POLL_SECONDS", "15")))
@@ -2231,12 +2381,17 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     # The application lifespan owns this coroutine so persisted jobs survive
     # browser disconnects and Gateway restarts.
     async def background():
+        nonlocal shutting_down
+        shutting_down = False
         watcher = asyncio.create_task(anchors.watch(root))
         try:
             await auto_continue_loop()
         finally:
-            watcher.cancel()
-            await asyncio.gather(watcher, return_exceptions=True)
+            shutting_down = True
+            pending = {watcher, *codex_tasks, *claude_tasks.values()}
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
     r.auto_continue_loop = background  # type: ignore[attr-defined]
 
@@ -2282,26 +2437,14 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             if not isinstance(prompt, str) or len(prompt) > MAX_MESSAGE or (not prompt.strip() and not files):
                 raise ManagerError(400, f"provide a message of up to {MAX_MESSAGE} characters or an attachment")
             prompt = prompt.strip() or "Please analyze the attached file."
-            started = time.monotonic()
             try:
-                result = await claude_code.turn(
-                    conversation.get("thread_id"),
-                    prompt + ("\n\n" + file_context if files else ""),
-                    workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface)
+                result = await run_claude(cid, conversation, request.state.local_turn_id, prompt,
+                                          attachment_meta, surface)
             except ClaudeCodeError as exc:
                 raise ManagerError(503, str(exc)) from exc
-            if not conversation.get("thread_id"):
-                await asyncio.to_thread(get_store(cid).set_thread, cid, result["session_id"])
-            usage = result["usage"]
             if on_delta:
                 await on_delta(result["answer"])
-            await asyncio.to_thread(
-                get_store(cid).append_exchange, cid, len(conversation["messages"]),
-                "Claude Code", prompt, result["answer"],
-                turn_id=getattr(request.state, "local_turn_id", None), attachments=attachment_meta,
-                prompt_tokens=usage.get("input_tokens"), completion_tokens=usage.get("output_tokens"),
-                duration_ms=round((time.monotonic() - started) * 1000))
-            return {"answer": result["answer"], "model": "Claude Code"}
+            return result
         if conversation["provider"] == "claude":
             if model != "Claude":
                 raise ManagerError(409, "This conversation uses Claude")
@@ -2968,7 +3111,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 body["model"], body["message"].strip() or "Please analyze the attached file.",
                 [{"name": item.get("name", "file"), "type": item.get("type", ""),
                   "method": "needs_reattach", "note": "Reattach before retry"}
-                 for item in (body.get("files") or []) if isinstance(item, dict)])
+                 for item in (body.get("files") or []) if isinstance(item, dict)],
+                surface=getattr(request.state, "surface", "local"))
         async def remember_local_turn(result=None, error: str | None = None):
             model, prompt = body.get("model"), body.get("message")
             if not isinstance(model, str) or model in ("Codex", "Codex API") or not isinstance(prompt, str):
@@ -3134,10 +3278,25 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 "conversation": {"id": cid} if body.get("compact_response") is True else snapshot(saved, True) if recent else saved}
 
     @r.post("/conversations/{cid}/agent/interrupt")
-    async def agent_interrupt(cid: str):
+    async def agent_interrupt(cid: str, request: Request):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
-        if not is_codex(conversation) or not conversation["thread_id"]:
-            raise ManagerError(400, "Not an active Codex conversation")
+        last = conversation["last_turn"]
+        if not last or not (is_codex(conversation) or conversation["provider"] == "claude_code"):
+            raise ManagerError(400, "No active agent conversation")
+        body = await _json_body(request) if await request.body() else {}
+        if body.get("turn_id") and body["turn_id"] != last["id"]:
+            raise ManagerError(409, "The active turn changed. Refresh before stopping it.")
+        running = await asyncio.to_thread(get_store(cid).request_stop, cid, last["id"])
+        if not running:
+            return {"stopping": True}
+        if conversation["provider"] == "claude_code":
+            task = claude_tasks.get(cid)
+            if not task:
+                raise ManagerError(409, "Claude Code is no longer running")
+            task.cancel()
+            return {"stopping": True}
+        if cid in active_codex and not conversation["thread_id"]:
+            return {"stopping": True}
         if cid not in active_codex:
             raise ManagerError(409, "This Codex conversation no longer has a running turn")
         try:
