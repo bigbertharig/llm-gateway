@@ -24,6 +24,10 @@ The detailed capability list and promotion criteria live in Harness `docs/TOOL_F
 
 ## Implementation update
 
+**December 17.** Orchestration now refuses an unavailable shared worker instead of silently selecting an independent model. Explicit independent candidates and separate_model requests remain available. Hardware placement belongs to Orchestration. See its docs/RUNTIME_DEVICE_ENVELOPE.md and Benchmarking reports/PLACEMENT_AND_CHAT_CONTROL_2026-12-06_12.md for the memory tiers, device costs and historical experiments.
+
+The dedicated Qwen4 benchmark lane ran two simultaneous Harness workspace readers and a subsequent Qwen4 synthesis on one load. Four-slot churn is a different check from worker throughput. The normal two-child guard remains in force. This experiment does not publish a new dashboard route, certify dynamic device placement or enable autonomous writes.
+
 The December 16 follow-up changes the source checkouts. The original audit below describes the pre-fix state. Deployment and live generation remain separate checks.
 
 - Gateway recognizes direct plural delegation requests in local Chat and skips quoted examples and common refusals. This selects available tools. The parent still decides whether to call them.
@@ -40,7 +44,7 @@ The December 16 follow-up changes the source checkouts. The original audit below
 1. **The command and discovery paths need repair.** “Use agents” did not select the delegation server in the local Chat helper. A real adapter probe failed the exact schema check for the local model and two direct cloud API paths. A broader model roster alone would leave these failures in place.
 2. **Shared deployment is proven for specific recipes.** Qwen3.6 ran a local main chat with workers and a headless pool. Qwen4 ran four native slots in a separate HTTP trial. The audited manager still lacks a published Qwen4 agent route.
 3. **Two existing execution paths should converge.** The MCP child already has budgets, route checks and receipts. The live Harness service already has durable runs and event delivery. Connect them through one assignment record. Keep the lead responsible for division of work and acceptance.
-4. **A retired service is still running unsuccessfully.** The Pi user unit `cpu-agent.service` repeatedly attempts a deleted program. Retire the stale unit separately from active CPU search, analyzer jobs and GPU control.
+4. **Retirement completed December 17.** The obsolete CPU unit and dangling Harness alias were deleted. Active search and Harness services stayed available.
 5. **The desktop needs its own acceptance test.** Pi dashboard success does not establish that the Windows parent has the tool, can reach the same workspace or can receive a completed result.
 
 ## What parallel chats changed
@@ -307,8 +311,8 @@ Expose submit, inspect, steer, cancel and collect through one conversation-scope
 |---|---|
 | Smaller generalists by role and separate Qwen4 by default | Superseded as selection policy. Preserve independent profiles for explicit choices, measured specialties and comparison runs. Test that saturation never silently changes the model. |
 | Original brain, workers, role-based card assignments, NFS queues, Markdown executor and batch UI | Retired in history. Keep archived receipts and use historical commits to reconstruct test cases. Never point active services at those trees. Do not delete shared project data based on directory names. |
-| Pi user unit `cpu-agent.service` | **Verified stale.** Enabled, repeatedly exiting with status 2, restart counter above 858,000. Its target `scripts/cpu_agent.py` is absent and was removed in Orchestration `d2eb91f`. In a separate maintenance change, archive the unit definition, verify no new consumer or replacement path, stop and disable this exact user unit, then verify the counter stops and active CPU tools, Harness and controller health remain intact. Recover a working replacement only if a real dependency is found. The audit left it unchanged. |
-| Old Harness document link | The Pi link `~/harness` points at the former Gateway docs location. Confirm no consumers, redirect readers to `~/llm-harness/docs` and retire the dangling alias. |
+| Pi user unit `cpu-agent.service` | Disabled, stopped and deleted on December 17 after 867,816 restarts. Orchestration removed the program in d2eb91f. Unit state verified absent. |
+| Old Harness document link | Deleted the dangling `~/harness` alias. Use `~/llm-harness/docs`. |
 | [Workload coordination](WORKLOAD_COORDINATION.md), [remote sessions](REMOTE_SESSION_ACCESS_DESIGN.md) and [original delegation notes](POWERFUL_GATEWAY_AND_LOCAL_AGENTS.md) | Retain earlier experiments and measured behavior. Supersede statements assigning GPU placement to Gateway and assumptions that a connected server implies a completed delegation. The current authority split and this proposal govern new work. |
 | Synchronous MCP child and optional Harness coding service | Keep both until a common attempt produces equivalent or better receipts on each provider. Retire duplicate lifecycle code after a rollback exercise. Preserve the one-shot user command. |
 | Legacy named roles and candidate lists | Inventory remaining callers before removing any role. Use the published benchmark artifact plus reviewed Orchestration policy and live readiness. No independent per-client model list. |
