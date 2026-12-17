@@ -38,7 +38,7 @@ from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .coding_workspace import _windows_open, list_files, read_file, read_image, search_files, save_file
 from .transfers import selected_items
-from . import dashboard_mcp_servers, tool_runtime
+from . import anchors, dashboard_mcp_servers, tool_runtime
 
 MAX_MESSAGE = 8000
 MAX_IMAGES = 3
@@ -557,6 +557,13 @@ def shared_history_handoff(messages: list[dict], context_length: int | None,
         kept.pop(0)
 
 
+def codex_prompt(conversation: dict, prompt: str) -> str:
+    """Rebuild model context after a peer append without changing the saved user prompt."""
+    if conversation.get("anchor_state") and not conversation.get("thread_id") and conversation["messages"]:
+        return shared_history_handoff(conversation["messages"], 64000) + prompt
+    return prompt
+
+
 APP_SERVER_RECOVERY_PROMPT = (
     "Continue after the Codex app-server process exited unexpectedly. Resume from the durable "
     "thread state and finish the user's current request. Do not repeat an external mutation, "
@@ -679,6 +686,7 @@ class ChatStore:
                                       ("local_access", "TEXT NOT NULL DEFAULT 'local'")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} {definition}")
+            db.execute(anchors.SCHEMA)
             for name in ("shared_chat_id", "shared_instance_id", "display_name"):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} TEXT")
@@ -765,7 +773,7 @@ class ChatStore:
     def list(self) -> list[dict]:
         with self._db() as db:
             return [dict(r) for r in db.execute(
-                "SELECT conversations.*, (SELECT state FROM turns WHERE conversation_id=conversations.id "
+                f"SELECT conversations.*, {anchors.STATUS}, (SELECT state FROM turns WHERE conversation_id=conversations.id "
                 "ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_turn_state, "
                 "(SELECT MAX(id) FROM messages WHERE conversation_id=conversations.id) AS last_message_id, "
                 "(SELECT MAX(created_at) FROM messages WHERE conversation_id=conversations.id) AS last_message_at "
@@ -907,7 +915,7 @@ class ChatStore:
         with self._db() as db:
             # Read the turn and its messages at the same revision, even during completion.
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM conversations WHERE id=?", (cid,)).fetchone()
+            row = db.execute(f"SELECT *, {anchors.STATUS} FROM conversations WHERE id=?", (cid,)).fetchone()
             if row is None:
                 raise ManagerError(404, "conversation not found")
             messages = [dict(r) for r in db.execute(
@@ -1713,6 +1721,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         current['_turn_token'] = transcript_token(current['last_turn'])
         return current
 
+    @r.post("/conversations/{cid}/unlink")
+    async def unlink(cid: str):
+        await asyncio.to_thread(anchors.unlink, get_store(cid).path, cid)
+        return {"anchor_state": "unlinked"}
+
     @r.post("/conversations/{cid}/display-name")
     async def rename(cid: str, request: Request):
         body = await _json_body(request)
@@ -2005,7 +2018,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             try:
                 checkpoint_task = asyncio.create_task(checkpoint_progress())
                 thread_id, answer = await codex_bridge.turn(
-                    conversation["thread_id"], prompt + ("\n\n" + file_context if file_context else ""),
+                    conversation["thread_id"], codex_prompt(conversation, prompt) +
+                    ("\n\n" + file_context if file_context else ""),
                     conversation["cwd"], save_thread, images=images,
                     model=conversation["codex_model"], effort=conversation["codex_effort"],
                     reviewer=conversation["codex_reviewer"], mode=conversation["mode"],
@@ -2116,7 +2130,15 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     # The application lifespan owns this coroutine so persisted jobs survive
     # browser disconnects and Gateway restarts.
-    r.auto_continue_loop = auto_continue_loop  # type: ignore[attr-defined]
+    async def background():
+        watcher = asyncio.create_task(anchors.watch(root))
+        try:
+            await auto_continue_loop()
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+    r.auto_continue_loop = background  # type: ignore[attr-defined]
 
     async def turn_impl(cid: str, request: Request, on_delta=None, on_progress=None):
         body = await _json_body(request)

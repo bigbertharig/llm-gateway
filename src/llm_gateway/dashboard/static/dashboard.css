@@ -634,3 +634,8 @@ a { color: var(--cool); }
 #side-attachments[hidden] { display: none; }
 #coding-right-view .pane-empty { margin: auto; padding: 1em; color: var(--muted); }
 #coding-right-view img { max-height: 100%; max-width: 100%; object-fit: contain; min-height: 0; }
+
+.chat-anchor { color: var(--cool); font: 16px/1 "Segoe UI Symbol", sans-serif; vertical-align: middle; }
+.chat-anchor.stale { color: var(--muted); }
+.chat-unlink { background: transparent; border: 0; padding: 2px 4px 2px 0; cursor: pointer; }
+.chat-unlink:hover .chat-anchor { color: var(--text); }
