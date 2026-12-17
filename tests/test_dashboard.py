@@ -244,6 +244,27 @@ assert.equal($("#chat-input").value, "unfinished new coding conversation");
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_chat_file_links_open_in_the_bounded_workspace_viewer():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    normalize = chat[chat.index("function relativeChatWorkspacePath"):chat.index("async function openChatWorkspacePath")]
+    script = """
+const assert = require("node:assert/strict");
+""" + normalize + """
+assert.equal(relativeChatWorkspacePath("results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("/home/bryan/benchmarking/results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("file:///C:/Users/Bryan/Work/notes.txt", "C:\\\\Users\\\\Bryan\\\\Work"), "notes.txt");
+assert.equal(relativeChatWorkspacePath("C:\\\\Users\\\\Bryan\\\\Work\\\\results\\\\plot.png", "C:\\\\Users\\\\Bryan\\\\Work"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("/home/bryan/private.txt", "/home/bryan/benchmarking"), null);
+assert.equal(relativeChatWorkspacePath("../private.txt", "/home/bryan/benchmarking"), null);
+assert.equal(relativeChatWorkspacePath("https://example.test/plot.png", "/home/bryan/benchmarking"), null);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_models_table_uses_only_the_orchestration_catalog():
     from pathlib import Path
     import subprocess

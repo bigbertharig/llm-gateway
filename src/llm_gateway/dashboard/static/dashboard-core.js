@@ -14,7 +14,7 @@ const dashboardApiUrl = (path) => dashboardApiBase + "/" + String(path).replace(
 const hasDashboardPermission = (permission) => dashboardSurface === "local" || dashboardPermissions.has(permission);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 function appendChatInline(parent, text) {
-  const pattern = /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\n]+)\)|(https?:\/\/[^\s<]+)|\*\*[^*\n]+\*\*)/g;
+  const pattern = /(`[^`\n]+`|!?\[([^\]\n]+)\]\(([^)\n]+)\)|(https?:\/\/[^\s<]+)|\*\*[^*\n]+\*\*)/g;
   let offset = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > offset) parent.append(document.createTextNode(text.slice(offset, match.index)));
@@ -30,9 +30,13 @@ function appendChatInline(parent, text) {
         link.target = "_blank"; link.rel = "noopener noreferrer"; parent.append(link);
       } else {
         const path = document.createElement("button"); path.type = "button"; path.className = "chat-path-link";
-        path.textContent = label; path.title = "Copy local path: " + href;
-        path.onclick = async () => { try { await navigator.clipboard.writeText(href); toast("Copied path: " + href, "good"); }
-          catch (e) { toast("Path: " + href); } };
+        path.textContent = label; path.title = "Open workspace file: " + href;
+        path.setAttribute("aria-label", "Open " + label + " in the workspace viewer");
+        path.onclick = async () => {
+          if (typeof openChatWorkspacePath === "function") return openChatWorkspacePath(href);
+          try { await navigator.clipboard.writeText(href); toast("Copied path: " + href, "good"); }
+          catch (e) { toast("Path: " + href); }
+        };
         parent.append(path);
       }
     }
