@@ -299,8 +299,14 @@ textarea { width: 100%; min-height: 80px; }
 .chat-image { position: relative; display: inline-flex; flex-direction: column; gap: 3px; max-width: 220px; color: var(--muted); font: 11px var(--mono); }
 .chat-image img { display: block; max-width: 220px; max-height: 180px; object-fit: contain; border: 1px solid var(--line); border-radius: 5px; background: hsl(calc(212.0deg + var(--dashboard-hue-shift)) 30.6% 9.6%); }
 .chat-image button { position: absolute; top: 4px; right: 4px; border: 1px solid var(--line); border-radius: 50%; background: #111c; color: white; cursor: pointer; }
-.chat-attach-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.chat-attach-row { display: flex; gap: 6px; align-items: center; min-height: 30px; margin: 3px 0; }
 .chat-attach-row[hidden] { display: none; }
+#chat-upload-status:empty { display: none; }
+.chat-icon-button { display: inline-grid; width: 30px; height: 30px; min-width: 30px; min-height: 30px;
+  place-items: center; padding: 5px; border-radius: 6px; }
+.chat-icon-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+#chat-transfer-select[hidden], #chat-use-transfer[hidden] { display: none; }
 .chat-enter-setting { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 5px;
   margin: 0 4px 0 auto !important; white-space: nowrap; color: var(--muted); font: 12px var(--sans); cursor: pointer; }
 .chat-enter-setting input { margin: 0; }
@@ -454,6 +460,7 @@ a { color: var(--cool); }
     padding: 9px 9px calc(9px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 24px hsl(calc(207.3deg + var(--dashboard-hue-shift)) 73.3% 8.8% / 0.902); }
   #chat-input { min-height: 68px; max-height: 24dvh; }
   .chat-attach-row { flex-wrap: wrap; }
+  .chat-icon-button { width: 38px; height: 38px; min-width: 38px; min-height: 38px; padding: 8px; }
   .chat-attach-row > *, .chat-composer-controls > *, .chat-actions > * { min-width: 0; max-width: 100%; }
   .chat-attach-row select { flex: 1 1 100%; width: 100%; }
   .chat-picker-menu { position: fixed; left: 8px; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom));
