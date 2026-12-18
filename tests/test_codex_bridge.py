@@ -21,6 +21,9 @@ def test_existing_codex_thread_resumes_without_experimental_capability(tmp_path)
     bridge = CodexBridge()
     bridge.workspaces = [tmp_path]
     calls = []
+    bridge._remember_recent("saved-thread", {"method": "item/completed", "params": {
+        "item": {"id": "old", "type": "agentMessage", "phase": "commentary", "text": "Earlier progress"}}})
+    assert bridge.status("saved-thread")["events"]
 
     async def account():
         raise AssertionError("turn must not block on account/read")
@@ -28,6 +31,7 @@ def test_existing_codex_thread_resumes_without_experimental_capability(tmp_path)
     async def call(method, params):
         calls.append((method, params))
         if method == "thread/resume":
+            assert not bridge.status("saved-thread")["events"]
             return {"thread": {"id": "saved-thread"}}
         assert method == "turn/start"
         bridge.events["saved-thread"].put_nowait({"method": "item/completed", "params": {

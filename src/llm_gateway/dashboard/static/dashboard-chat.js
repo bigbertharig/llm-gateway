@@ -507,10 +507,14 @@ const busyChats = new Set();
 const codexActivityCache = new Map();
 function mergeCodexActivity(id, turn, events) {
   const turnId = turn?.id || "";
+  const startedAt = Date.parse(turn?.created_at);
   const prior = codexActivityCache.get(id);
   const merged = new Map();
   // Use stable event identities. Polls repeat the recent event window.
   for (const event of [...(prior?.turnId === turnId ? prior.events : []), ...(events || [])]) {
+    // A poll during thread/resume can still carry the previous turn's event window.
+    // Both timestamps come from Gateway. Keep undated events from older servers.
+    if (Date.parse(event.received_at) < startedAt) continue;
     const key = event.item?.id || JSON.stringify(event);
     merged.set(key, event);
   }
@@ -2688,7 +2692,7 @@ async function updateCodexAgent(id) {
     const scroller = chatScrollContainer(transcript);
     const follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
     const activity = state.turn?.state === "running"
-      ? mergeCodexActivity(id, state.turn, [...(currentChatSnapshot?.last_turn?.activity || []), ...(state.events || [])])
+      ? mergeCodexActivity(id, snapshotTurn ?? state.turn, [...(currentChatSnapshot?.last_turn?.activity || []), ...(state.events || [])])
       : [];
     const timeline = $("#chat-running-timeline");
     if (timeline) {

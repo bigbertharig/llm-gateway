@@ -530,6 +530,26 @@ assert.doesNotMatch(user.textContent, /\(/);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_new_turn_rejects_previous_activity_during_resume():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    merge = source[source.index("const codexActivityCache"):source.index("const chatDrafts")]
+    script = merge + """
+const assert = require("node:assert/strict");
+const turn = {id:"next", created_at:"2026-12-18T16:31:11.000-07:00"};
+const old = {item:{id:"prev",text:"Checking"}, received_at:"2026-12-18T23:07:42Z"};
+const current = {item:{id:"cur",text:"Checking"}, received_at:"2026-12-18T23:31:11Z"};
+const legacy = {item:{id:"undated"}};
+assert.deepEqual(mergeCodexActivity("chat",turn,[old]), []);
+assert.deepEqual(mergeCodexActivity("chat",turn,[current,legacy]), [current,legacy]);
+assert.deepEqual(mergeCodexActivity("chat",turn,[old,current]), [current,legacy]);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_tool_visibility_follows_conversation_between_panes():
     from pathlib import Path
     import subprocess
