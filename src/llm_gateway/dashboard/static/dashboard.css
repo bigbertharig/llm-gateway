@@ -662,8 +662,12 @@ a { color: var(--cool); }
 #coding-right-view .pane-empty { margin: auto; padding: 1em; color: var(--muted); }
 #coding-right-view img { max-height: 100%; max-width: 100%; object-fit: contain; min-height: 0; }
 
-.chat-anchor { color: var(--cool); font: 16px/1 "Segoe UI Symbol", sans-serif; vertical-align: middle; }
+.chat-anchor { color: var(--cool); font: 600 .75rem/1.2 var(--ui-font, sans-serif); vertical-align: middle; }
 .chat-anchor.stale { color: var(--muted); }
 .chat-unlink { background: transparent; border: 0; padding: 2px 4px 2px 0; cursor: pointer; }
 .chat-unlink:hover .chat-anchor { color: var(--text); }
-.chat-anchor-refresh { margin-inline-start: .5em; padding: 0 .3em; font: inherit; line-height: 1.3; cursor: pointer; }
+.chat-anchor-refresh { margin-inline-start: .5em; padding: .18em .5em; font: 600 .75rem/1.2 var(--ui-font, sans-serif); cursor: pointer; }
+.chat-peer-turn { flex: 0 1 auto; overflow-y: auto; max-height: 13rem; margin: .3rem .75rem;
+  padding: .5rem .65rem; border-inline-start: 2px solid var(--cool); font-size: .85rem; }
+.chat-peer-turn p { margin: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-peer-turn summary { cursor: pointer; color: var(--muted); }

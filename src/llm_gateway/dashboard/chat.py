@@ -1947,7 +1947,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     @r.post("/conversations/{cid}/anchor-refresh")
     async def refresh_anchor(cid: str):
-        return {"state": await check_anchor(cid)}
+        result = anchors.handoff_result(await check_anchor(cid, "preview"))
+        return {"state": result["state"], "preview": result.get("checkpoint")}
 
     @r.post("/conversations/{cid}/unlink")
     async def unlink(cid: str):

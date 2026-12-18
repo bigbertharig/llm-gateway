@@ -201,3 +201,28 @@ def test_portable_checkpoint_preserves_public_progress_and_survives_another_hand
     returned = anchors.exchange(right.path, LINK, {**anchors.exchange(left.path, LINK), "state": "continue"})
     assert returned["checkpoint"]["requests"] == ["Fix the picker", "Continue"]
     assert returned["checkpoint"]["progress"] == ["Focused tests passed.", "Full suite finished."]
+
+@pytest.mark.parametrize("running", [True, False])
+def test_preview_shows_saved_progress_without_claiming_the_turn(pair, running):
+    left, a, right, b = pair
+    pending = right.begin_turn(b, 0, "Codex", "Verify the benchmark results")
+    activity = [
+        {"method": "item/completed", "item": {"type": "agentMessage", "text": "Focused tests passed."}},
+        {"method": "item/completed", "item": {"type": "reasoning", "text": "private"}},
+    ]
+    if running:
+        right.set_turn_progress(pending, activity)
+    else:
+        right.set_turn_state(pending, "failed", activity=activity)
+        right.schedule_auto_continue(b, pending, datetime.now(timezone.utc) + timedelta(hours=1), "local")
+    packet = {**anchors.exchange(left.path, LINK), "state": "preview"}
+    result = anchors.handoff_result(anchors.exchange(right.path, LINK, packet))
+    preview = result["checkpoint"]
+    assert preview["requests"] == ["Verify the benchmark results"]
+    assert preview["progress"] == ["Focused tests passed."]
+    assert preview["turn_state"] == ("running" if running else "failed")
+    assert bool(preview["due_at"]) != running
+    assert right.get(b)["messages"] == left.get(a)["messages"] == []
+    assert right.get(b)["last_turn"]["state"] == preview["turn_state"]
+    if not running:
+        assert right.get(b)["auto_continue"]["state"] == "scheduled"

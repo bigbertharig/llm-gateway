@@ -39,7 +39,7 @@ CHECKPOINTS = """CREATE TABLE IF NOT EXISTS chat_anchor_turn_checkpoints (
     turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, payload TEXT NOT NULL
 )"""
 CHECKPOINT_LIMIT = 256 * 1024
-ACTIONS = {"refresh", "continue"}
+ACTIONS = {"refresh", "continue", "preview"}
 CHECK_STATES = {"linked", "busy", "retry", "unavailable", "forked", "unlinked"}
 CHECK_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError)
 STATUS = """(SELECT state FROM chat_anchors WHERE conversation_id=conversations.id) AS anchor_state,
@@ -108,10 +108,11 @@ def bounded_texts(values, width):
                               if isinstance(value, str) and value.strip()))
 
 
-def unfinished_checkpoint(db, cid, last_message_at):
+def unfinished_checkpoint(db, cid, last_message_at, *, preview=False):
     turn = db.execute("SELECT id,prompt,state,created_at,stop_requested,steers,attachments,activity FROM turns "
                       "WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
-    if not turn or turn["state"] not in ("failed", "interrupted") or turn["stop_requested"]:
+    states = ("running", "failed", "interrupted") if preview else ("failed", "interrupted")
+    if not turn or turn["state"] not in states or turn["stop_requested"]:
         return None
     if last_message_at and datetime.fromisoformat(turn["created_at"]) < datetime.fromisoformat(last_message_at):
         return None
@@ -133,10 +134,15 @@ def unfinished_checkpoint(db, cid, last_message_at):
     requests = bounded_texts(requests, 3000)
     if len(requests) > 8:
         requests = requests[:1] + requests[-7:]
-    return {"requests": requests,
-            "progress": bounded_texts(progress, 1200)[-8:],
-            "files": bounded_texts(files, 240)[-16:],
-            "attachments": previous.get("attachments", 0) + len(json.loads(turn["attachments"] or "[]"))}
+    checkpoint = {"requests": requests,
+                  "progress": bounded_texts(progress, 1200)[-8:],
+                  "files": bounded_texts(files, 240)[-16:],
+                  "attachments": previous.get("attachments", 0) + len(json.loads(turn["attachments"] or "[]"))}
+    if preview:
+        due = db.execute("SELECT due_at FROM auto_continuations WHERE source_turn_id=? AND state='scheduled'",
+                         (turn["id"],)).fetchone()
+        checkpoint.update(turn_state=turn["state"], due_at=due[0] if due else None)
+    return checkpoint
 
 
 def handoff_result(result):
@@ -159,6 +165,13 @@ def handoff_result(result):
                 raise ValueError("Invalid anchor checkpoint fields")
         if type(checkpoint.get("attachments")) is not int or checkpoint["attachments"] < 0:
             raise ValueError("Invalid anchor checkpoint attachments")
+        if "turn_state" in checkpoint:
+            if checkpoint["turn_state"] not in ("running", "interrupted", "failed"):
+                raise ValueError("Invalid peer turn state")
+            due_at = checkpoint.get("due_at")
+            if due_at is not None and (not isinstance(due_at, str) or len(due_at) > 40
+                                       or datetime.fromisoformat(due_at).tzinfo is None):
+                raise ValueError("Invalid peer retry time")
     return {"state": state, **({"checkpoint": checkpoint} if checkpoint else {})}
 
 
@@ -191,9 +204,12 @@ def exchange(path, link, request=None):
         n = request["count"]
         if type(n) is not int or n < 0 or not re.fullmatch("[0-9a-f]{64}", request["hash"]):
             raise ValueError("Invalid history fingerprint")
-        if request["state"] == "continue":
+        if request["state"] in ("continue", "preview"):
             if head["count"] != n or head["hash"] != request["hash"]:
                 return {"state": "retry"}
+            if request["state"] == "preview":
+                checkpoint = unfinished_checkpoint(db, cid, rows[-1][2] if rows else None, preview=True)
+                return {"state": "linked", **({"checkpoint": checkpoint} if checkpoint else {})}
             if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND state='running'", (cid,)).fetchone() or db.execute(
                     "SELECT 1 FROM auto_continuations WHERE conversation_id=? AND state='running'", (cid,)).fetchone():
                 return {"state": "busy"}
@@ -310,11 +326,11 @@ def poll(path, alias, link, address, network, action="refresh", requested_by_pee
         peer = send(None)
         if peer["state"] != "head":
             return peer["state"]
-        return handoff_result(exchange(path, link, {**peer, "state": "continue"}))
+        return handoff_result(exchange(path, link, {**peer, "state": action}))
     local = exchange(path, link)
     if local["state"] != "head":
         return local["state"]
-    return handoff_result(send({**local, "state": "continue"}))
+    return handoff_result(send({**local, "state": action}))
 
 
 def configured_links(entry):
@@ -384,7 +400,7 @@ async def refresh(path, cid, action="refresh", *, timeout=30):
                 read_one, path, "SELECT result FROM chat_anchor_requests WHERE id=?", (request_id,))
             if row and row[0]:
                 result = handoff_result(json.loads(row[0]) if row[0].startswith("{") else row[0])
-                return result if action == "continue" else result["state"]
+                return result["state"] if action == "refresh" else result
             await asyncio.sleep(.4)
         return "unavailable"
     finally:

@@ -1042,6 +1042,7 @@ function showChatComposer(mode, id) {
 function showChatModeLoading(mode, {keepList = false} = {}) {
   showChatComposer(mode, chatId);
   $("#chat-title").textContent = "Loading " + (mode === "coding" ? "coding" : "chat") + " conversation...";
+  renderPeerTurn("#chat-peer-turn", null);
   if (!keepList) {
     $("#chat-conversations").textContent = "Loading " + (mode === "coding" ? "Coding" : "Chat") + " conversations...";
     $("#chat-tabs").replaceChildren();
@@ -1060,6 +1061,7 @@ function clearChatView() {
   currentChatSnapshot = null;
   chatBusy = false;
   $("#chat-title").textContent = "New conversation";
+  renderPeerTurn("#chat-peer-turn", null);
   $("#chat-placement").hidden = true;
   const live = $("#chat-live"); $("#chat-messages").replaceChildren(live);
   $("#chat-agent-events").replaceChildren(); $("#chat-agent-events").hidden = true;
@@ -1087,14 +1089,15 @@ function anchorIcon(c) {
   const checked = Date.parse(c.anchor_checked_at);
   const waiting = !Number.isFinite(checked);
   const label = fork ? "Histories diverged. Both copies are independent." :
-    (waiting ? "Linked chat ? awaiting first check" : "Linked chat") +
+    (waiting ? "Linked chat awaiting first check" : "Linked chat") +
     (Number.isFinite(checked) ? " \u00b7 Last checked " + new Date(checked).toLocaleString() : "");
   return '<span class="chat-anchor' + (waiting || fork ? ' stale' : '') +
     '" role="img" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
-    (fork ? "&#128279;&#65038; &#215;" : "&#9875;&#65038;") + "</span> ";
+    (fork ? "Split" : "Linked") + "</span> ";
 }
 function setChatHeading(title, c) {
   title.textContent = conversationName(c);
+  renderPeerTurn(title.id === "side-chat-title" ? "#side-peer-turn" : "#chat-peer-turn", c);
   const icon = anchorIcon(c);
   if (!icon) return;
   const canUnlink = c.anchor_state === "linked" && document.body.dataset.surface !== "remote";
@@ -1117,7 +1120,7 @@ function setChatHeading(title, c) {
     const refresh = document.createElement("button");
     refresh.type = "button";
     refresh.className = "chat-anchor-refresh";
-    refresh.textContent = "?";
+    refresh.textContent = "Refresh";
     refresh.title = "Refresh linked chat";
     refresh.setAttribute("aria-label", refresh.title);
     refresh.onclick = () => refreshChatAnchor(c, true);
@@ -1126,6 +1129,41 @@ function setChatHeading(title, c) {
 }
 
 const anchorRefreshes = new Map();
+const anchorPreviews = new Map();
+function renderPeerTurn(selector, c) {
+  const panel = $(selector);
+  const preview = c?.anchor_state === "linked" ? anchorPreviews.get(c.id) : null;
+  panel.hidden = !preview;
+  if (!preview) {
+    panel.replaceChildren();
+    panel.dataset.snapshot = "";
+    return;
+  }
+  const snapshot = JSON.stringify([c.id, preview]);
+  if (panel.dataset.snapshot === snapshot) return;
+  panel.dataset.snapshot = snapshot;
+  const heading = document.createElement("strong");
+  heading.textContent = preview.turn_state === "running" ? "Running on linked Gateway" :
+    preview.due_at ? "Paused on linked Gateway" : "Unfinished turn on linked Gateway";
+  const latest = document.createElement("p");
+  latest.textContent = preview.progress.at(-1) || preview.requests.at(-1) || "No progress saved yet.";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Request and earlier progress";
+  details.append(summary);
+  if (preview.due_at) {
+    const retry = document.createElement("p");
+    retry.textContent = "Automatic retry " + new Date(preview.due_at).toLocaleString();
+    details.append(retry);
+  }
+  for (const text of [...preview.requests, ...preview.progress.slice(0, -1)]) {
+    const note = document.createElement("p");
+    note.textContent = text;
+    details.append(note);
+  }
+  panel.replaceChildren(heading, latest, details);
+}
+
 async function refreshChatAnchor(c, manual = false) {
   if (c.anchor_state !== "linked" || !hasDashboardPermission("continue")) return;
   const id = c.id;
@@ -1133,9 +1171,21 @@ async function refreshChatAnchor(c, manual = false) {
     const pending = (async () => {
       try {
         const result = await api("chat/conversations/" + encodeURIComponent(id) + "/anchor-refresh", {}, 35000);
-        if (tab === (c.mode || "chat") && id === chatId && id === displayedChatId)
+        if (result.state === "linked" && result.preview) {
+          anchorPreviews.delete(id);
+          anchorPreviews.set(id, result.preview);
+          if (anchorPreviews.size > 6) anchorPreviews.delete(anchorPreviews.keys().next().value);
+        }
+        else if (result.state === "linked" || result.state === "forked" || result.state === "unlinked")
+          anchorPreviews.delete(id);
+        if (tab === (c.mode || "chat") && id === chatId && id === displayedChatId) {
+          renderPeerTurn("#chat-peer-turn", c);
           await openChat(id, false, true);
-        if (id === sideId) await refreshSideChat();
+        }
+        if (id === sideId) {
+          renderPeerTurn("#side-peer-turn", c);
+          await refreshSideChat();
+        }
         return result.state;
       } catch (_) {
         return "unavailable";

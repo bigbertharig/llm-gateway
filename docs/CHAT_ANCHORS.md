@@ -2,7 +2,10 @@
 
 An operator can link several saved Codex chats between a desktop and a Linux Gateway.
 Open a linked conversation or choose Refresh linked chat in its title to check that
-conversation. One SSH connection direction handles both directions of message flow.
+conversation. If the peer has an unfinished turn, the conversation shows its
+last saved request and public progress as a preview. Opening or refreshing the
+preview leaves the peer turn and its retry schedule alone.
+One SSH connection direction handles both directions of message flow.
 The desktop keeps an idle outbound SSH connection for requests from the Linux
 dashboard. No inbound desktop service is needed.
 
