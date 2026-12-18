@@ -1,4 +1,20 @@
 // ---------------------------------------------------------------- chat
+function chatTimestamp(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"}).format(date);
+}
+function chatMetaText(label, value, durationMs = null) {
+  const stamp = chatTimestamp(value);
+  const elapsed = Number.isFinite(durationMs) && durationMs >= 0
+    ? " (" + loadDuration(durationMs / 1000) + ")" : "";
+  return label + (stamp ? " · " + stamp + elapsed : "");
+}
+function setChatMeta(meta, label, value, durationMs = null) {
+  meta.textContent = chatMetaText(label, value, durationMs);
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isFinite(date.getTime())) meta.title = date.toLocaleString();
+}
 function setChatContextMeter(used, limit, recounting = false) {
   const meter = $("#chat-context-meter");
   meter.hidden = true;
@@ -691,7 +707,8 @@ function renderChatActivity(target, events, active = false, label = "") {
     }
     if (item.type === "agentMessage" && item.text) {
       const message = document.createElement("div"); message.className = "chat-message assistant";
-      const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "assistant · progress";
+      const meta = document.createElement("div"); meta.className = "meta";
+      setChatMeta(meta, "assistant · progress", event.received_at);
       const body = document.createElement("div"); body.className = "chat-body"; renderChatMarkdown(body, item.text);
       message.append(meta, body); target.append(message); continue;
     }
@@ -747,7 +764,8 @@ function renderCodexTurnTimeline(target, turn, events) {
     if (record.event?.method === "thread/compacted") { target.append(chatCompactionMarker()); continue; }
     if (record.kind === "user" || record.kind === "assistant") {
       const item = document.createElement("div"); item.className = "chat-message " + record.kind;
-      const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = record.label;
+      const meta = document.createElement("div"); meta.className = "meta";
+      setChatMeta(meta, record.label, record.at);
       const body = document.createElement("div"); body.className = "chat-body"; renderChatMarkdown(body, record.text);
       item.append(meta, body);
       if (record.attachments?.length) {
@@ -1589,16 +1607,18 @@ function appendSavedMessages(box, c, prior) {
   const renderHistoricalTurn = (turn) => {
     const prompt = document.createElement("div"); prompt.className = "chat-message user";
     const meta = document.createElement("div"); meta.className = "meta";
-    meta.textContent = turn.state + " request · " + turn.created_at;
+    setChatMeta(meta, turn.state + " request", turn.created_at);
     const body = document.createElement("div"); body.className = "chat-body";
     renderChatMarkdown(body, turn.prompt || "(request not completed)"); prompt.append(meta, body);
     if ((turn.attachments || []).length) { const attachments = document.createElement("div");
       attachments.className = "chat-attachments"; renderChatImages(attachments, turn.attachments); prompt.append(attachments); }
     box.append(prompt);
     for (const steer of turn.steers || []) { const guidance = document.createElement("div");
-      guidance.className = "chat-message user"; const guidanceBody = document.createElement("div");
+      guidance.className = "chat-message user"; const guidanceMeta = document.createElement("div");
+      guidanceMeta.className = "meta"; setChatMeta(guidanceMeta, "user · steer", steer.created_at);
+      const guidanceBody = document.createElement("div");
       guidanceBody.className = "chat-body"; renderChatMarkdown(guidanceBody, "Steered while working:\n" + steer.content);
-      guidance.append(guidanceBody); box.append(guidance); }
+      guidance.append(guidanceMeta, guidanceBody); box.append(guidance); }
     if ((turn.activity || []).length) { const activity = document.createElement("details");
       activity.className = "chat-activity"; renderChatActivity(activity, turn.activity, false); box.append(activity); }
     const notice = document.createElement("div"); notice.className = "line bad"; notice.setAttribute("role", "alert");
@@ -1626,13 +1646,10 @@ function appendSavedMessages(box, c, prior) {
     item.dataset.chatScrollKey = `${m.created_at || ""}/${index}`;
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = m.role + " · " + m.model +
-      (m.role === "assistant" && m.timing?.wall_since_first_tool_ms != null
-        ? " · wall from first tool " + loadDuration(m.timing.wall_since_first_tool_ms / 1000)
-        : m.role === "assistant" && m.duration_ms != null
-          ? " · reply attempt " + loadDuration(m.duration_ms / 1000) : "");
+    setChatMeta(meta, m.role + " · " + m.model, m.created_at,
+      m.role === "assistant" ? m.duration_ms : null);
     if (m.role === "assistant" && m.timing)
-      meta.title = "Wall time includes retries and pauses between attempts.";
+      meta.title += " · Wall time details include retries and pauses between attempts.";
     const content = document.createElement("div");
     content.className = "chat-body";
     renderChatMarkdown(content, m.content);
@@ -2147,7 +2164,7 @@ $("#chat-form").onsubmit = async (event) => {
   const pendingPrompt = input.value;
   const pending = document.createElement("div"); pending.className = "chat-message user";
   const pendingMeta = document.createElement("div"); pendingMeta.className = "meta";
-  pendingMeta.textContent = "user ? " + model;
+  setChatMeta(pendingMeta, "user · " + model, new Date());
   const pendingBody = document.createElement("div"); pendingBody.className = "chat-body";
   renderChatMarkdown(pendingBody, prompt || "Please analyze the attached file.");
   pending.append(pendingMeta, pendingBody);
@@ -2210,7 +2227,8 @@ $("#chat-form").onsubmit = async (event) => {
     let out;
     if (!cloud) {
       streamingAnswer = document.createElement("div"); streamingAnswer.className = "chat-message assistant";
-      const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "assistant · " + model;
+      const meta = document.createElement("div"); meta.className = "meta";
+      setChatMeta(meta, "assistant · " + model, new Date());
       const content = document.createElement("div"); content.className = "chat-body";
       content.style.whiteSpace = "pre-wrap"; content.textContent = "Thinking…";
       const toolActivity = document.createElement("details"); toolActivity.className = "chat-activity";

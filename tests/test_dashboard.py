@@ -184,6 +184,7 @@ const document = {createElement: element};
 const renderChatMarkdown = () => {};
 const chatToolDisclosure = () => element();
 const loadDuration = String;
+const setChatMeta = (meta, label) => { meta.textContent = label; };
 const target = element();
 """ + activity + "\nconst events = " + json.dumps(events) + ";\n" + """
 renderChatActivity(target, events);
@@ -311,11 +312,35 @@ const make = () => ({kids: [], append(...kids) {this.kids.push(...kids);}, repla
 const document = {createElement: make};
 const renderChatMarkdown = (node, value) => { node.textContent = value; };
 const renderChatImages = (node, attachments) => { node.attachments = attachments; };
+const setChatMeta = (meta, label) => { meta.textContent = label; };
 """ + renderer + """
 const target = make();
 const image = {name: "photo.png", data_url: "data:image/png;base64,AAA="};
 renderCodexTurnTimeline(target, {prompt: "Check this", attachments: [image]}, []);
 assert.equal(target.kids[0].kids[2].attachments[0], image);
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_message_metadata_shows_time_duration_and_full_date_on_hover():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    helpers = source[source.index("function chatTimestamp"):source.index("function setChatContextMeter")]
+    script = r"""
+const assert = require("node:assert/strict");
+const loadDuration = (seconds) => seconds === 253 ? "4m 13s" : String(seconds);
+""" + helpers + r"""
+const meta = {};
+setChatMeta(meta, "assistant · Codex", "2026-12-18T04:42:00Z", 253000);
+assert.match(meta.textContent, /^assistant · Codex · .+ \(4m 13s\)$/);
+assert.match(meta.title, /2026/);
+const user = {};
+setChatMeta(user, "user · Codex", "2026-12-18T04:40:00Z");
+assert.match(user.textContent, /^user · Codex · .+/);
+assert.doesNotMatch(user.textContent, /\(/);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
