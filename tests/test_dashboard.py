@@ -274,6 +274,38 @@ assert.equal(relativeChatWorkspacePath("https://example.test/plot.png", "/home/b
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_chat_file_links_target_the_middle_editor_pane():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    start = chat.index("async function openChatWorkspacePath")
+    opened = chat[start:chat.index('$("#coding-edit")', start)]
+    script = """
+const assert = require("node:assert/strict");
+let currentChatSnapshot = {mode: "coding"}, chatId = "chat-1";
+let rightFile, rightCleared = false, loaded = "";
+const existing = {right: true};
+const codingDocuments = new Map([["file:results/plot.png", existing]]);
+const narrowCodingLayout = {matches: false};
+const relativeChatWorkspacePath = () => "results/plot.png";
+const setMobileCodingView = () => assert.fail("desktop link changed the mobile view");
+const showRightFile = (doc) => { assert.equal(doc, null); rightCleared = true; rightFile = doc; };
+const loadCodingFile = async (path) => { loaded = path; assert.equal(existing.right, false); };
+const toast = () => assert.fail("valid workspace link raised a toast");
+rightFile = existing;
+""" + opened + """
+(async () => {
+  await openChatWorkspacePath("/workspace/results/plot.png");
+  assert.equal(loaded, "results/plot.png");
+  assert.equal(rightCleared, true);
+  assert.equal(existing.right, false);
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_models_table_uses_only_the_orchestration_catalog():
     from pathlib import Path
     import subprocess

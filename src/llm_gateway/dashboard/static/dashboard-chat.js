@@ -2744,13 +2744,12 @@ async function openChatWorkspacePath(raw) {
   }
   try {
     if (narrowCodingLayout.matches) setMobileCodingView("files");
-    await loadCodingFile(path);
-    const doc = codingDocuments.get("file:" + path);
-    if (doc && splitLayout.matches) {
-      doc.right = true;
-      if (codingFile === doc) showCodingEmptyState();
-      showRightFile(doc);
+    const existing = codingDocuments.get("file:" + path);
+    if (existing?.right) {
+      existing.right = false;
+      if (rightFile === existing) showRightFile(null);
     }
+    await loadCodingFile(path);
   } catch (error) { toast("Could not open " + path + ": " + error.message, "bad"); }
 }
 $("#coding-edit").onclick = () => {
