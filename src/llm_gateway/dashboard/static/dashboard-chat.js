@@ -890,9 +890,8 @@ const remoteDocuments = (document.body.dataset.remoteDocuments || ".txt,.md,.doc
 if (dashboardSurface === "remote") {
   $("#chat-file-input").accept = remoteDocuments.join(",");
   $("#upload-input").accept = [...remoteDocuments, ".png", ".jpg", ".jpeg", ".webp"].join(",");
-  $("#chat-attach-file").textContent = "Attach document or PDF";
   $("#chat-attachment-help").textContent =
-    "TXT, MD, DOCX and PDF become plain text. Source files become numbered text. Codex accepts PNG, JPEG and WebP.";
+    "Attach PNG, JPEG or WebP images, or cleaned text documents and PDFs. Drop files here or use the attachment buttons.";
   $("#upload-setup-help").hidden = true;
   $("#upload-info").textContent =
     "Upload PNG, JPEG or WebP images, documents, PDFs or source listings. Staged files expire after 24 hours.";
@@ -965,6 +964,8 @@ async function loadUploads() {
     const selected = select.value; select.replaceChildren(new Option("Choose uploaded file…", ""));
     for (const file of uploadedFiles) select.append(new Option(`${file.name} · ${(file.size_bytes / 1024).toFixed(1)} KiB`, file.id));
     select.value = uploadedFiles.some((file) => file.id === selected) ? selected : "";
+    select.hidden = !uploadedFiles.length;
+    $("#chat-use-transfer").hidden = !uploadedFiles.length;
   }
   const list = $("#upload-list");
   if (!list) return;
