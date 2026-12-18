@@ -1657,6 +1657,30 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             # summary must never let the next turn continue in the mutated cache.
             raise
 
+    async def provider_options() -> dict:
+        async def account(bridge) -> dict:
+            try:
+                return await bridge.account()
+            except (ClaudeCodeError, CodexBridgeError, AttributeError):
+                return {"connected": False}
+
+        claude_code_account, codex_subscription_account, codex_api_account = await asyncio.gather(
+            account(claude_code), account(codex), account(codex_api))
+        return {
+            "claude_api_available": claude.available(),
+            "claude_code_available": claude_code_account.get("connected") is True,
+            "codex_subscription_available": codex_subscription_account.get("connected") is True,
+            "codex_api_available": codex_api_account.get("connected") is True,
+            "cloud_models": [{"id": "openrouter/" + model, "model": model,
+                              "provider": "openrouter", "description": "OpenRouter cloud model"}
+                             for model in openrouter.models()],
+        }
+
+    @r.get("/providers")
+    async def providers():
+        """Cloud choices do not depend on Orchestration or rig reachability."""
+        return await provider_options()
+
     @r.get("/options")
     async def options():
         try:
@@ -1746,23 +1770,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                               "working": (bool(cid in active_local or owner.get("last_turn_state") == "running")
                                           if owner else None),
                               "parkable": bool(cid and place["chat_id"].startswith("dash-"))})
-        claude_code_account = await claude_code.account()
-        try:
-            codex_subscription_account = await codex.account()
-        except (CodexBridgeError, AttributeError):
-            codex_subscription_account = {"connected": False}
-        try:
-            codex_api_account = await codex_api.account()
-        except (CodexBridgeError, AttributeError):
-            codex_api_account = {"connected": False}
+        providers = await provider_options()
         return {"rig_available": rig_available, "rig_busy": availability["busy"],
-                "claude_api_available": claude.available(),
-                "claude_code_available": claude_code_account.get("connected") is True,
-                "codex_subscription_available": codex_subscription_account.get("connected") is True,
-                "codex_api_available": codex_api_account.get("connected") is True,
-                "cloud_models": [{"id": "openrouter/" + model, "model": model,
-                                  "provider": "openrouter", "description": "OpenRouter cloud model"}
-                                 for model in openrouter.models()],
+                **providers,
                 "codex_attachment_capabilities": {"native_inputs": ["text", "image/png", "image/jpeg", "image/webp"],
                     "converted_inputs": ["pdf", "text_file"]},
                 "chat_placements": chat_placements,

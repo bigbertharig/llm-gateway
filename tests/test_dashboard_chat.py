@@ -24,6 +24,7 @@ from llm_gateway.dashboard.chat import (APP_SERVER_RECOVERY_PROMPT, ChatStore, _
                                         context_history, active_context, context_checkpoint_cut,
                                         shared_history_handoff, requested_page_url,
                                         malformed_reasoning, router)
+from llm_gateway.dashboard.cloud_settings import CloudSettings
 from llm_gateway.lan_dashboard import _allowed
 from llm_gateway.orchestration_client import RigUnavailable
 from llm_gateway.orchestration_client import ManagerError
@@ -56,6 +57,37 @@ def test_cloud_gateway_keeps_legacy_history_without_running_a_local_endpoint(tmp
             reply = client.post(path + route, json={"model": model, "message": "Hello", "stream": True})
             assert reply.status_code == 503
             assert "Orchestration" in reply.json()["error"]
+
+
+def test_cloud_provider_choices_do_not_wait_for_orchestration(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+
+    class Manager:
+        async def chat_availability(self):
+            raise AssertionError("provider discovery must not contact Orchestration")
+
+    class Profiles:
+        shared = {}
+        chat_offers = {}
+
+    class Codex:
+        workspaces = []
+        async def account(self):
+            return {"connected": False}
+
+    class ClaudeCode:
+        async def account(self):
+            return {"connected": True, "auth_method": "claude.ai"}
+
+    app = FastAPI()
+    app.include_router(router(Manager(), Profiles(), None, Codex(),
+                              cloud_settings=CloudSettings(tmp_path / "cloud"),
+                              claude_code=ClaudeCode()))
+    with TestClient(app) as client:
+        providers = client.get("/dashboard/api/chat/providers")
+    assert providers.status_code == 200
+    assert providers.json()["claude_code_available"] is True
+    assert providers.json()["codex_subscription_available"] is False
 
 
 def test_dashboard_exposes_workspace_selection_only_in_coding():
@@ -1031,6 +1063,7 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
 def test_lan_chat_routes_are_explicit():
     cid = "a" * 32
     assert _allowed("GET", "/dashboard/api/chat/options")
+    assert _allowed("GET", "/dashboard/api/chat/providers")
     assert _allowed("POST", "/dashboard/api/chat/conversations")
     assert _allowed("GET", "/dashboard/api/transfers")
     assert _allowed("POST", "/dashboard/api/transfers")

@@ -8,16 +8,23 @@ from llm_gateway.dashboard.claude_code import ClaudeCodeBridge
 
 def test_account_status_reports_subscription_without_credentials(tmp_path):
     bridge = ClaudeCodeBridge()
+    calls = []
 
     async def run(*args, **kwargs):
+        calls.append(args)
         return 0, json.dumps({"loggedIn": True, "authMethod": "claude.ai",
                               "email": "operator@example.test", "subscriptionType": "pro"}), ""
 
     bridge._run = run
-    status = asyncio.run(bridge.account())
+    async def check():
+        status = await bridge.account()
+        assert await bridge.account() == status
+        return status
+    status = asyncio.run(check())
     assert status["connected"] is True
     assert status["auth_method"] == "claude.ai"
     assert "token" not in json.dumps(status).lower()
+    assert len(calls) == 1
 
 
 def test_new_and_resumed_turns_use_persistent_claude_session(tmp_path, monkeypatch):

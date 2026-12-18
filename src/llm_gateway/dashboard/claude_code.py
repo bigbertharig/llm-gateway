@@ -28,6 +28,8 @@ class ClaudeCodeBridge:
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
         self.login_process: asyncio.subprocess.Process | None = None
         self.login_lock = asyncio.Lock()
+        self.account_lock = asyncio.Lock()
+        self.account_cache: tuple[float, dict] | None = None
         self.usage_lock = asyncio.Lock()
         self.usage_cache: tuple[float, dict] | None = None
 
@@ -59,6 +61,17 @@ class ClaudeCodeBridge:
         return process.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
     async def account(self) -> dict:
+        async with self.account_lock:
+            if self.account_cache is not None:
+                age = monotonic() - self.account_cache[0]
+                ttl = 60 if self.account_cache[1].get("connected") is True else 5
+                if age < ttl:
+                    return self.account_cache[1]
+            result = await self._account()
+            self.account_cache = monotonic(), result
+            return result
+
+    async def _account(self) -> dict:
         try:
             code, stdout, stderr = await self._run("auth", "status", "--json", timeout=20)
             value = json.loads(stdout or "{}")
@@ -151,6 +164,8 @@ class ClaudeCodeBridge:
         code, _stdout, stderr = await self._run("auth", "logout", timeout=30)
         if code != 0:
             raise ClaudeCodeError((stderr.strip() or "Claude Code sign-out failed")[:300])
+        async with self.account_lock:
+            self.account_cache = monotonic(), {"connected": False}
         async with self.usage_lock:
             self.usage_cache = None
 
@@ -197,6 +212,8 @@ class ClaudeCodeBridge:
             if process.returncode != 0:
                 raise ClaudeCodeError((stdout.decode(errors="replace").strip() or
                                        "Claude Code rejected the authorization code")[-500:])
+            async with self.account_lock:
+                self.account_cache = None
             async with self.usage_lock:
                 self.usage_cache = None
             return await self.account()

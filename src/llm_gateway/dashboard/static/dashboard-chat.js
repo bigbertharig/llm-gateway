@@ -193,6 +193,7 @@ let chatBusy = false;
 let chatLoadInfo = new Map();
 let chatOptions = null, chatSavedConversations = [];
 let chatListCached = false, chatOptionsAt = 0, chatOptionsRequest = null;
+let chatProviders = null, chatProvidersAt = 0, chatProvidersRequest = null;
 const chatSnapshots = new Map();
 const chatScrollPositions = new Map();
 function chatScrollContainer(box) {
@@ -1525,11 +1526,12 @@ function applyChatOptions(opts, mode) {
 }
 
 function refreshChatOptions() {
+  refreshChatProviders();
   if (chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
   chatOptionsRequest = api("chat/options").then((options) => {
-    chatOptions = options;
+    chatOptions = {...options, ...(chatProviders || {})};
     chatOptionsAt = Date.now();
-    if (tab === "chat" || tab === "coding") applyChatOptions(options, tab);
+    if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
     managerApi("local-agent-capabilities").then(renderAgentCapacity)
       .catch(() => { $("#chat-agent-capacity").innerHTML =
         '<div class="chat-loaded-item"><b>Local agents</b><small>Status unavailable</small></div>'; });
@@ -1537,6 +1539,21 @@ function refreshChatOptions() {
     if ([401, 403].includes(error.status)) clearChatCache();
     else if (!chatOptions) $("#chat-model-note").textContent = "Could not check model availability.";
   }).finally(() => { chatOptionsRequest = null; });
+}
+
+function refreshChatProviders() {
+  if (chatProvidersRequest || Date.now() - chatProvidersAt < 30000) return;
+  chatProvidersRequest = api("chat/providers").then((providers) => {
+    chatProviders = providers;
+    chatProvidersAt = Date.now();
+    chatOptions = {...(chatOptions || {
+      rig_available: false, rig_busy: true, busy_reason: "Local model status unavailable",
+      models: [], loaded_models: [], chat_placements: [], hot_chats: []
+    }), ...providers};
+    if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
+  }).catch((error) => {
+    if ([401, 403].includes(error.status)) clearChatCache();
+  }).finally(() => { chatProvidersRequest = null; });
 }
 
 async function loadChat() {
@@ -1613,6 +1630,8 @@ function clearChatCache() {
   chatListCached = false;
   chatOptions = null;
   chatOptionsAt = 0;
+  chatProviders = null;
+  chatProvidersAt = 0;
   watchCodexEvents("");
   if (tab === "chat" || tab === "coding") {
     clearChatView();

@@ -293,7 +293,7 @@ async function loadCloud() {
       ["cloud-openrouter-status", (options) => options.cloud_models?.length > 0],
     ];
     try {
-      const options = await api("chat/options");
+      const options = await api("chat/providers");
       for (const [id, available] of providers) $("#" + id).textContent = available(options) ? "Available" : "Unavailable";
       showSetupReady("settings", providers.some(([, available]) => available(options)) ? "Cloud accounts connected" : "");
     } catch (_) {
