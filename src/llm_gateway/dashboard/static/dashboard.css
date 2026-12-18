@@ -103,6 +103,9 @@ textarea { width: 100%; min-height: 80px; }
 .coding-side-heading { display: flex; align-items: center; justify-content: space-between; height: 35px; padding: 0 12px; }
 .coding-side-view[hidden] { display: none; }
 #coding-workspace-panel { padding-bottom: 12px; }
+#coding-workspace-panel label { display: grid; gap: .25rem; margin: .45rem .75rem; }
+#coding-workspace-panel label[hidden] { display: none; }
+#coding-workspace-panel select { box-sizing: border-box; width: 100%; min-width: 0; }
 #coding-models-panel .chat-sidebar { border: 0; background: transparent; padding: 10px 12px; }
 .coding-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; }
 .coding-toolbar button.act { border: 0; background: transparent; color: #cccccc; padding: 3px 7px; font-weight: 400; }

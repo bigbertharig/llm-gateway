@@ -1982,6 +1982,29 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             'auto_continue': current['auto_continue'],
         }
 
+    @r.get("/workspaces")
+    async def explorer_workspaces():
+        return {"workspaces": [str(path) for path in codex.workspaces if path.is_dir()]}
+
+    @r.get("/workspaces/{operation}")
+    async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):
+        try:
+            workspace = codex.workspace(root)
+            if operation == "tree":
+                return await asyncio.to_thread(list_files, workspace, path)
+            if operation == "file":
+                return await asyncio.to_thread(read_file, workspace, path)
+            if operation == "search":
+                return await asyncio.to_thread(search_files, workspace, q, include_paths=True)
+            if operation == "image":
+                data, media_type = await asyncio.to_thread(read_image, workspace, path)
+                return Response(data, media_type=media_type,
+                                headers={"Cache-Control": "private, max-age=60",
+                                         "X-Content-Type-Options": "nosniff"})
+        except (ValueError, OSError, CodexBridgeError) as exc:
+            raise ManagerError(400, str(exc)) from exc
+        raise ManagerError(404, "Unknown Explorer operation")
+
     def coding_root(cid: str) -> Path:
         conversation = get_store(cid).workspace_info(cid)
         if conversation['mode'] != 'coding':

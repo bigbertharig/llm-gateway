@@ -69,7 +69,8 @@ def test_dashboard_exposes_workspace_selection_only_in_coding():
     assert "Automatic Continue scheduled for" in page
     assert "Agent workspace" not in page
     assert 'id="chat-workspace-picker" hidden' in page
-    assert 'id="chat-workspace" aria-label="Coding workspace"' in page
+    assert page.index('id="coding-workspace-panel"') < page.index('id="chat-workspace-picker"')
+    assert 'id="chat-workspace" aria-label="Explorer workspace"' in page
     assert '$("#chat-workspace-picker").hidden = name !== "coding";' in page
     assert 'data-mobile-coding-view="setup"' in page
     assert '<h2>Availability</h2><div id="chat-rig-summary">' in page
@@ -1689,3 +1690,30 @@ def test_shared_options_require_explicit_fresh_slot_observation(tmp_path, monkey
         stale = options()
         assert stale["loaded_models"] == [] and stale["rig_available"] is False
         assert not stale["models"][0]["ready"]
+
+def test_explorer_reads_registered_root_without_a_conversation(tmp_path, monkeypatch):
+    from llm_gateway.app import create_app
+    from llm_gateway.settings import Settings
+    from llm_gateway.mobile_dashboard import operation
+
+    first, selected, outside = (tmp_path / name for name in ("default", "global map", "outside"))
+    for root in (first, selected, outside):
+        root.mkdir()
+    (selected / "map-index.txt").write_text("Single workspace test\n")
+    (first / "map-index.txt").write_text("Other workspace")
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat-data"))
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.setenv("CODEX_CHAT_WORKSPACES", os.pathsep.join(map(str, (first, selected))))
+    base = "/dashboard/api/chat/workspaces"
+    with TestClient(create_app(Settings.from_env(), orchestration=None)) as client:
+        assert set(client.get(base).json()["workspaces"]) == {str(first), str(selected)}
+        assert client.get(base + "/tree", params={"root": selected}).json()["entries"][0]["name"] == "map-index.txt"
+        file = client.get(base + "/file", params={"root": selected, "path": "map-index.txt"}).json()
+        assert "Single workspace test" in file["content"]
+        result = client.get(base + "/search", params={"root": selected, "q": "map-index"}).json()
+        assert result["matches"] == [{"path": "map-index.txt", "line": None, "preview": ""}]
+        assert client.get(base + "/tree", params={"root": outside}).status_code == 400
+        assert client.get(base + "/file", params={"root": selected, "path": "../outside"}).status_code == 400
+    path = "/mobile/api/chat/workspaces/search"
+    assert operation("GET", path) == ("workspace-read", base + "/search")
+    assert operation("POST", path) is None

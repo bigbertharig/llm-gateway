@@ -92,6 +92,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     if method in ("GET", "HEAD") and re.fullmatch(r"/mobile/api/transfers(?:/[0-9a-f]{32})?", path):
         return "transfer-read", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD"):
+        if re.fullmatch(r"/mobile/api/chat/workspaces(?:/(?:tree|file|image|search))?", path):
+            return "workspace-read", path.replace("/mobile/api", "/dashboard/api", 1)
         static = {
             "/mobile/api/fleet": ("observe", "/dashboard/api/fleet"),
             "/mobile/api/rig": ("observe", "/dashboard/api/rig"),

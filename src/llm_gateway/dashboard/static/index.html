@@ -267,9 +267,6 @@
     <div class="chat-layout" id="chat-shell">
       <aside class="chat-sidebar">
         <label>Model <select id="chat-model" aria-label="Chat model"></select></label>
-        <label id="chat-workspace-picker" hidden>Workspace
-          <select id="chat-workspace" aria-label="Coding workspace" disabled></select>
-        </label>
         <div class="line" id="chat-model-note">Loading models...</div>
         <section class="chat-loaded" aria-label="Model availability">
           <h2>Availability</h2><div id="chat-rig-summary">Checking the rig...</div>
@@ -392,9 +389,12 @@
           <div class="coding-toolbar"><button class="act" id="coding-refresh" type="button" title="Refresh explorer" aria-label="Refresh explorer">↻</button></div>
         </div>
         <div id="coding-workspace-panel" class="coding-side-view">
-          <form id="coding-search-form"><input id="coding-search" type="search" placeholder="Search workspace text" minlength="2" maxlength="100" aria-label="Search workspace text"></form>
+          <label id="chat-workspace-picker" hidden>Workspace
+            <select id="chat-workspace" aria-label="Explorer workspace" disabled></select>
+          </label>
+          <form id="coding-search-form"><input id="coding-search" type="search" placeholder="Search files and text" minlength="2" maxlength="100" aria-label="Search files and text"></form>
           <div id="coding-search-results" class="coding-tree"></div>
-          <div id="coding-root" class="coding-path">Select a Coding conversation.</div>
+          <div id="coding-root" class="coding-path">Choose a workspace.</div>
           <div id="coding-tree" class="coding-tree"></div>
         </div>
         <div id="coding-models-panel" class="coding-side-view" hidden></div>

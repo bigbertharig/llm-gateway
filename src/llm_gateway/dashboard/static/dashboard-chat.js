@@ -1324,8 +1324,8 @@ function chatProviderChanged() {
   $("#chat-attach").hidden = !cloud || !hasDashboardPermission("transfer-write");
   renderCodexControls();
   renderPendingChatImages();
-  if (tab === "coding" && $("#chat-workspace").disabled) loadCodexAccount();
-  else if (cloud) loadCodexAccount();
+  if (tab === "coding" && $("#chat-workspace").disabled) loadCodingWorkspace().catch(() => {});
+  if (cloud) loadCodexAccount();
   if ($("#chat-model").value === "Codex API" || (cloud && codexConnected)) loadCodexModels();
 }
 async function loadCodexAccount() {
@@ -1334,24 +1334,6 @@ async function loadCodexAccount() {
     renderCodexAccount(state);
     if ($("#chat-model").value === "Codex API" ||
         (codexConnected && $("#chat-model").value === "Codex")) loadCodexModels();
-    const workspace = $("#chat-workspace"), wanted = workspace.value || activeChatWorkspace;
-    workspace.replaceChildren(...(state.workspaces || []).map((path) => {
-      const option = document.createElement("option"); option.value = path; option.textContent = path; return option;
-    }));
-    if (!(state.workspaces || []).length) {
-      const option = document.createElement("option");
-      option.value = ""; option.textContent = "No coding workspace registered";
-      workspace.append(option);
-      workspace.disabled = true;
-    } else {
-      workspace.disabled = false;
-    }
-    if (wanted && !(state.workspaces || []).includes(wanted) && activeChatWorkspace) {
-      const option = document.createElement("option"); option.value = wanted;
-      option.textContent = wanted + " (saved workspace)"; workspace.append(option);
-    }
-    if (wanted && [...workspace.options].some((option) => option.value === wanted)) workspace.value = wanted;
-    if (tab === "coding") refreshConversationSetup("coding");
     if (state.login && state.login.success) $("#chat-device-code").hidden = true;
     if (state.login && state.login.success === false) $("#chat-device-code").textContent = "Sign-in failed: " + state.login.error;
     if ($("#chat-model").value === "Codex" && chatId && !busyChats.has(chatId))
@@ -1985,14 +1967,6 @@ function showChatSnapshot(c, preserveSelection = false) {
   selectSavedChatModel(c.model);
   if (pendingModel && pendingModel !== c.model) $("#chat-model").value = pendingModel;
   chatProviderChanged();
-  if (activeChatWorkspace) {
-    const workspace = $("#chat-workspace");
-    if (![...workspace.options].some((option) => option.value === activeChatWorkspace)) {
-      const option = document.createElement("option"); option.value = activeChatWorkspace;
-      option.textContent = activeChatWorkspace + " (saved workspace)"; workspace.append(option);
-    }
-    workspace.value = activeChatWorkspace;
-  }
   renderPendingChatImages();
   updateChatSwitchUI();
   $("#chat-status").textContent = $("#chat-switch").hidden
@@ -2658,10 +2632,12 @@ function resetCodingDocuments() {
   showRightFile(null);
   renderCodingDocumentTabs();
 }
-async function renderCodingDirectory(cid, path, list) {
-  const tree = await api("chat/conversations/" + encodeURIComponent(cid) +
-    "/workspace/tree?path=" + encodeURIComponent(path));
-  if (chatId !== cid) return;
+function explorerPath(operation, workspace, params) {
+  return "chat/workspaces/" + operation + "?" + new URLSearchParams({root: workspace, ...params});
+}
+async function renderCodingDirectory(workspace, path, list) {
+  const tree = await api(explorerPath("tree", workspace, {path}));
+  if (codingExplorerRoot !== workspace || tab !== "coding") return;
   list.replaceChildren();
   for (const entry of tree.entries) {
     const item = document.createElement("li");
@@ -2679,14 +2655,14 @@ async function renderCodingDirectory(cid, path, list) {
         if (open) codingExpanded.add(entry.path); else codingExpanded.delete(entry.path);
         setExpanded(open);
         if (open && !children.dataset.loaded) {
-          try { await renderCodingDirectory(cid, entry.path, children); children.dataset.loaded = "true"; }
+          try { await renderCodingDirectory(workspace, entry.path, children); children.dataset.loaded = "true"; }
           catch (error) { codingExpanded.delete(entry.path); setExpanded(false); toast(error.message, "bad"); }
         }
       };
       const open = codingExpanded.has(entry.path);
       setExpanded(open); item.append(button, children);
       if (open) {
-        await renderCodingDirectory(cid, entry.path, children);
+        await renderCodingDirectory(workspace, entry.path, children);
         children.dataset.loaded = "true";
       }
     } else {
@@ -2703,10 +2679,10 @@ async function renderCodingDirectory(cid, path, list) {
   }
 }
 async function loadCodingTree() {
-  if (!chatId || tab !== "coding") return;
+  if (!codingExplorerRoot || tab !== "coding") return;
   const box = $("#coding-tree"); box.replaceChildren();
   const root = document.createElement("ul"); box.append(root);
-  await renderCodingDirectory(chatId, ".", root);
+  await renderCodingDirectory(codingExplorerRoot, ".", root);
 }
 function renderCodingPreview(content, numbered = false, preview = $("#coding-file-content")) {
   preview.replaceChildren();
@@ -2773,8 +2749,7 @@ function activateCodingDocument(doc) {
   $("#coding-image-preview").hidden = true;
   if (doc.kind === "image") {
     const image = $("#coding-image"); image.alt = doc.path;
-    image.src = dashboardApiUrl("chat/conversations/" + encodeURIComponent(chatId) +
-      "/workspace/image?path=" + encodeURIComponent(doc.path));
+    image.src = dashboardApiUrl(explorerPath("image", doc.workspace, {path: doc.path}));
     image.onerror = () => toast("Could not display " + doc.path, "bad");
     $("#coding-image-preview").hidden = false;
     $("#coding-edit").hidden = true; $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
@@ -2785,7 +2760,7 @@ function activateCodingDocument(doc) {
   } else {
     renderCodingPreview(doc.content, doc.kind === "text");
     $("#coding-file-content").hidden = false;
-    $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.kind !== "text" || doc.truncated;
+    $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.workspace !== activeChatWorkspace || doc.kind !== "text" || doc.truncated;
     $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
   }
   if (narrowCodingLayout.matches) setMobileCodingFileOpen(true);
@@ -2805,15 +2780,15 @@ function closeCodingDocument(key) {
   } else renderCodingDocumentTabs();
 }
 async function loadCodingFile(path) {
-  const id = chatId, key = "file:" + path;
+  const workspace = codingExplorerRoot, key = "file:" + path;
+  if (!workspace || tab !== "coding") return;
   if (codingDocuments.has(key)) { activateCodingDocument(codingDocuments.get(key)); return; }
   let file;
   if (codingImagePattern.test(path)) file = {path, kind: "image", truncated: false};
-  else file = {...await api("chat/conversations/" + encodeURIComponent(chatId) +
-    "/workspace/file?path=" + encodeURIComponent(path)), kind: "text"};
-  if (chatId !== id || tab !== "coding") return;
+  else file = {...await api(explorerPath("file", workspace, {path})), kind: "text"};
+  if (codingExplorerRoot !== workspace || tab !== "coding") return;
   if (!codingDocuments.has(key)) {
-    codingDocuments.set(key, file); codingDocumentOrder.push(key);
+    codingDocuments.set(key, {...file, workspace}); codingDocumentOrder.push(key);
   }
   activateCodingDocument(codingDocuments.get(key));
 }
@@ -2855,6 +2830,7 @@ async function openChatWorkspacePath(raw) {
     toast("That link is outside this conversation's workspace.", "bad"); return;
   }
   try {
+    if (currentChatSnapshot.cwd && !selectExplorerRoot(currentChatSnapshot.cwd)) return;
     if (narrowCodingLayout.matches) setMobileCodingView("files");
     const existing = codingDocuments.get("file:" + path);
     if (existing?.right) {
@@ -2865,7 +2841,7 @@ async function openChatWorkspacePath(raw) {
   } catch (error) { toast("Could not open " + path + ": " + error.message, "bad"); }
 }
 $("#coding-edit").onclick = () => {
-  if (!codingFile || codingFile.kind !== "text" || codingFile.truncated) return;
+  if (!codingFile || codingFile.workspace !== activeChatWorkspace || codingFile.kind !== "text" || codingFile.truncated) return;
   codingFile.editing = true; codingFile.draft ??= codingFile.content; activateCodingDocument(codingFile);
 };
 $("#coding-discard").onclick = () => {
@@ -2876,6 +2852,8 @@ $("#coding-save").onclick = async () => {
   if (!codingFile || codingFile.kind !== "text" || !chatId) return;
   try {
     const doc = codingFile, savedContent = $("#coding-editor").value;
+    if (codingFile.workspace !== activeChatWorkspace)
+      throw new Error("Open a Coding chat in this workspace to save changes.");
     const saved = await api("chat/conversations/" + encodeURIComponent(chatId) + "/workspace/file", {
       path: doc.path, content: savedContent, expected_sha256: doc.sha256});
     doc.content = savedContent; doc.sha256 = saved.sha256;
@@ -2886,16 +2864,70 @@ $("#coding-save").onclick = async () => {
   } catch (error) { toast("Save failed: " + error.message, "bad"); }
 };
 $("#coding-editor").oninput = () => { if (codingFile) { codingFile.draft = $("#coding-editor").value; renderCodingDocumentTabs(); } };
+let codingExplorerRoot = "", codingRoots = null, codingRootsRequest = null;
+let codingTreeRoot = "";
+try { codingExplorerRoot = localStorage.getItem("dash-explorer-workspace") || ""; } catch (_) {}
+
+function selectExplorerRoot(root) {
+  const picker = $("#chat-workspace");
+  if (!codingRoots?.includes(root)) {
+    toast("This workspace is not registered on this Gateway.", "bad");
+    return false;
+  }
+  if (root === codingExplorerRoot) return true;
+  if (codingHasDirtyDocuments()) {
+    picker.value = codingExplorerRoot;
+    toast("Save or discard edits before changing workspaces.", "bad");
+    return false;
+  }
+  codingExplorerRoot = root;
+  picker.value = root;
+  try { localStorage.setItem("dash-explorer-workspace", root); } catch (_) {}
+  codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState();
+  $("#coding-search").value = "";
+  $("#coding-search-results").replaceChildren();
+  $("#coding-tree").replaceChildren();
+  codingTreeRoot = "";
+  void loadCodingWorkspace();
+  return true;
+}
+
+async function loadExplorerRoots(force) {
+  if (codingRoots && !force) return;
+  if (!codingRootsRequest) {
+    codingRootsRequest = api("chat/workspaces").then(({workspaces}) => {
+      codingRoots = workspaces;
+      const picker = $("#chat-workspace");
+      const selected = workspaces.includes(codingExplorerRoot) ? codingExplorerRoot :
+        workspaces.includes(activeChatWorkspace) ? activeChatWorkspace : workspaces[0] || "";
+      picker.replaceChildren(...workspaces.map((path) => {
+        const option = document.createElement("option");
+        option.value = path;
+        option.textContent = path.split(/[\\\\/]/).filter(Boolean).at(-1) || path;
+        option.title = path;
+        return option;
+      }));
+      picker.disabled = !workspaces.length;
+      codingExplorerRoot = selected;
+      picker.value = selected;
+      refreshConversationSetup("coding");
+    }).finally(() => { codingRootsRequest = null; });
+  }
+  await codingRootsRequest;
+}
+
+$("#chat-workspace").onchange = (event) => selectExplorerRoot(event.target.value);
 $("#coding-search-form").onsubmit = async (event) => {
   event.preventDefault();
-  if (!chatId || tab !== "coding") return;
+  const root = codingExplorerRoot;
+  if (!root || tab !== "coding") return;
   try {
-    const found = await api("chat/conversations/" + encodeURIComponent(chatId) +
-      "/workspace/search?q=" + encodeURIComponent($("#coding-search").value));
+    const found = await api(explorerPath("search", root, {q: $("#coding-search").value.trim()}));
+    if (root !== codingExplorerRoot || tab !== "coding") return;
     const box = $("#coding-search-results"); box.replaceChildren();
     for (const match of found.matches) {
       const button = document.createElement("button"); button.type = "button";
-      button.textContent = match.path + ":" + match.line + " " + match.preview;
+      button.textContent = match.path + (match.line ? ":" + match.line + " " + match.preview : "");
       button.onclick = () => loadCodingFile(match.path).catch((error) => toast(error.message, "bad"));
       box.append(button);
     }
@@ -2904,34 +2936,33 @@ $("#coding-search-form").onsubmit = async (event) => {
   } catch (error) { toast(error.message, "bad"); }
 };
 async function loadCodingWorkspace(force = false) {
-  if (!chatId || tab !== "coding") {
-    codingChatId = ""; codingExpanded.clear();
-    resetCodingDocuments(); showCodingEmptyState();
-    $("#coding-root").textContent = "Select a Coding conversation from the Models activity view.";
-    $("#coding-status-workspace").textContent = "No workspace selected";
-    $("#coding-status-agent").textContent = "No coding conversation";
-    $("#coding-tree").replaceChildren(); return;
+  if (tab !== "coding") return;
+  if (!hasDashboardPermission("workspace-read")) {
+    $("#coding-root").textContent = "This dashboard has no workspace read access.";
+    $("#coding-search").disabled = true;
+    return;
   }
-  const changed = codingChatId !== chatId;
-  if (changed) {
-    const retain = sameCodingWorkspace(chatId);
+  try {
+    await loadExplorerRoots(force);
+    if (tab !== "coding") return;
+    const root = codingExplorerRoot;
     codingChatId = chatId;
-    if (!retain) { codingExpanded.clear(); resetCodingDocuments(); showCodingEmptyState(); }
-  }
-  const id = chatId;
-  const conversation = chatSnapshots.get(id) || await fetchChatSnapshot(id);
-  if (chatId !== id || tab !== "coding") return;
-  $("#coding-root").textContent = conversation.cwd || "Workspace";
-  $("#coding-status-workspace").textContent = conversation.cwd || "Workspace";
-  $("#coding-status-agent").textContent = conversation.model || "Coding conversation";
-  // A failed request leaves a text message. Only a rendered list counts as cached.
-  if (force || changed || !$("#coding-tree").firstElementChild) {
-    try { await loadCodingTree(); }
-    catch (error) { if (chatId === id && tab === "coding") $("#coding-tree").textContent = error.message; }
+    $("#coding-root").textContent = root || "No workspace registered on this Gateway.";
+    $("#coding-status-workspace").textContent = root || "No workspace selected";
+    $("#coding-status-agent").textContent = currentChatSnapshot?.model || "No coding conversation";
+    $("#coding-search").disabled = !root;
+    if (!root || (!force && codingTreeRoot === root && $("#coding-tree").firstElementChild)) return;
+    await loadCodingTree();
+    if (root === codingExplorerRoot) codingTreeRoot = root;
+  } catch (error) {
+    if (tab === "coding") $("#coding-tree").textContent = error.message;
   }
 }
-$("#coding-refresh").onclick = () => loadCodingWorkspace(true).catch((error) => toast(error.message, "bad"));
+$("#coding-refresh").onclick = () => loadCodingWorkspace(true);
 $("#coding-diff").onclick = async () => {
+  if (!hasDashboardPermission("agent-command")) {
+    toast("Source control commands are unavailable on this remote dashboard.", "bad"); return;
+  }
   if (!chatId || tab !== "coding") { toast("Select a Coding conversation first.", "bad"); return; }
   try {
     const result = await api("chat/conversations/" + encodeURIComponent(chatId) + "/agent/command", {command: "diff"});
@@ -2960,7 +2991,7 @@ function setMobileCodingView(view) {
   for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
     button.setAttribute("aria-selected", String(button.dataset.mobileCodingView === view));
   if (tab === "coding" && view === "chat" && chatId === displayedChatId) restoreChatScroll(chatId);
-  if (files && chatId) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
+  if (files) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
 }
 for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
   button.onclick = () => setMobileCodingView(button.dataset.mobileCodingView);
@@ -2998,14 +3029,17 @@ catch (e) { showCodingSidebar("workspace"); }
 setCodingSidebarCollapsed(initialCodingSidebarCollapsed);
 $("#coding-sidebar-toggle").onclick = () => setCodingSidebarCollapsed(!codingLayout.classList.contains("sidebar-collapsed"));
 document.querySelectorAll("[data-coding-activity]").forEach((button) => {
-  button.onclick = () => {
+  button.onclick = async () => {
     const view = button.dataset.codingActivity;
     if (view === "models") showCodingSidebar("models");
     else {
       showCodingSidebar("workspace");
       document.querySelectorAll("[data-coding-activity]").forEach((candidate) =>
         candidate.setAttribute("aria-pressed", String(candidate === button)));
-      if (view === "search") $("#coding-search").focus();
+      if (view === "search") {
+        await loadCodingWorkspace();
+        $("#coding-search").focus();
+      }
       if (view === "diff") $("#coding-diff").click();
     }
   };
@@ -3118,8 +3152,7 @@ function showRightFile(doc) {
     header.append(path, back); view.append(header);
     if (doc.kind === "image") {
       const img = document.createElement("img"); img.alt = doc.path;
-      img.src = dashboardApiUrl("chat/conversations/" + encodeURIComponent(chatId) +
-        "/workspace/image?path=" + encodeURIComponent(doc.path));
+      img.src = dashboardApiUrl(explorerPath("image", doc.workspace, {path: doc.path}));
       view.append(img);
     } else {
       const preview = document.createElement("div"); preview.className = "coding-preview";

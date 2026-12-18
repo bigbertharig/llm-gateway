@@ -172,7 +172,7 @@ def _search_child(parent, name, directory):
         os.close(fd)
 
 
-def search_files(root: Path, query: str) -> dict:
+def search_files(root: Path, query: str, *, include_paths: bool = False) -> dict:
     if not isinstance(query, str) or not 2 <= len(query) <= 100 or '\x00' in query:
         raise ValueError('Search text must be 2 to 100 characters')
     matches, scanned, directories = [], 0, 0
@@ -199,6 +199,11 @@ def search_files(root: Path, query: str) -> dict:
                         continue
                 elif stat.S_ISREG(info.st_mode) and info.st_size <= MAX_FILE_BYTES:
                     scanned += 1
+                    if include_paths and needle in path.as_posix().casefold():
+                        matches.append({"path": path.as_posix(), "line": None, "preview": ""})
+                        if len(matches) >= 100 or scanned >= 2000:
+                            return
+                        continue
                     try:
                         with _search_child(fd, name, False) as file_fd, os.fdopen(
                                 file_fd, 'r', encoding='utf-8', closefd=False) as source:

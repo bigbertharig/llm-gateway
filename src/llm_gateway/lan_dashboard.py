@@ -60,6 +60,8 @@ def _allowed(method: str, path: str) -> bool:
     if workspace:
         return method in ('GET', 'HEAD') or (method == 'POST' and path.endswith('/file'))
     if method in ("GET", "HEAD"):
+        if re.fullmatch(r"/dashboard/api/chat/workspaces(?:/(?:tree|file|image|search))?", path):
+            return True
         if re.fullmatch(r"/gpurig/(?:rig|models|benchmarks|upload|cloud|chat|coding)", path):
             return True
         if re.fullmatch(r"/dashboard/api/chat/conversations/[0-9a-f]{32}/delta", path):
