@@ -530,6 +530,36 @@ assert.doesNotMatch(user.textContent, /\(/);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_tool_visibility_follows_conversation_between_panes():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    controls = source[source.index("const toolVisibility"):source.index("function watchCodexEvents")]
+    script = """
+const assert = require("node:assert/strict");
+let chatId = "a", sideId = "b", chatShowTools = true;
+const elements = {}, $ = key => elements[key] ??= {
+  setAttribute() {}, classList: {toggle(name, value) { this[name] = value; }}
+};
+""" + controls + """
+syncDesktopToolVisibility();
+syncDesktopToolVisibility(true);
+$("#side-toggle-tools").onclick();
+assert.equal($("#side-toggle-tools").textContent, "Show tools");
+assert.equal($("#side-messages").classList["hide-tools"], true);
+assert.equal($("#chat-messages").classList["hide-tools"], false);
+[chatId, sideId] = [sideId, chatId];
+syncDesktopToolVisibility();
+syncDesktopToolVisibility(true);
+assert.equal($("#chat-messages").classList["hide-tools"], true);
+assert.equal($("#side-messages").classList["hide-tools"], false);
+assert.equal($("#side-toggle-tools").textContent, "Hide tools");
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_dashboard_tabs_reorder_move_and_protect_dirty_workspace():
     from pathlib import Path
     import subprocess
@@ -540,7 +570,7 @@ def test_dashboard_tabs_reorder_move_and_protect_dirty_workspace():
     script = """
 const assert = require("node:assert/strict");
 let openChatTabs = ["a","b","c"], chatId = "a", sideId = "", dirty = false, saves = 0;
-const leftChats = new Set(), sidePending = new Map(), pendingChatAttachments = new Set();
+const leftChats = new Set(), sidePending = new Map(), pendingChatAttachments = new Set(), sideSettingsSaving = new Set();
 const chatSavedConversations = openChatTabs.map(id => ({id, mode: "coding"}));
 const splitLayout = {matches: true}, tab = "coding";
 const sameCodingWorkspace = () => false, codingHasDirtyDocuments = () => dirty;
@@ -581,8 +611,9 @@ def test_explorer_retries_after_gateway_restart_and_caches_success():
     loader = source[source.index("async function loadCodingWorkspace"):source.index('$("#coding-refresh").onclick')]
     script = """
 const assert = require("node:assert/strict");
-const chatId = "a", codingChatId = "a", tab = "coding";
-const chatSnapshots = new Map([[chatId, {cwd:"workspace", model:"Codex"}]]);
+const chatId = "a", tab = "coding", currentChatSnapshot = {model:"Codex"};
+let codingChatId = "", codingTreeRoot = "", codingExplorerRoot = "workspace";
+const hasDashboardPermission = () => true, loadExplorerRoots = async () => {};
 const tree = {}, $ = selector => selector === "#coding-tree" ? tree : {};
 let attempts = 0;
 async function loadCodingTree() {

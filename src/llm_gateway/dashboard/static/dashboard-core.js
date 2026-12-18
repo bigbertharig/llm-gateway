@@ -293,7 +293,11 @@ async function loadCloud() {
       ["cloud-openrouter-status", (options) => options.cloud_models?.length > 0],
     ];
     try {
-      const options = await api("chat/providers");
+      // A running Gateway can serve newer static assets before its next restart.
+      const options = await api("chat/providers").catch(error => {
+        if (error.status === 404) return api("chat/options");
+        throw error;
+      });
       for (const [id, available] of providers) $("#" + id).textContent = available(options) ? "Available" : "Unavailable";
       showSetupReady("settings", providers.some(([, available]) => available(options)) ? "Cloud accounts connected" : "");
     } catch (_) {
