@@ -933,22 +933,6 @@ async function uploadDocuments(files, attachToChat, owner = chatComposerKey) {
 }
 
 
-function attachUploadedFile(file) {
-  if (file?.type?.startsWith("image/")) {
-    if (!isCodexChoice($("#chat-model").value)) return toast("Images require Codex.", "bad");
-    if (chatImages.some((image) => image.transfer_id === file.id)) return;
-    if (chatImages.length >= 3 || chatImages.reduce((n, item) => n + item.size, 0) + file.size_bytes > 10 * 1024 * 1024)
-      return toast("Attach up to 3 images totaling 10 MiB.", "bad");
-    chatImages.push({name: file.name, type: file.type, transfer_id: file.id, size: file.size_bytes,
-      data_url: dashboardApiUrl("transfers/" + encodeURIComponent(file.id))});
-    renderPendingChatImages();
-    return;
-  }
-  if (!file || chatFiles.some((item) => item.id === file.id)) return;
-  if (chatFiles.length >= 3) { toast("Attach at most 3 files.", "bad"); return; }
-  chatFiles.push(file); renderPendingChatImages();
-}
-
 async function loadUploads() {
   if (!hasDashboardPermission("transfer-read")) {
     uploadedFiles = [];
@@ -959,14 +943,6 @@ async function loadUploads() {
   uploadedFiles = result.transfers || [];
   $("#upload-connection-title").textContent = "Upload inbox ready";
   $("#upload-setup-help").hidden = true;
-  const select = $("#chat-transfer-select");
-  if (select) {
-    const selected = select.value; select.replaceChildren(new Option("Choose uploaded file…", ""));
-    for (const file of uploadedFiles) select.append(new Option(`${file.name} · ${(file.size_bytes / 1024).toFixed(1)} KiB`, file.id));
-    select.value = uploadedFiles.some((file) => file.id === selected) ? selected : "";
-    select.hidden = !uploadedFiles.length;
-    $("#chat-use-transfer").hidden = !uploadedFiles.length;
-  }
   const list = $("#upload-list");
   if (!list) return;
   list.replaceChildren();
@@ -1304,9 +1280,6 @@ $("#chat-attach").onclick = async () => {
   catch (error) { toast("Could not read image: " + error.message, "bad"); }
 };
 $("#chat-attach-file").onclick = () => $("#chat-file-input").click();
-$("#chat-use-transfer").onclick = () => {
-  attachUploadedFile(uploadedFiles.find((file) => file.id === $("#chat-transfer-select").value));
-};
 const pendingChatAttachments = new Set();
 async function attachChatSelection(files) {
   const owner = chatComposerKey;

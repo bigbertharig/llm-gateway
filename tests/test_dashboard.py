@@ -87,7 +87,8 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert "renderChatMarkdown" in source and "Attach images" in source and "Enter sends" in source
     assert 'class="act chat-icon-button" id="chat-attach"' in source
     assert 'class="act chat-icon-button" id="chat-attach-file"' in source
-    assert '.chat-icon-button svg' in source and 'select.hidden = !uploadedFiles.length' in source
+    assert '.chat-icon-button svg' in source and 'grid-area: 1 / 1' in source
+    assert 'id="chat-transfer-select"' not in source and 'id="chat-use-transfer"' not in source
     assert "#chat-codex-model-picker .chat-picker-menu" in source
     assert "#chat-codex-effort-picker .chat-picker-menu { left: auto; right: 0; }" in source
     assert "historical_turns" in source and "renderHistoricalTurn" in source
@@ -358,7 +359,7 @@ def test_long_pastes_and_file_drops_in_shared_composer():
         assert f'data-message-limit="{MAX_MESSAGE}"' in page
         assert "maxlength" not in page.split('<textarea id="chat-input"', 1)[1].split(">", 1)[0]
     source = (Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text()
-    uploads = source[source.index("async function uploadDocuments"):source.index("function attachUploadedFile")]
+    uploads = source[source.index("async function uploadDocuments"):source.index("async function loadUploads")]
     events = source[source.index("const pendingChatAttachments"):source.index("function selectSavedChatModel")]
     script = """
 const assert = require("node:assert/strict");
