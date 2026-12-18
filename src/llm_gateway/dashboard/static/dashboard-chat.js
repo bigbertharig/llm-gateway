@@ -2632,6 +2632,71 @@ function resetCodingDocuments() {
   showRightFile(null);
   renderCodingDocumentTabs();
 }
+function explorerAbsolutePath(workspace, path) {
+  if (!path || path === ".") return workspace;
+  const separator = /^[A-Za-z]:[\\/]/.test(workspace) || workspace.startsWith("\\\\") ? "\\" : "/";
+  return workspace.replace(/[\\/]+$/, "") + separator + path.replace(/\//g, separator);
+}
+
+async function copyExplorerPath(workspace, path) {
+  const fullPath = explorerAbsolutePath(workspace, path);
+  try {
+    await navigator.clipboard.writeText(fullPath);
+    toast("Path copied", "good");
+  } catch (_) {
+    prompt("Copy path", fullPath);
+  }
+}
+
+const explorerPathMenu = $("#explorer-path-menu");
+let explorerPathTarget = null;
+function showExplorerPathMenu(event, workspace, path) {
+  if (!workspace) return;
+  event.preventDefault();
+  explorerPathTarget = event.currentTarget;
+  explorerPathMenu.hidden = false;
+  explorerPathMenu.onclick = () => {
+    explorerPathMenu.hidden = true;
+    explorerPathTarget?.focus();
+    void copyExplorerPath(workspace, path);
+  };
+  const bounds = explorerPathTarget.getBoundingClientRect();
+  const x = event.clientX || bounds.left;
+  const y = event.clientY || bounds.bottom;
+  explorerPathMenu.style.left = Math.max(0, Math.min(x, innerWidth - explorerPathMenu.offsetWidth - 8)) + "px";
+  explorerPathMenu.style.top = Math.max(0, Math.min(y, innerHeight - explorerPathMenu.offsetHeight - 8)) + "px";
+  explorerPathMenu.focus();
+}
+document.addEventListener("pointerdown", (event) => {
+  if (!explorerPathMenu.contains(event.target)) explorerPathMenu.hidden = true;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !explorerPathMenu.hidden) {
+    explorerPathMenu.hidden = true;
+    explorerPathTarget?.focus();
+  }
+});
+
+function explorerEntryRow(button, workspace, path) {
+  const row = document.createElement("div");
+  row.className = "explorer-entry";
+  button.oncontextmenu = (event) => showExplorerPathMenu(event, workspace, path);
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "explorer-copy";
+  copy.textContent = "Copy";
+  copy.title = "Copy path";
+  copy.setAttribute("aria-label", "Copy path for " + path);
+  copy.onclick = () => copyExplorerPath(workspace, path);
+  row.append(button, copy);
+  return row;
+}
+
+$("#coding-root").oncontextmenu = (event) => showExplorerPathMenu(event, codingExplorerRoot, "");
+$("#coding-copy-path").onclick = () => {
+  if (codingFile?.workspace) void copyExplorerPath(codingFile.workspace, codingFile.path);
+};
+
 function explorerPath(operation, workspace, params) {
   return "chat/workspaces/" + operation + "?" + new URLSearchParams({root: workspace, ...params});
 }
@@ -2643,6 +2708,7 @@ async function renderCodingDirectory(workspace, path, list) {
     const item = document.createElement("li");
     const button = document.createElement("button"); button.type = "button";
     button.title = entry.path;
+    const row = explorerEntryRow(button, workspace, entry.path);
     if (entry.type === "directory") {
       const children = document.createElement("ul");
       const setExpanded = (open) => {
@@ -2660,7 +2726,7 @@ async function renderCodingDirectory(workspace, path, list) {
         }
       };
       const open = codingExpanded.has(entry.path);
-      setExpanded(open); item.append(button, children);
+      setExpanded(open); item.append(row, children);
       if (open) {
         await renderCodingDirectory(workspace, entry.path, children);
         children.dataset.loaded = "true";
@@ -2669,7 +2735,7 @@ async function renderCodingDirectory(workspace, path, list) {
       button.textContent = "  " + entry.name;
       button.setAttribute("aria-current", String(codingFile?.path === entry.path));
       button.onclick = () => loadCodingFile(entry.path).catch((error) => toast(error.message, "bad"));
-      item.append(button);
+      item.append(row);
     }
     list.append(item);
   }
@@ -2731,6 +2797,7 @@ function showCodingEmptyState(message = "Open a file, show the workspace diff, o
   codingFile = null; renderCodingDocumentTabs();
   $("#coding-window-title").textContent = "Coding workspace";
   $("#coding-file-path").textContent = "";
+  $("#coding-copy-path").hidden = true;
   renderCodingPreview(message); $("#coding-file-content").hidden = false;
   $("#coding-editor").hidden = true; $("#coding-image-preview").hidden = true;
   $("#coding-edit").hidden = true; $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
@@ -2744,6 +2811,7 @@ function activateCodingDocument(doc) {
   document.querySelectorAll("#coding-tree button[aria-current]").forEach((button) =>
     button.setAttribute("aria-current", String(button.title === doc.path)));
   $("#coding-window-title").textContent = (doc.label || doc.path) + " — LLM Gateway";
+  $("#coding-copy-path").hidden = !doc.workspace;
   $("#coding-file-path").textContent = doc.path + (doc.truncated ? " · preview truncated" : "");
   $("#coding-file-content").hidden = true; $("#coding-editor").hidden = true;
   $("#coding-image-preview").hidden = true;
@@ -2760,7 +2828,7 @@ function activateCodingDocument(doc) {
   } else {
     renderCodingPreview(doc.content, doc.kind === "text");
     $("#coding-file-content").hidden = false;
-    $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.workspace !== activeChatWorkspace || doc.kind !== "text" || doc.truncated;
+    $("#coding-edit").hidden = !hasDashboardPermission("workspace-write") || doc.workspace !== activeChatWorkspace || doc.read_only || doc.kind !== "text" || doc.truncated;
     $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
   }
   if (narrowCodingLayout.matches) setMobileCodingFileOpen(true);
@@ -2841,7 +2909,7 @@ async function openChatWorkspacePath(raw) {
   } catch (error) { toast("Could not open " + path + ": " + error.message, "bad"); }
 }
 $("#coding-edit").onclick = () => {
-  if (!codingFile || codingFile.workspace !== activeChatWorkspace || codingFile.kind !== "text" || codingFile.truncated) return;
+  if (!codingFile || codingFile.workspace !== activeChatWorkspace || codingFile.read_only || codingFile.kind !== "text" || codingFile.truncated) return;
   codingFile.editing = true; codingFile.draft ??= codingFile.content; activateCodingDocument(codingFile);
 };
 $("#coding-discard").onclick = () => {
@@ -2852,7 +2920,7 @@ $("#coding-save").onclick = async () => {
   if (!codingFile || codingFile.kind !== "text" || !chatId) return;
   try {
     const doc = codingFile, savedContent = $("#coding-editor").value;
-    if (codingFile.workspace !== activeChatWorkspace)
+    if (codingFile.workspace !== activeChatWorkspace || codingFile.read_only)
       throw new Error("Open a Coding chat in this workspace to save changes.");
     const saved = await api("chat/conversations/" + encodeURIComponent(chatId) + "/workspace/file", {
       path: doc.path, content: savedContent, expected_sha256: doc.sha256});
@@ -2929,7 +2997,7 @@ $("#coding-search-form").onsubmit = async (event) => {
       const button = document.createElement("button"); button.type = "button";
       button.textContent = match.path + (match.line ? ":" + match.line + " " + match.preview : "");
       button.onclick = () => loadCodingFile(match.path).catch((error) => toast(error.message, "bad"));
-      box.append(button);
+      box.append(explorerEntryRow(button, root, match.path));
     }
     if (!found.matches.length) box.textContent = "No matches in " + found.files_scanned + " files.";
     if (found.truncated) box.append(" Search results truncated.");

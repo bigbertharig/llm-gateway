@@ -638,3 +638,19 @@ updateCodexLimitAlert({primary:{...primary, resetsAt:1}, secondary:{usedPercent:
 assert.equal(target.hidden, true);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_explorer_copies_native_absolute_paths():
+    import subprocess
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js"
+    code = path.read_text(encoding="utf-8")
+    helper = code[code.index("function explorerAbsolutePath"):code.index("async function copyExplorerPath")]
+    assertions = r"""
+const assert = require("node:assert/strict");
+assert.equal(explorerAbsolutePath("C:\\Users\\Bryan\\Desktop\\global map-main", "county-map/docs/index.md"),
+             "C:\\Users\\Bryan\\Desktop\\global map-main\\county-map\\docs\\index.md");
+assert.equal(explorerAbsolutePath("/home/bryan/repo", "county-map-data"), "/home/bryan/repo/county-map-data");
+assert.equal(explorerAbsolutePath("D:\\", "."), "D:\\");
+"""
+    subprocess.run(["node","-e",helper+assertions],check=True,capture_output=True,text=True)

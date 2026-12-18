@@ -37,7 +37,8 @@ from .claude_api import ClaudeApi, ClaudeApiError
 from .claude_code import ClaudeCodeBridge, ClaudeCodeError, ClaudeCodeExited
 from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
-from .coding_workspace import _windows_open, list_files, read_file, read_image, search_files, save_file
+from .coding_workspace import (_windows_open, explorer_location, explorer_mounts, list_files,
+                               read_file, read_image, search_files, save_file)
 from .transfers import selected_items
 from . import anchors, dashboard_mcp_servers, tool_runtime
 
@@ -1990,14 +1991,39 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):
         try:
             workspace = codex.workspace(root)
+            mounts = await asyncio.to_thread(explorer_mounts, workspace)
+            selected, relative, mount = explorer_location(workspace, path, mounts)
             if operation == "tree":
-                return await asyncio.to_thread(list_files, workspace, path)
+                result = await asyncio.to_thread(list_files, selected, relative)
+                if mount:
+                    result["path"] = (Path(mount) / result["path"]).as_posix()
+                    for entry in result["entries"]:
+                        entry["path"] = (Path(mount) / entry["path"]).as_posix()
+                elif result["path"] == ".":
+                    result["entries"].extend({"name": name, "path": name, "type": "directory"} for name in mounts)
+                    result["entries"].sort(key=lambda entry: entry["name"].casefold())
+                return result
             if operation == "file":
-                return await asyncio.to_thread(read_file, workspace, path)
+                result = await asyncio.to_thread(read_file, selected, relative)
+                if mount:
+                    result.update(path=(Path(mount) / result["path"]).as_posix(), read_only=True)
+                return result
             if operation == "search":
-                return await asyncio.to_thread(search_files, workspace, q, include_paths=True)
+                result = await asyncio.to_thread(search_files, workspace, q, include_paths=True)
+                for name, target in mounts.items():
+                    if len(result["matches"]) >= 100:
+                        result["truncated"] = True
+                        break
+                    extra = await asyncio.to_thread(search_files, target, q, include_paths=True)
+                    result["files_scanned"] += extra["files_scanned"]
+                    result["truncated"] |= extra["truncated"]
+                    result["matches"].extend({**entry, "path": (Path(name) / entry["path"]).as_posix()}
+                                             for entry in extra["matches"])
+                result["truncated"] |= len(result["matches"]) > 100
+                result["matches"] = result["matches"][:100]
+                return result
             if operation == "image":
-                data, media_type = await asyncio.to_thread(read_image, workspace, path)
+                data, media_type = await asyncio.to_thread(read_image, selected, relative)
                 return Response(data, media_type=media_type,
                                 headers={"Cache-Control": "private, max-age=60",
                                          "X-Content-Type-Options": "nosniff"})

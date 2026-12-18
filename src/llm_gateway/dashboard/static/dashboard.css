@@ -116,6 +116,12 @@ textarea { width: 100%; min-height: 80px; }
 .coding-tree ul { list-style: none; margin: 0 0 0 12px; padding: 0; border-left: 1px solid #3a3a3a; }
 .coding-tree > ul { margin-left: 0; border-left: 0; }
 .coding-tree li { min-width: 0; }
+.explorer-entry { display: flex; min-width: 0; }
+.explorer-entry > button:first-child { flex: 1; min-width: 0; }
+.coding-tree .explorer-copy { flex: none; width: auto; color: var(--muted); opacity: 0; }
+.explorer-entry:hover .explorer-copy, .explorer-entry:focus-within .explorer-copy { opacity: 1; }
+@media (pointer: coarse) { .coding-tree .explorer-copy { opacity: 1; } }
+.explorer-path-menu { position: fixed; z-index: 50; }
 .coding-tree button { display: block; width: 100%; min-height: 22px; text-align: left; padding: 2px 8px;
   border: 0; color: #cccccc; background: transparent; cursor: pointer; overflow-wrap: anywhere; font: 12px/1.45 var(--sans); }
 .coding-tree button:hover { background: var(--code-hover); }

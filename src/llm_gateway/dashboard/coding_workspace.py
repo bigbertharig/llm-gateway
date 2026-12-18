@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -95,6 +96,36 @@ def _open(root: Path, raw: str, directory: bool):
         yield fd, Path(*parts).as_posix() if parts else '.'
     finally:
         os.close(fd)
+
+
+def explorer_mounts(root: Path) -> dict[str, Path]:
+    """Expose only named links whose current target matches the operator's registration."""
+    config = os.getenv("GATEWAY_EXPLORER_MOUNTS_FILE")
+    if not config:
+        return {}
+    workspace = json.loads(Path(config).read_text(encoding="utf-8-sig")).get(str(root), {})
+    mounts = {}
+    for name, value in workspace.items():
+        if _parts(name) != (name,):
+            continue
+        link = root / name
+        target = Path(value)
+        try:
+            if ((link.is_symlink() or getattr(link, "is_junction", lambda: False)())
+                    and target.is_absolute() and target.is_dir()
+                    and link.resolve(strict=True) == target and target.resolve(strict=True) == target):
+                mounts[name] = target
+        except OSError:
+            continue
+    return mounts
+
+
+def explorer_location(root: Path, path: str, mounts: dict[str, Path]) -> tuple[Path, str, str]:
+    parts = _parts(path)
+    if parts and parts[0] in mounts:
+        name, *relative = parts
+        return mounts[name], Path(*relative).as_posix(), name
+    return root, path, ""
 
 
 def list_files(root: Path, path: str = '.') -> dict:
