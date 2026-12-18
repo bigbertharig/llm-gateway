@@ -118,7 +118,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         if method in ("GET", "HEAD") and suffix in (
                 "workspace/tree", "workspace/file", "workspace/image", "workspace/search"):
             return "workspace-read", base + "/" + suffix
-        if method == "POST" and suffix in ("turn", "agent/steer", "display-name"):
+        if method == "POST" and suffix in ("turn", "agent/steer", "display-name", "anchor-refresh"):
             return "continue", base + "/" + suffix
         if method == "POST" and suffix in ("prepare", "park", "model"):
             return "model-control", base + "/" + suffix

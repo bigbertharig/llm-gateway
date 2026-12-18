@@ -1,13 +1,13 @@
 """Opt-in two-way sync of selected Codex transcripts over operator-configured SSH.
 
-One end polls for both directions. The other is a stdio responder, with no
-listening socket. Only an already-bound link may select a conversation.
+One end opens SSH for both directions. Its idle connection carries refresh
+requests from the other Gateway. Only an already-bound link can select a chat.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import ipaddress
@@ -18,8 +18,11 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
+import select
 import subprocess
 import sys
+import time
+from uuid import uuid4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_anchors (
@@ -29,10 +32,20 @@ CREATE TABLE IF NOT EXISTS chat_anchors (
     checked_at TEXT
 )
 """
+QUEUE = """CREATE TABLE IF NOT EXISTS chat_anchor_requests (
+    id TEXT PRIMARY KEY, link TEXT NOT NULL, expires REAL NOT NULL, action TEXT NOT NULL, result TEXT
+)"""
+CHECKPOINTS = """CREATE TABLE IF NOT EXISTS chat_anchor_turn_checkpoints (
+    turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, payload TEXT NOT NULL
+)"""
+CHECKPOINT_LIMIT = 256 * 1024
+ACTIONS = {"refresh", "continue"}
+CHECK_STATES = {"linked", "busy", "retry", "unavailable", "forked", "unlinked"}
+CHECK_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError)
 STATUS = """(SELECT state FROM chat_anchors WHERE conversation_id=conversations.id) AS anchor_state,
             (SELECT checked_at FROM chat_anchors WHERE conversation_id=conversations.id) AS anchor_checked_at"""
 LIMIT = 16 * 1024 * 1024
-REMOTE = "python3 ~/llm-gateway/src/llm_gateway/dashboard/anchors.py respond"
+REMOTE = "python3 ~/llm-gateway/src/llm_gateway/dashboard/anchors.py "
 log = logging.getLogger(__name__)
 
 
@@ -90,6 +103,65 @@ def check_rows(rows):
         raise ValueError("Incomplete exchange")
 
 
+def bounded_texts(values, width):
+    return list(dict.fromkeys(value.strip()[:width] for value in values
+                              if isinstance(value, str) and value.strip()))
+
+
+def unfinished_checkpoint(db, cid, last_message_at):
+    turn = db.execute("SELECT id,prompt,state,created_at,stop_requested,steers,attachments,activity FROM turns "
+                      "WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
+    if not turn or turn["state"] not in ("failed", "interrupted") or turn["stop_requested"]:
+        return None
+    if last_message_at and datetime.fromisoformat(turn["created_at"]) < datetime.fromisoformat(last_message_at):
+        return None
+    db.execute(CHECKPOINTS)
+    saved = db.execute("SELECT payload FROM chat_anchor_turn_checkpoints WHERE turn_id=?", (turn["id"],)).fetchone()
+    previous = json.loads(saved[0]) if saved else {}
+    requests = previous.get("requests", []) + [turn["prompt"]]
+    requests.extend(item.get("content") for item in json.loads(turn["steers"] or "[]") if isinstance(item, dict))
+    progress = previous.get("progress", [])
+    files = previous.get("files", [])
+    for event in json.loads(turn["activity"] or "[]"):
+        item = event.get("item") if isinstance(event, dict) else None
+        if not isinstance(item, dict) or event.get("method") != "item/completed":
+            continue
+        if item.get("type") in ("agentMessage", "plan"):
+            progress.append(item.get("text"))
+        if item.get("type") == "fileChange":
+            files.extend(change.get("path") for change in item.get("changes", []) if isinstance(change, dict))
+    requests = bounded_texts(requests, 3000)
+    if len(requests) > 8:
+        requests = requests[:1] + requests[-7:]
+    return {"requests": requests,
+            "progress": bounded_texts(progress, 1200)[-8:],
+            "files": bounded_texts(files, 240)[-16:],
+            "attachments": previous.get("attachments", 0) + len(json.loads(turn["attachments"] or "[]"))}
+
+
+def handoff_result(result):
+    """Read a peer's result without treating its checkpoint as local instructions."""
+    if isinstance(result, str):
+        result = {"state": result}
+    if not isinstance(result, dict):
+        raise ValueError("Invalid anchor check result")
+    state = result.get("state")
+    if not isinstance(state, str) or state not in CHECK_STATES:
+        raise ValueError("Invalid anchor check result")
+    checkpoint = result.get("checkpoint")
+    if checkpoint is not None:
+        if state != "linked" or not isinstance(checkpoint, dict) or len(encode(checkpoint)) > CHECKPOINT_LIMIT:
+            raise ValueError("Invalid anchor checkpoint")
+        for key, count, width in (("requests", 8, 3000), ("progress", 8, 1200), ("files", 16, 240)):
+            values = checkpoint.get(key)
+            if not isinstance(values, list) or len(values) > count or any(
+                    not isinstance(value, str) or len(value) > width for value in values):
+                raise ValueError("Invalid anchor checkpoint fields")
+        if type(checkpoint.get("attachments")) is not int or checkpoint["attachments"] < 0:
+            raise ValueError("Invalid anchor checkpoint attachments")
+    return {"state": state, **({"checkpoint": checkpoint} if checkpoint else {})}
+
+
 def exchange(path, link, request=None):
     """Compare exact prefixes and append only under the same write lock as begin_turn."""
     with transaction(path) as db:
@@ -119,6 +191,20 @@ def exchange(path, link, request=None):
         n = request["count"]
         if type(n) is not int or n < 0 or not re.fullmatch("[0-9a-f]{64}", request["hash"]):
             raise ValueError("Invalid history fingerprint")
+        if request["state"] == "continue":
+            if head["count"] != n or head["hash"] != request["hash"]:
+                return {"state": "retry"}
+            if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND state='running'", (cid,)).fetchone() or db.execute(
+                    "SELECT 1 FROM auto_continuations WHERE conversation_id=? AND state='running'", (cid,)).fetchone():
+                return {"state": "busy"}
+            db.execute("UPDATE auto_continuations SET state='cancelled',updated_at=?,"
+                       "error='Superseded by a continuation on the linked Gateway' "
+                       "WHERE conversation_id=? AND state='scheduled'", (now(), cid))
+            checkpoint = unfinished_checkpoint(db, cid, rows[-1][2] if rows else None)
+            result = mark("linked")
+            if checkpoint:
+                result["checkpoint"] = checkpoint
+            return result
         if request["state"] == "append":
             # Export only committed exchanges. Never import over a pending or running turn.
             if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND state='running'", (cid,)).fetchone() or db.execute(
@@ -185,7 +271,7 @@ def check_lan(network, source, target):
         raise ValueError("Both endpoints must use the configured private LAN")
 
 
-def poll(path, alias, link, address, network):
+def ssh_command(alias, address, network, action):
     address = str(ipaddress.IPv4Address(address))
     # A UDP route lookup sends no traffic. Bind SSH to this interface even on a dual-homed host.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
@@ -195,21 +281,40 @@ def poll(path, alias, link, address, network):
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", alias):
         raise ValueError("Invalid SSH host alias")
 
+    return ["ssh", "-T", "-b", source, "-oHostname=" + address, "-oProxyCommand=none",
+            "-oControlPath=none", "-oPermitLocalCommand=no", "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oServerAliveInterval=30",
+            "-oClearAllForwardings=yes",
+            "-oForwardAgent=no", alias, REMOTE + action]
+
+
+def poll(path, alias, link, address, network, action="refresh", requested_by_peer=False):
+    command = ssh_command(alias, address, network, "respond")
+
     def send(packet):
         data = encode({"version": 1, "link": link, "packet": packet})
         if len(data) > LIMIT:
             raise ValueError("Anchor packet too large")
         result = subprocess.run(
-            ["ssh", "-T", "-b", source, "-oHostname=" + address, "-oProxyCommand=none",
-             "-oControlPath=none", "-oPermitLocalCommand=no", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5",
-             "-oClearAllForwardings=yes", "-oForwardAgent=no", alias, REMOTE],
-            input=data, capture_output=True, timeout=20, check=True,
+            command,
+            input=data, capture_output=True, timeout=8, check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if len(result.stdout) > LIMIT:
             raise ValueError("Anchor response too large")
         return json.loads(result.stdout)
 
-    return sync(path, link, send)
+    result = sync(path, link, send)
+    if result != "linked" or action == "refresh":
+        return result
+    if requested_by_peer:
+        peer = send(None)
+        if peer["state"] != "head":
+            return peer["state"]
+        return handoff_result(exchange(path, link, {**peer, "state": "continue"}))
+    local = exchange(path, link)
+    if local["state"] != "head":
+        return local["state"]
+    return handoff_result(send({**local, "state": "continue"}))
 
 
 def configured_links(entry):
@@ -221,30 +326,125 @@ def configured_links(entry):
     return list(dict.fromkeys(links))
 
 
-async def watch(root):
+def load_peer(root):
     config = root / "anchor-peer.json"
-    retired = set()
-    limit = asyncio.Semaphore(4)
+    if config.is_file():
+        return json.loads(config.read_text(encoding="utf-8-sig"))
+    return None
 
-    async def check(entry, link):
-        async with limit:
-            try:
-                result = await asyncio.to_thread(poll, root / "conversations.sqlite3", entry["host"], link,
-                                                 entry["address"], entry["network"])
-                if result in ("unlinked", "forked"):
-                    retired.add(link)
-            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-                log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
 
+def read_one(path, sql, params):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        return db.execute(sql, params).fetchone()
+
+
+def queue_update(path, sql, params):
+    with transaction(path) as db:
+        db.execute(sql, params)
+
+
+def enqueue(path, link, request_id, expires, action):
+    with transaction(path) as db:
+        db.execute(QUEUE)
+        db.execute("DELETE FROM chat_anchor_requests WHERE expires<=?", (time.time(),))
+        db.execute("INSERT INTO chat_anchor_requests VALUES (?,?,?,?,NULL)", (request_id, link, expires, action))
+
+
+async def check_peer(path, entry, link, action, requested_by_peer=False):
+    try:
+        return await asyncio.to_thread(poll, path, entry["host"], link, entry["address"],
+                                       entry["network"], action, requested_by_peer)
+    except CHECK_ERRORS as exc:
+        log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
+        return "unavailable"
+
+
+async def refresh(path, cid, action="refresh", *, timeout=30):
+    if action not in ACTIONS:
+        raise ValueError("Invalid anchor action")
+    anchor = await asyncio.to_thread(
+        read_one, path, "SELECT link,state FROM chat_anchors WHERE conversation_id=?", (cid,))
+    if not anchor or anchor[1] != "linked":
+        return anchor[1] if anchor else "unlinked"
+    link = anchor[0]
+    entry = load_peer(path.parent)
+    if entry is not None:
+        if link not in configured_links(entry):
+            return "unavailable"
+        return await check_peer(path, entry, link, action)
+    receiver = Path.home() / ".config/llm-gateway/anchor-receiver.json"
+    if not receiver.is_file() or Path(json.loads(receiver.read_text())["database"]).resolve() != path.resolve():
+        return "unavailable"
+    request_id = uuid4().hex
+    expires = time.time() + timeout
+    await asyncio.to_thread(enqueue, path, link, request_id, expires, action)
+    try:
+        while time.time() < expires:
+            row = await asyncio.to_thread(
+                read_one, path, "SELECT result FROM chat_anchor_requests WHERE id=?", (request_id,))
+            if row and row[0]:
+                result = handoff_result(json.loads(row[0]) if row[0].startswith("{") else row[0])
+                return result if action == "continue" else result["state"]
+            await asyncio.sleep(.4)
+        return "unavailable"
+    finally:
+        await asyncio.to_thread(queue_update, path, "DELETE FROM chat_anchor_requests WHERE id=?", (request_id,))
+
+
+async def watch(root):
+    """Receive refresh requests on an idle outbound SSH connection."""
+    path = root / "conversations.sqlite3"
     while True:
+        proc = None
         try:
-            if config.is_file():
-                entry = json.loads(config.read_text(encoding="utf-8-sig"))
-                links = configured_links(entry)
-                await asyncio.gather(*(check(entry, link) for link in links if link not in retired))
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            log.warning("Cannot read chat anchor configuration (%s)", type(exc).__name__)
+            entry = load_peer(root)
+            if entry and configured_links(entry):
+                command = ssh_command(entry["host"], entry["address"], entry["network"], "requests")
+                proc = await asyncio.create_subprocess_exec(
+                    *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                while line := await proc.stdout.readline():
+                    request_id, link, action = json.loads(line)
+                    current = load_peer(root)
+                    result = "unavailable"
+                    if current and action in ACTIONS and link in configured_links(current):
+                        result = await check_peer(path, current, link, action, requested_by_peer=True)
+                    proc.stdin.write(encode([request_id, result]) + b"\n")
+                    await proc.stdin.drain()
+        except CHECK_ERRORS as exc:
+            log.warning("Chat anchor request connection deferred (%s)", type(exc).__name__)
+        finally:
+            if proc and proc.returncode is None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
         await asyncio.sleep(15)
+
+
+def respond_to_requests(path):
+    with transaction(path) as db:
+        db.execute(QUEUE)
+    while True:
+        row = read_one(path, """SELECT q.id,q.link,q.action FROM chat_anchor_requests q
+            JOIN chat_anchors a ON a.link=q.link AND a.state='linked'
+            WHERE q.result IS NULL AND q.expires>? ORDER BY q.expires LIMIT 1""", (time.time(),))
+        if not row:
+            if select.select([sys.stdin.buffer], [], [], .4)[0]:
+                return
+            continue
+        sys.stdout.buffer.write(encode(row) + b"\n")
+        sys.stdout.buffer.flush()
+        reply = sys.stdin.buffer.readline(CHECKPOINT_LIMIT + 1024)
+        if not reply:
+            return
+        request_id, result = json.loads(reply)
+        if request_id != row[0]:
+            raise ValueError("Invalid anchor check response")
+        result = handoff_result(result)
+        queue_update(path, "UPDATE chat_anchor_requests SET result=? WHERE id=?",
+                     (encode(result).decode(), request_id))
 
 
 def main():
@@ -255,6 +455,7 @@ def main():
     setup.add_argument("conversation")
     setup.add_argument("link")
     commands.add_parser("respond")
+    commands.add_parser("requests")
     args = parser.parse_args()
     if args.command == "bind":
         bind(args.database, args.conversation, args.link)
@@ -264,6 +465,9 @@ def main():
     source, _, target, _ = os.environ["SSH_CONNECTION"].split()
     check_lan(entry["network"], source, target)
     path = Path(entry["database"])
+    if args.command == "requests":
+        respond_to_requests(path)
+        return
     data = sys.stdin.buffer.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise ValueError("Anchor packet too large")

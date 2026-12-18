@@ -1,10 +1,12 @@
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from llm_gateway.dashboard import anchors
-from llm_gateway.dashboard.chat import ChatStore, codex_prompt
+from llm_gateway.dashboard.chat import ChatStore, codex_checkpoint_prompt, codex_prompt
 
 
 LINK = "a" * 32
@@ -103,27 +105,99 @@ def test_lan_only():
             anchors.check_lan(network, source, target)
 
 
-def test_watch_isolates_forks_and_connection_errors(tmp_path, monkeypatch):
-    first, second, third = "a" * 32, "b" * 32, "c" * 32
-    assert anchors.configured_links({"link": first}) == [first]
-    config = {"host": "pi", "address": "192.168.50.32", "network": "192.168.50.0/24",
-              "links": [first, second, third, first]}
-    (tmp_path / "anchor-peer.json").write_text(json.dumps(config))
+def schedule(store, cid, prompt):
+    turn = store.begin_turn(cid, len(store.get(cid)["messages"]), "Codex", prompt)
+    store.set_turn_state(turn, "failed")
+    store.schedule_auto_continue(cid, turn, datetime.now(timezone.utc) + timedelta(hours=1), "local")
+    return turn
+
+
+@pytest.mark.parametrize("requested_by_peer", [False, True])
+def test_handoff_disarms_only_the_other_gateway_and_the_linked_chat(pair, monkeypatch, requested_by_peer):
+    left, a, right, b = pair
+    source, source_cid = (left, a) if requested_by_peer else (right, b)
+    destination, destination_cid = (right, b) if requested_by_peer else (left, a)
+    source.append_exchange(source_cid, 0, "Codex", "question", "answer")
+    pending = schedule(source, source_cid, "resume later")
+    other = source.create("Codex", "codex", "", "coding")["id"]
+    other_pending = schedule(source, other, "unrelated")
+    anchors.bind(source.path, other, "b" * 32)
+    monkeypatch.setattr(anchors, "ssh_command", lambda *_: ["ssh"])
+
+    def responder(args, *, input, **kwargs):
+        payload = json.loads(input)
+        return SimpleNamespace(stdout=anchors.encode(anchors.exchange(right.path, LINK, payload["packet"])))
+
+    monkeypatch.setattr(anchors.subprocess, "run", responder)
+    args = left.path, "pi", LINK, "192.168.50.32", "192.168.50.0/24"
+    assert anchors.poll(*args, requested_by_peer=requested_by_peer) == "linked"
+    assert source.get(source_cid)["auto_continue"]["state"] == "scheduled"
+    handoff = anchors.poll(*args, action="continue", requested_by_peer=requested_by_peer)
+    assert handoff["state"] == "linked"
+    assert handoff["checkpoint"]["requests"] == ["resume later"]
+    assert [m["content"] for m in destination.get(destination_cid)["messages"]] == ["question", "answer"]
+    with source._db() as db:
+        assert dict(db.execute("SELECT source_turn_id,state FROM auto_continuations")) == {
+            pending: "cancelled", other_pending: "scheduled",
+        }
+
+
+def test_peer_continuation_already_running_is_not_cancelled(pair):
+    left, a, right, b = pair
+    pending = schedule(right, b, "resume")
+    claimed = right.claim_due_auto_continuations(datetime.now(timezone.utc) + timedelta(hours=2))
+    assert len(claimed) == 1
+    claim = {**anchors.exchange(left.path, LINK), "state": "continue"}
+    assert anchors.exchange(right.path, LINK, claim) == {"state": "busy"}
+    with right._db() as db:
+        assert db.execute("SELECT state FROM auto_continuations WHERE source_turn_id=?", (pending,)).fetchone()[0] == "running"
+
+
+def test_refresh_uses_only_the_configured_anchor(pair, monkeypatch):
+    left, a, _, _ = pair
+    other = left.create("Codex", "codex")["id"]
+    anchors.bind(left.path, other, "b" * 32)
+    assert anchors.configured_links({"link": LINK}) == [LINK]
+    (left.path.parent / "anchor-peer.json").write_text(json.dumps(
+        {"host": "pi", "address": "192.168.50.32", "network": "192.168.50.0/24", "links": [LINK, LINK]}))
     calls = []
 
-    def poll(path, alias, link, address, network):
-        calls.append(link)
-        if link == second:
-            raise TimeoutError()
-        return "forked" if link == first else "linked"
-
-    async def tick(seconds):
-        if calls.count(third) == 2:
-            raise asyncio.CancelledError()
+    def poll(*args):
+        calls.append(args[2])
+        return "linked"
 
     monkeypatch.setattr(anchors, "poll", poll)
-    monkeypatch.setattr(anchors.asyncio, "sleep", tick)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(anchors.watch(tmp_path))
-    assert calls.count(first) == 1
-    assert calls.count(second) == calls.count(third) == 2
+    assert asyncio.run(anchors.refresh(left.path, a)) == "linked"
+    assert asyncio.run(anchors.refresh(left.path, other)) == "unavailable"
+    assert calls == [LINK]
+
+
+def test_portable_checkpoint_preserves_public_progress_and_survives_another_handoff(pair):
+    left, a, right, b = pair
+    activity = [
+        {"method": "item/completed", "item": {"type": "agentMessage", "text": "Focused tests passed."}},
+        {"method": "item/completed", "item": {"type": "reasoning", "text": "private reasoning"}},
+        {"method": "item/completed", "item": {"type": "commandExecution", "aggregatedOutput": "private tool output"}},
+        {"method": "item/completed", "item": {"type": "fileChange", "changes": [
+            {"path": "tests/test_gateway.py", "diff": "private patch bytes"}]}},
+    ]
+    pending = left.begin_turn(a, 0, "Codex", "Fix the picker", [{"data_url": "private bytes"}])
+    left.set_turn_state(pending, "failed", activity=activity)
+    left.schedule_auto_continue(a, pending, datetime.now(timezone.utc) + timedelta(hours=1), "local")
+    request = {**anchors.exchange(right.path, LINK), "state": "continue"}
+    result = anchors.handoff_result(anchors.exchange(left.path, LINK, request))
+    checkpoint = result["checkpoint"]
+    assert checkpoint == {"requests": ["Fix the picker"], "progress": ["Focused tests passed."],
+                          "files": ["tests/test_gateway.py"], "attachments": 1}
+    assert "private" not in json.dumps(checkpoint)
+    assert anchors.exchange(left.path, LINK, request) == result
+    text = codex_checkpoint_prompt("Continue the full suite.", checkpoint)
+    assert "Focused tests passed." in text and text.endswith("Continue the full suite.")
+
+    handoff_turn = right.begin_turn(b, 0, "Codex", "Continue", peer_checkpoint=checkpoint)
+    assert right.turn_checkpoint(handoff_turn) == checkpoint
+    right.set_turn_state(handoff_turn, "failed", activity=[
+        {"method": "item/completed", "item": {"type": "agentMessage", "text": "Full suite finished."}}])
+    returned = anchors.exchange(right.path, LINK, {**anchors.exchange(left.path, LINK), "state": "continue"})
+    assert returned["checkpoint"]["requests"] == ["Fix the picker", "Continue"]
+    assert returned["checkpoint"]["progress"] == ["Focused tests passed.", "Full suite finished."]

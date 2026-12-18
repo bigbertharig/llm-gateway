@@ -1085,9 +1085,9 @@ function anchorIcon(c) {
   const fork = c.anchor_state === "forked";
   if (!fork && c.anchor_state !== "linked") return "";
   const checked = Date.parse(c.anchor_checked_at);
-  const waiting = !(Date.now() - checked <= 60000);
+  const waiting = !Number.isFinite(checked);
   const label = fork ? "Histories diverged. Both copies are independent." :
-    (waiting ? "Waiting for LAN sync" : "Linked chat") +
+    (waiting ? "Linked chat ? awaiting first check" : "Linked chat") +
     (Number.isFinite(checked) ? " \u00b7 Last checked " + new Date(checked).toLocaleString() : "");
   return '<span class="chat-anchor' + (waiting || fork ? ' stale' : '') +
     '" role="img" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
@@ -1113,6 +1113,48 @@ function setChatHeading(title, c) {
     };
   }
   title.prepend(badge);
+  if (c.anchor_state === "linked" && hasDashboardPermission("continue")) {
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "chat-anchor-refresh";
+    refresh.textContent = "?";
+    refresh.title = "Refresh linked chat";
+    refresh.setAttribute("aria-label", refresh.title);
+    refresh.onclick = () => refreshChatAnchor(c, true);
+    title.append(refresh);
+  }
+}
+
+const anchorRefreshes = new Map();
+async function refreshChatAnchor(c, manual = false) {
+  if (c.anchor_state !== "linked" || !hasDashboardPermission("continue")) return;
+  const id = c.id;
+  if (!anchorRefreshes.has(id)) {
+    const pending = (async () => {
+      try {
+        const result = await api("chat/conversations/" + encodeURIComponent(id) + "/anchor-refresh", {}, 35000);
+        if (tab === (c.mode || "chat") && id === chatId && id === displayedChatId)
+          await openChat(id, false, true);
+        if (id === sideId) await refreshSideChat();
+        return result.state;
+      } catch (_) {
+        return "unavailable";
+      }
+    })().finally(() => anchorRefreshes.delete(id));
+    anchorRefreshes.set(id, pending);
+  }
+  const state = await anchorRefreshes.get(id);
+  if (manual) {
+    const feedback = {
+      linked: "Linked chat refreshed.",
+      busy: "The linked chat is waiting for a turn or automatic continuation.",
+      retry: "The chat changed during refresh. Try again.",
+      forked: "The chat histories diverged. Both copies were kept.",
+      unlinked: "The peer chat is no longer linked.",
+      unavailable: "Could not reach the linked Gateway."
+    };
+    toast(feedback[state] || feedback.unavailable, state === "linked" ? "good" : "bad");
+  }
 }
 
 function updateCachedConversationName(id, name) {
@@ -1624,6 +1666,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     const snapshot = currentChatSnapshot;
     rememberChatSnapshot(snapshot);
     connectChatActivity(snapshot);
+    void refreshChatAnchor(snapshot);
     if (tab === "coding") loadCodingWorkspace().catch(error => toast(error.message, "bad"));
     // Revalidate the lightweight index even when switching via an open tab.
     await loadChat();
@@ -1652,6 +1695,7 @@ async function openChat(id, reloadList = true, preserveSelection = false,
     showChatSnapshot(c, preserveSelection);
   else updateCachedConversationName(id, c.display_name);
   connectChatActivity(c);
+  if (selecting || reloadList) void refreshChatAnchor(c);
   if (reloadList) await loadChat();
   if (tab === "coding" && chatId === id) await loadCodingWorkspace();
 }
@@ -3203,7 +3247,7 @@ function mountSideChat() {
   $("#side-messages").replaceChildren();
   const cached = chatSnapshots.get(sideId);
   if (cached) renderSideChat(cached);
-  refreshSideChat();
+  refreshSideChat(true);
 }
 function renderSideChat(c, state = null) {
   if (c.id !== sideId || c.mode !== "coding") return;
@@ -3253,7 +3297,7 @@ function renderSideChat(c, state = null) {
   if (!prior && sideScroll.has(c.id)) box.scrollTop = sideScroll.get(c.id);
   else if (follow || pending) box.scrollTop = box.scrollHeight;
 }
-async function refreshSideChat() {
+async function refreshSideChat(opening = false) {
   const id = sideId;
   if (!id || tab !== "coding" || !splitLayout.matches || document.hidden || sideRequest) return;
   const request = {};
@@ -3264,6 +3308,7 @@ async function refreshSideChat() {
     const running = c.last_turn?.state === "running";
     if (running) busyChats.add(id); else busyChats.delete(id);
     rememberChatSnapshot(c);
+    if (opening) void refreshChatAnchor(c);
     if (chatSnapshotChanged(sideSnapshot, c) || $("#side-status").textContent === "Reconnecting…" ||
         (!sidePending.has(id) && $("#side-status").textContent === "Sending…"))
       renderSideChat(c);

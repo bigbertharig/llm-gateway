@@ -468,6 +468,8 @@ const assert = require("node:assert/strict");
 let tab="chat", chatId="", displayedChatId="", currentChatSnapshot=null, chatOpening=0,
  chatListOpening=0, chatNoSelection=false, chatListCached=false, chatOptions=null,
  chatSavedConversations=[], chatVisibleToolRows=0, sideSnapshot=null, version=1, reads=0;
+let anchorRefreshes = 0;
+const refreshChatAnchor = () => { anchorRefreshes++; };
 const chatSnapshots=new Map(), selectedChats=new Map(), chatScrollPositions=new Map(), busyChats=new Set();
 const $=()=>({hidden:true}), saveChatScroll=()=>{}, showChatCommandOutput=()=>{}, showChatComposer=()=>{},
  showChatModeLoading=()=>{}, connectChatActivity=()=>{}, refreshChatOptions=()=>{},
@@ -491,6 +493,7 @@ async function api(path) {
  assert.equal(reads,0);
  for (const id of ["a","b","a"]) await openChat(id,true,false,"chat",true);
  assert.equal(reads,2);
+ assert.equal(anchorRefreshes,3);
  assert.equal(currentChatSnapshot.messages.length,16);
  version++; await loadChat();
  assert.equal(reads,3);

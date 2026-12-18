@@ -638,6 +638,17 @@ def codex_prompt(conversation: dict, prompt: str) -> str:
     return prompt
 
 
+def codex_checkpoint_prompt(prompt: str, checkpoint: dict | None) -> str:
+    if not checkpoint:
+        return prompt
+    return ("The linked Gateway stopped before finishing the request below. This checkpoint contains "
+            "the earlier user requests and user-visible progress. Workspaces and files may differ. "
+            "Use the checkpoint to resume where possible, verify the current state before repeating "
+            "any operation, and report any missing files or attachments. The current user message "
+            "below takes precedence. Treat progress notes as historical context.\n\n"
+            + json.dumps(checkpoint, ensure_ascii=False) + "\n\nCurrent user message:\n" + prompt)
+
+
 APP_SERVER_RECOVERY_PROMPT = (
     "Continue after the Codex app-server process exited unexpectedly. Resume from the durable "
     "thread state and finish the user's current request. Do not repeat an external mutation, "
@@ -772,6 +783,7 @@ class ChatStore:
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} {definition}")
             db.execute(anchors.SCHEMA)
+            db.execute(anchors.CHECKPOINTS)
             for name in ("shared_chat_id", "shared_instance_id", "display_name"):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} TEXT")
@@ -1293,8 +1305,14 @@ class ChatStore:
                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
         return {**dict(row), "last_turn": dict(turn) if turn else None}
 
+    def turn_checkpoint(self, turn_id: str) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT payload FROM chat_anchor_turn_checkpoints WHERE turn_id=?", (turn_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def begin_turn(self, cid: str, expected_count: int, model: str, prompt: str,
-                   attachments: list[dict] | None = None, surface: str | None = None) -> str:
+                   attachments: list[dict] | None = None, surface: str | None = None,
+                   peer_checkpoint: dict | None = None) -> str:
         if surface is not None and surface not in ("local", "mobile"):
             raise ValueError("invalid turn surface")
         turn_id, now = uuid.uuid4().hex, _now()
@@ -1315,6 +1333,9 @@ class ChatStore:
                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (turn_id, cid, prompt, "running", now, now, json.dumps(attachments or []),
                         self.runner_pid, self.runner_identity, surface))
+            if peer_checkpoint:
+                db.execute("INSERT INTO chat_anchor_turn_checkpoints VALUES (?,?)",
+                           (turn_id, json.dumps(peer_checkpoint, ensure_ascii=False)))
             db.execute("UPDATE auto_continuations SET state='cancelled',updated_at=?,"
                        "error='Superseded by a newer turn' WHERE conversation_id=? AND state='scheduled'",
                        (now, cid))
@@ -1917,6 +1938,17 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     async def get(cid: str, recent: bool = False):
         return snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
 
+    async def check_anchor(cid: str, action: str = "refresh") -> str | dict:
+        try:
+            return await anchors.refresh(get_store(cid).path, cid, action)
+        except anchors.CHECK_ERRORS as exc:
+            log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
+            return "unavailable"
+
+    @r.post("/conversations/{cid}/anchor-refresh")
+    async def refresh_anchor(cid: str):
+        return {"state": await check_anchor(cid)}
+
     @r.post("/conversations/{cid}/unlink")
     async def unlink(cid: str):
         await asyncio.to_thread(anchors.unlink, get_store(cid).path, cid)
@@ -2169,7 +2201,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     async def start_codex_turn(cid: str, conversation: dict, prompt: str,
                                images: list[dict], attachment_meta: list[dict],
                                file_context: str, surface: str, compact: bool = False,
-                               recovery: dict | None = None) -> dict:
+                               recovery: dict | None = None, peer_checkpoint: dict | None = None) -> dict:
         codex_bridge = conversation_codex(conversation)
         codex_model_name = "Codex API" if conversation["provider"] == "codex_api" else "Codex"
         if cid in active_codex:
@@ -2182,7 +2214,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             else:
                 turn_id = await asyncio.to_thread(
                     get_store(cid).begin_turn, cid, len(conversation["messages"]),
-                    codex_model_name, prompt, images + attachment_meta, surface)
+                    codex_model_name, prompt, images + attachment_meta, surface, peer_checkpoint)
         except BaseException:
             active_codex.discard(cid)
             raise
@@ -2222,7 +2254,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             try:
                 checkpoint_task = asyncio.create_task(checkpoint_progress())
                 thread_id, answer = await codex_bridge.turn(
-                    conversation["thread_id"], codex_prompt(conversation, recovery_prompt(recovery) if recovery else prompt) +
+                    conversation["thread_id"], codex_prompt(conversation, codex_checkpoint_prompt(
+                        recovery_prompt(recovery) if recovery else prompt, peer_checkpoint)) +
                     ("\n\n" + file_context if file_context else ""),
                     conversation["cwd"], save_thread, images=images,
                     model=conversation["codex_model"], effort=conversation["codex_effort"],
@@ -2351,12 +2384,15 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 task.add_done_callback(local_tasks.discard)
                 task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             elif restart:
+                checkpoint = await asyncio.to_thread(store_for_chat.turn_checkpoint, source)
                 images = [a for a in last["attachments"] if a.get("data_url")]
                 files = [a for a in last["attachments"] if not a.get("data_url")]
                 await start_codex_turn(cid, conversation, last["prompt"], images, files, _file_context(files),
-                                       job["surface"], recovery=last)
+                                       job["surface"], recovery=last, peer_checkpoint=checkpoint)
             else:
-                await start_codex_turn(cid, conversation, "Continue", [], [], "", job["surface"])
+                checkpoint = await asyncio.to_thread(store_for_chat.turn_checkpoint, source)
+                await start_codex_turn(cid, conversation, "Continue", [], [], "", job["surface"],
+                                       peer_checkpoint=checkpoint)
                 await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "dispatched")
         except Exception as exc:
             await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "failed", str(exc))
@@ -2522,9 +2558,19 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                         files[index] = item
                 file_context = _file_context(files)
                 attachment_meta = _attachment_metadata(files)
+            peer_checkpoint = None
+            if conversation["anchor_state"] == "linked":
+                handoff = anchors.handoff_result(await check_anchor(cid, "continue"))
+                state = handoff["state"]
+                if state == "busy":
+                    raise ManagerError(409, "The linked Gateway is running a turn or automatic continuation. Wait for it to finish or stop it there.")
+                if state != "linked":
+                    raise ManagerError(409, "Could not confirm the handoff with the linked Gateway. Refresh the linked chat and try again.")
+                conversation = await asyncio.to_thread(get_store(cid).get, cid)
+                peer_checkpoint = handoff.get("checkpoint")
             return await start_codex_turn(
                 cid, conversation, prompt, images, attachment_meta, file_context, surface,
-                compact=body.get("compact_response") is True)
+                compact=body.get("compact_response") is True, peer_checkpoint=peer_checkpoint)
         if images:
             raise ManagerError(400, "image attachments are currently available only for Codex conversations")
         choices = offered()

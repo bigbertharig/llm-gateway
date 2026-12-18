@@ -1,11 +1,13 @@
 # LAN chat anchors
 
 An operator can link several saved Codex chats between a desktop and a Linux Gateway.
-The desktop checks every 15 seconds while Gateway runs. One SSH connection direction
-handles both directions of message flow. No inbound desktop service is needed.
+Open a linked conversation or choose Refresh linked chat in its title to check that
+conversation. One SSH connection direction handles both directions of message flow.
+The desktop keeps an idle outbound SSH connection for requests from the Linux
+dashboard. No inbound desktop service is needed.
 
 The anchor in the chat list and title shows the last successful check on hover.
-A muted anchor means the check is overdue or pending. Click the anchor in a local
+A muted anchor means the link has not completed its first check. Click the anchor in a local
 dashboard title to unlink. A fork leaves a broken link indicator. Local and remote
 copies remain usable, including after deletion of the other copy.
 
@@ -24,7 +26,7 @@ It does not grant the other Gateway a login. No dashboard token is exchanged.
 3. On the Linux responder with the checkout at `~/llm-gateway`, put
    `{"database":"/absolute/path/to/conversations.sqlite3","network":"192.168.50.0/24"}`
    in `~/.config/llm-gateway/anchor-receiver.json`.
-4. On the polling machine put
+4. On the desktop put
    `{"host":"my-ssh-alias","address":"192.168.50.32","network":"192.168.50.0/24","links":["<link-id>","<another-link-id>"]}`
    in `anchor-peer.json` beside the main chat database. Replace example values.
    Include one ID per pair. Each pair syncs and forks independently. The original
@@ -32,7 +34,7 @@ It does not grant the other Gateway a login. No dashboard token is exchanged.
    Keep both configuration files private. Both endpoints must be in the configured
    RFC 1918 IPv4 subnet with a prefix length of at least 24. Reserve the peer address.
 5. Restart services after installing new code, once turns are idle. Check the
-   title on each side. Removing the polling config pauses checks. Unlinking or
+   title on each side. Removing the desktop peer config disables checks. Unlinking or
    detected divergence permanently retires that binding.
 
 ## What moves
@@ -44,6 +46,18 @@ Text may itself contain sensitive data. Files, attachment bytes, tool logs, toke
 thread IDs, workspaces, titles and model settings remain local. A receiver never
 starts a turn automatically. After incoming messages, the next request starts
 a fresh local Codex thread with a bounded tail of the transcript.
+
+When a user sends on a linked conversation, the Gateway first checks that the saved
+histories match and cancels any scheduled continuation on the other Gateway for that
+conversation. The other Gateway confirms the cancellation before the new turn
+starts. A run already claimed by the scheduler or a peer that cannot be reached
+prevents the handoff. To pick up a paused turn, open the linked chat on the other
+Gateway and send Continue. The new Codex turn gets a bounded checkpoint with
+the original request, later guidance, user-visible progress and changed file
+paths. Each Gateway keeps its native Codex session and workspace. The checkpoint
+contains no private reasoning, tool outputs, diffs or attachment bytes. Reattach
+any files the new Gateway needs. The checkpoint is saved with the new turn so
+another handoff or automatic retry can reuse it.
 
 The receiver checks the prefix again under a SQLite write lock. Incoming appends
 wait for running or scheduled turns. A network failure leaves the binding intact.
