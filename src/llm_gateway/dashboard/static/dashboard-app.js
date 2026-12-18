@@ -207,10 +207,6 @@ if (dashboardSurface === "remote") {
     $("#chat-attach-file").hidden = true;
     $("#upload-status").textContent = "Remote uploads are disabled.";
   }
-  if (!hasDashboardPermission("transfer-read")) {
-    $("#chat-transfer-select").hidden = true;
-    $("#chat-use-transfer").hidden = true;
-  }
   if (!hasDashboardPermission("model-control")) {
     $("#chat-restore").hidden = true;
     $("#chat-switch").hidden = true;

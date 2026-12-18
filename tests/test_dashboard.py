@@ -87,7 +87,8 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert "renderChatMarkdown" in source and "Attach images" in source and "Enter sends" in source
     assert 'class="act chat-icon-button" id="chat-attach"' in source
     assert 'class="act chat-icon-button" id="chat-attach-file"' in source
-    assert '.chat-icon-button svg' in source and 'select.hidden = !uploadedFiles.length' in source
+    assert '.chat-icon-button svg' in source and 'grid-area: 1 / 1' in source
+    assert 'id="chat-transfer-select"' not in source and 'id="chat-use-transfer"' not in source
     assert "#chat-codex-model-picker .chat-picker-menu" in source
     assert "#chat-codex-effort-picker .chat-picker-menu { left: auto; right: 0; }" in source
     assert "historical_turns" in source and "renderHistoricalTurn" in source
