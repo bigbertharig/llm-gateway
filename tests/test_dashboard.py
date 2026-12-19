@@ -264,6 +264,15 @@ def test_chat_file_links_open_in_the_bounded_workspace_viewer():
     script = """
 const assert = require("node:assert/strict");
 """ + normalize + """
+const projects = ["C:/Work", "C:/Work/global map-main"];
+assert.deepEqual(linkedProjectFile("c:/Work/global%20map-main/tools/mapping/README.md", projects),
+  {workspace: projects[1], path: "tools/mapping/README.md"});
+assert.deepEqual(linkedProjectFile("D:/data/plot.png", projects,
+  [{root: projects[1], name: "data-link", target: "D:/data"}]),
+  {workspace: projects[1], path: "data-link/plot.png"});
+assert.equal(linkedProjectFile("C:/Work-private/README.md", projects), null);
+assert.equal(linkedProjectFile("C:/Work/../secret", projects), null);
+assert.equal(linkedProjectFile("relative.txt", projects), null);
 assert.equal(relativeChatWorkspacePath("results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
 assert.equal(relativeChatWorkspacePath("/home/bryan/benchmarking/results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
 assert.equal(relativeChatWorkspacePath("file:///C:/Users/Bryan/Work/notes.txt", "C:\\\\Users\\\\Bryan\\\\Work"), "notes.txt");

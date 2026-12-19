@@ -3018,13 +3018,13 @@ function activateCodingDocument(doc) {
     button.setAttribute("aria-current", String(button.title === doc.path)));
   $("#coding-window-title").textContent = (doc.label || doc.path) + " — LLM Gateway";
   $("#coding-copy-path").hidden = !doc.workspace;
-  $("#coding-file-path").textContent = doc.path + (doc.truncated ? " · preview truncated" : "");
+  $("#coding-file-path").textContent = (doc.linked ? explorerAbsolutePath(doc.workspace, doc.path) + " (read only)" : doc.path) + (doc.truncated ? " · preview truncated" : "");
   $("#coding-file-content").hidden = true; $("#coding-editor").hidden = true;
   $("#coding-image-preview").hidden = true;
   if (doc.kind === "image") {
     const image = $("#coding-image"); image.alt = doc.path;
     image.src = dashboardApiUrl(explorerPath("image", doc.workspace, {path: doc.path}));
-    image.onerror = () => toast("Could not display " + doc.path, "bad");
+    image.onerror = () => chatLinkDialog(explorerAbsolutePath(doc.workspace, doc.path), "Could not display this image.");
     $("#coding-image-preview").hidden = false;
     $("#coding-edit").hidden = true; $("#coding-save").hidden = true; $("#coding-discard").hidden = true;
   } else if (doc.editing) {
@@ -3095,15 +3095,83 @@ function relativeChatWorkspacePath(raw, root = activeChatWorkspace) {
     return null;
   return parts.join("/");
 }
+function linkedProjectFile(raw, roots, mounts = []) {
+  if (!/^(?:file:\/\/|[a-z]:[\\/]|\/)/i.test(raw)) return null;
+  const locations = roots.map((root) => ({root, target: root})).concat(mounts);
+  for (const {root, target, name} of locations.sort((a, b) => b.target.length - a.target.length)) {
+    const relative = relativeChatWorkspacePath(raw, target);
+    if (relative) return {workspace: root, path: name ? name + "/" + relative : relative};
+  }
+  return null;
+}
+function chatLinkDialog(path, message, preview) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "chat-link-dialog";
+  const heading = document.createElement("strong"); heading.textContent = message;
+  const location = document.createElement("p"); location.textContent = path;
+  const copy = document.createElement("button"); copy.className = "act"; copy.textContent = "Copy path";
+  copy.onclick = () => copyExplorerPath(path, "");
+  const close = document.createElement("button"); close.className = "act"; close.textContent = "Close";
+  close.onclick = () => dialog.close();
+  dialog.append(heading, location, copy, close);
+  let url;
+  if (preview) dialog.append(preview);
+  else {
+    const help = document.createElement("p");
+    help.textContent = "Paste the path into File Explorer on the Gateway computer, or choose a local text file or image to preview without uploading.";
+    const picker = document.createElement("input"); picker.type = "file";
+    const output = document.createElement("pre");
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      if (url) URL.revokeObjectURL(url);
+      const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
+      if (file.size > (image ? 10000000 : 1000000)) { output.textContent = "File exceeds preview limit."; return; }
+      if (image) {
+        const img = document.createElement("img"); img.alt = file.name;
+        img.src = url = URL.createObjectURL(file); output.replaceChildren(img);
+      } else {
+        try {
+          const text = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
+          output.textContent = text.includes("\0") ? "Unsupported binary file." : text;
+        } catch (_) { output.textContent = "Could not read this file as UTF-8 text."; }
+      }
+    };
+    dialog.append(help, picker, output);
+  }
+  dialog.onclose = () => { if (url) URL.revokeObjectURL(url); dialog.remove(); };
+  document.body.append(dialog); dialog.showModal();
+}
+async function openLinkedProjectFile(raw) {
+  const origin = chatId;
+  const {workspaces, mounts} = await api("chat/workspaces");
+  if (origin !== chatId) return;
+  const match = linkedProjectFile(raw, workspaces, mounts);
+  if (!match) return chatLinkDialog(raw, "This path is outside registered projects or unavailable.");
+  const {workspace, path} = match;
+  const key = "linked:" + JSON.stringify([workspace, path]);
+  const image = codingImagePattern.test(path);
+  const doc = codingDocuments.get(key) || {
+    ...(image ? {} : await api(explorerPath("file", workspace, {path}))),
+    path, workspace, kind: image ? "image" : "text", read_only: true, linked: true
+  };
+  if (origin !== chatId) return;
+  if (tab !== "coding") {
+    const preview = document.createElement(image ? "img" : "pre");
+    if (image) preview.src = dashboardApiUrl(explorerPath("image", workspace, {path}));
+    else preview.textContent = doc.content;
+    return chatLinkDialog(raw, "Read-only preview", preview);
+  }
+  if (!codingDocuments.has(key)) { codingDocuments.set(key, doc); codingDocumentOrder.push(key); }
+  if (narrowCodingLayout.matches) setMobileCodingView("files");
+  activateCodingDocument(codingDocuments.get(key));
+}
 async function openChatWorkspacePath(raw) {
-  if (currentChatSnapshot?.mode !== "coding" || !chatId) {
-    toast("Workspace files can be opened from a Coding conversation.", "bad"); return;
-  }
-  const path = relativeChatWorkspacePath(raw);
-  if (!path) {
-    toast("That link is outside this conversation's workspace.", "bad"); return;
-  }
+  const target = raw.replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+)?|:\d+(?::\d+)?)$/i, "");
+  const path = relativeChatWorkspacePath(target);
   try {
+    if (!path || currentChatSnapshot?.mode !== "coding" || !chatId)
+      return await openLinkedProjectFile(target);
     if (currentChatSnapshot.cwd && !selectExplorerRoot(currentChatSnapshot.cwd)) return;
     if (narrowCodingLayout.matches) setMobileCodingView("files");
     const existing = codingDocuments.get("file:" + path);
@@ -3112,7 +3180,7 @@ async function openChatWorkspacePath(raw) {
       if (rightFile === existing) showRightFile(null);
     }
     await loadCodingFile(path);
-  } catch (error) { toast("Could not open " + path + ": " + error.message, "bad"); }
+  } catch (error) { chatLinkDialog(raw, "Could not open file. " + error.message); }
 }
 $("#coding-edit").onclick = () => {
   if (!codingFile || codingFile.workspace !== activeChatWorkspace || codingFile.read_only || codingFile.kind !== "text" || codingFile.truncated) return;

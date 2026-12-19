@@ -2043,7 +2043,16 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     @r.get("/workspaces")
     async def explorer_workspaces():
-        return {"workspaces": [str(path) for path in codex.workspaces if path.is_dir()]}
+        roots = [path for path in codex.workspaces if path.is_dir()]
+        mounts = []
+        for root in roots:
+            try:
+                registered = await asyncio.to_thread(explorer_mounts, root)
+            except (OSError, ValueError):
+                continue
+            mounts.extend({"root": str(root), "name": name, "target": str(target)}
+                          for name, target in registered.items())
+        return {"workspaces": [str(root) for root in roots], "mounts": mounts}
 
     @r.get("/workspaces/{operation}")
     async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):

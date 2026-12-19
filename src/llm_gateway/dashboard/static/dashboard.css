@@ -723,3 +723,12 @@ a { color: var(--cool); }
   padding: .5rem .65rem; border-inline-start: 2px solid var(--cool); font-size: .85rem; }
 .chat-peer-turn p { margin: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-peer-turn summary { cursor: pointer; color: var(--muted); }
+
+.chat-link-dialog {
+  width: min(48rem, 88vw); max-height: 80dvh; overflow: auto; overflow-wrap: anywhere;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+}
+.chat-link-dialog::backdrop { background: rgba(0,0,0,.56); }
+.chat-link-dialog button { margin-right: .6rem; }
+.chat-link-dialog input, .chat-link-dialog img { display: block; max-width: 100%; margin-top: 1rem; }
+.chat-link-dialog pre { white-space: pre-wrap; font-family: var(--mono); margin-top: 1rem; }
