@@ -76,12 +76,24 @@ def validate_view(view: dict) -> dict:
         raise ValueError("invalid Gateway capability snapshot")
     for model, entry in view["models"].items():
         if (not _identifier(model) or not isinstance(entry, dict)
-                or set(entry) - {"runtime_metrics"} != {"status", "profiles", "scenarios"}
+                or set(entry) - {"runtime_metrics", "scores"} != {"status", "profiles", "scenarios"}
                 or not isinstance(entry.get("runtime_metrics", []), list)
                 or not _identifier(entry["status"]) or not isinstance(entry["profiles"], list)
                 or not all(_identifier(profile) for profile in entry["profiles"])
                 or not isinstance(entry["scenarios"], list)):
             raise ValueError("invalid model description")
+        scores = entry.get("scores", {})
+        if not isinstance(scores, dict):
+            raise ValueError("invalid quality scores")
+        for test, score in scores.items():
+            if (test not in {"bbh", "gsm8k", "drop", "ifeval", "mmlu-pro", "humaneval+", "mbpp+"}
+                    or not isinstance(score, dict) or set(score) != {"score", "n", "run_class", "group"}
+                    or type(score["score"]) not in (float, int) or not 0 <= score["score"] <= 1
+                    or score["run_class"] not in ("full", "validated", "smoke", "provisional", "legacy")
+                    or not isinstance(score["group"], str) or not 0 < len(score["group"]) <= 192
+                    or not ((score["n"] is None and score["run_class"] == "legacy")
+                            or (type(score["n"]) is int and score["n"] > 0))):
+                raise ValueError("invalid public benchmark result")
         for row in entry.get("runtime_metrics", []):
             _validate_speed(row, entry["profiles"])
         for row in entry["scenarios"]:
@@ -102,6 +114,12 @@ def project(source: Path) -> dict:
             raise ValueError("missing registry profiles")
         models[model] = {"status": entry["status"], "profiles": sorted(entry["profiles"]), "scenarios": []}
     for item in artifact.get("summary", {}).get("models", []):
+        if item.get("scores"):
+            models[item["model"]]["scores"] = {
+                test: dict(score=row["score"], n=row["n"], run_class=row["run_class"],
+                           group=row["methodology"]["comparison_group"])
+                for test, row in item["scores"].items()
+            }
         for speed in item.get("runtime_metrics", []):
             models[item["model"]].setdefault("runtime_metrics", []).append(
                 {k: speed[k] for k in SPEED_FIELDS})

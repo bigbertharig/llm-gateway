@@ -120,3 +120,23 @@ def test_offline_metrics_keep_split_results_separate(tmp_path):
     save()
     with pytest.raises(ValueError, match="runtime measurement"):
         project(path)
+
+
+def test_public_quality_is_data_only(tmp_path):
+    source = tmp_path / "source"
+    write(source)
+    data = json.loads(source.read_text())
+    row = dict(score=0, n=50, run_class="smoke", methodology={"comparison_group":"public-v1"},
+               reproduction={"command":["never-import"]})
+    data["summary"] = {"models":[{"model":"m:1","scores":{"bbh":row}}]}
+    for value in (0, 2, True):
+        row["score"] = value
+        data.pop("source_sha256")
+        data["source_sha256"] = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        source.write_text(json.dumps(data))
+        if type(value) is int and value == 0:
+            assert project(source)["models"]["m:1"]["scores"]["bbh"] == dict(
+                score=0, n=50, run_class="smoke", group="public-v1")
+        else:
+            with pytest.raises(ValueError):
+                project(source)
