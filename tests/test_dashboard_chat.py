@@ -1793,3 +1793,42 @@ def test_explorer_reads_registered_root_without_a_conversation(tmp_path, monkeyp
     path = "/mobile/api/chat/workspaces/search"
     assert operation("GET", path) == ("workspace-read", base + "/search")
     assert operation("POST", path) is None
+
+
+def test_peer_preview_is_opt_in_read_only_and_uncached(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from llm_gateway.dashboard import peer_preview, anchors
+    from llm_gateway.app import create_app
+    from llm_gateway.settings import Settings
+
+    root = "/home/peer/results"
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.setenv("CODEX_CHAT_WORKSPACES", str(tmp_path))
+    monkeypatch.setattr(anchors, "lan_ssh", lambda *_: ["ssh", "paired-host"])
+    calls = []
+
+    def run(command, *, input, **kwargs):
+        calls.append(json.loads(input))
+        assert "test name" not in command[-1]
+        return subprocess.CompletedProcess(command, 0, b"hello")
+
+    base = "/dashboard/api/chat/workspaces"
+    params = {"root": root, "path": "test name.md"}
+    with TestClient(create_app(Settings.from_env(), orchestration=None)) as client:
+        assert client.get(base).json()["peer_roots"] == []
+        assert client.get(base + "/file", params=params).status_code == 400
+        (tmp_path / "anchor-peer.json").write_text(json.dumps({
+            "host": "peer", "network": "local", "address": "host", "preview_roots": [root]}))
+        assert client.get(base).json()["peer_roots"] == [root]
+        monkeypatch.setattr(peer_preview.subprocess, "run", run)
+        for path in ("../outside", ".env", "/absolute", "a//b", "a\\b", "a\x00b"):
+            assert client.get(base + "/file", params=dict(params, path=path)).status_code == 400
+        assert client.get(base + "/tree", params=params).status_code == 400
+        assert not calls
+        response = client.get(base + "/file", params=params)
+        assert response.json()["read_only"] and response.json()["content"] == "hello"
+        assert "no-store" in response.headers["cache-control"]
+        assert calls == [[["home", "peer", "results", "test name.md"], 1000000]]
+        assert client.get(base + "/image", params=params).status_code == 400

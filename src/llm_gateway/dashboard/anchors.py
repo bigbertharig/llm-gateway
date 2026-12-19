@@ -287,7 +287,7 @@ def check_lan(network, source, target):
         raise ValueError("Both endpoints must use the configured private LAN")
 
 
-def ssh_command(alias, address, network, action):
+def lan_ssh(alias, address, network):
     address = str(ipaddress.IPv4Address(address))
     # A UDP route lookup sends no traffic. Bind SSH to this interface even on a dual-homed host.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
@@ -301,7 +301,11 @@ def ssh_command(alias, address, network, action):
             "-oControlPath=none", "-oPermitLocalCommand=no", "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oServerAliveInterval=30",
             "-oClearAllForwardings=yes",
-            "-oForwardAgent=no", alias, REMOTE + action]
+            "-oForwardAgent=no", alias]
+
+
+def ssh_command(alias, address, network, action):
+    return lan_ssh(alias, address, network) + [REMOTE + action]
 
 
 def poll(path, alias, link, address, network, action="refresh", requested_by_peer=False):

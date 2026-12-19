@@ -67,3 +67,19 @@ wait for running or scheduled turns. A network failure leaves the binding intact
 A mismatch in the shared prefix retires the link on both ends, without merging
 or overwriting either history. There is no distributed lock. Sending on both
 machines before a check can intentionally produce a fork.
+
+## Read-only peer previews
+
+On the SSH initiating Gateway, add a `preview_roots` array to the existing
+`anchor-peer.json` to share selected result directories from its Linux peer.
+For example, use `"preview_roots": ["/home/bryan/benchmarking/results"]`.
+Omit the field to disable this feature. The peer needs Python 3 and no new service.
+
+Every dashboard operator with workspace read access can preview known paths in
+these roots, including from chats without anchors. Choose directories without
+secrets. The roots are excluded from the local workspace selector. Only file
+and image reads are supported. Hidden components, traversal and symlinks are
+blocked. Opening a link reads it again over the configured LAN SSH connection.
+The response uses no-store and the tab holds the preview in memory. No file
+copy is added to chat history or the transfer inbox. The client can be remote
+provided the initiating Gateway can still reach its peer on the configured LAN.

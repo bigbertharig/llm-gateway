@@ -3144,14 +3144,15 @@ function chatLinkDialog(path, message, preview) {
 }
 async function openLinkedProjectFile(raw) {
   const origin = chatId;
-  const {workspaces, mounts} = await api("chat/workspaces");
+  const {workspaces, mounts, peer_roots = []} = await api("chat/workspaces");
   if (origin !== chatId) return;
-  const match = linkedProjectFile(raw, workspaces, mounts);
+  const match = linkedProjectFile(raw, [...workspaces, ...peer_roots], mounts);
   if (!match) return chatLinkDialog(raw, "This path is outside registered projects or unavailable.");
   const {workspace, path} = match;
   const key = "linked:" + JSON.stringify([workspace, path]);
   const image = codingImagePattern.test(path);
-  const doc = codingDocuments.get(key) || {
+  const peer = peer_roots.includes(workspace);
+  const doc = (!peer && codingDocuments.get(key)) || {
     ...(image ? {} : await api(explorerPath("file", workspace, {path}))),
     path, workspace, kind: image ? "image" : "text", read_only: true, linked: true
   };
@@ -3163,6 +3164,7 @@ async function openLinkedProjectFile(raw) {
     return chatLinkDialog(raw, "Read-only preview", preview);
   }
   if (!codingDocuments.has(key)) { codingDocuments.set(key, doc); codingDocumentOrder.push(key); }
+  if (peer) Object.assign(codingDocuments.get(key), doc, {label: "Peer - " + path.split("/").at(-1)});
   if (narrowCodingLayout.matches) setMobileCodingView("files");
   activateCodingDocument(codingDocuments.get(key));
 }

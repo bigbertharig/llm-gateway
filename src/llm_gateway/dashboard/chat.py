@@ -41,7 +41,7 @@ from .coding_workspace import (_windows_open, explorer_location, explorer_mounts
                                read_file, read_image, search_files, save_file)
 from .transfers import chat_image_preview, selected_items
 from .upload_filter import MAX_UPLOAD_BYTES
-from . import anchors, dashboard_mcp_servers, tool_runtime
+from . import anchors, dashboard_mcp_servers, peer_preview, tool_runtime
 
 MAX_MESSAGE = 64_000
 MAX_IMAGES = 3
@@ -2041,6 +2041,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             'auto_continue': current['auto_continue'],
         }
 
+    chat_data_root = root
+
     @r.get("/workspaces")
     async def explorer_workspaces():
         roots = [path for path in codex.workspaces if path.is_dir()]
@@ -2052,11 +2054,20 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 continue
             mounts.extend({"root": str(root), "name": name, "target": str(target)}
                           for name, target in registered.items())
-        return {"workspaces": [str(root) for root in roots], "mounts": mounts}
+        return {"workspaces": [str(root) for root in roots], "mounts": mounts,
+                "peer_roots": peer_preview.roots(anchors.load_peer(chat_data_root))}
 
     @r.get("/workspaces/{operation}")
     async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):
         try:
+            peer = anchors.load_peer(chat_data_root)
+            if root in peer_preview.roots(peer):
+                result = await asyncio.to_thread(peer_preview.read, peer, root, path, operation)
+                headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+                if operation == "image":
+                    data, media_type = result
+                    return Response(data, media_type=media_type, headers=headers)
+                return Response(json.dumps(result), media_type="application/json", headers=headers)
             workspace = codex.workspace(root)
             mounts = await asyncio.to_thread(explorer_mounts, workspace)
             selected, relative, mount = explorer_location(workspace, path, mounts)
