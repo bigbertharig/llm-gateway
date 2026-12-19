@@ -77,7 +77,7 @@ textarea { width: 100%; min-height: 80px; }
   --code-hover: var(--surface-hover); --code-line: var(--line); --code-muted: hsl(calc(204.6deg + var(--dashboard-hue-shift)) 46.6% 74.3%); --code-accent: var(--cool);
   display: grid; grid-template-rows: minmax(0, 1fr) 22px; height: calc(100vh - 94px);
   min-height: 560px; margin: -16px -20px -40px; background: var(--code-bg); color: #cccccc; }
-.mobile-coding-nav, .coding-mobile-back { display: none; }
+.mobile-coding-nav, .coding-mobile-back, #coding-drawer-shade, #coding-drawer-close { display: none; }
 @property --coding-left { syntax: "<length>"; inherits: false; initial-value: 260px; }
 @property --coding-middle { syntax: "<length>"; inherits: false; initial-value: 440px; }
 .coding-layout { display: grid; min-width: 0;
@@ -505,19 +505,29 @@ a { color: var(--cool); }
   .mobile-coding-nav button[aria-selected="true"] { color: #fff; border-bottom-color: var(--code-accent);
     background: var(--code-hover); }
   .coding-statusbar { display: none; }
-  .coding-layout { height: 100%; min-height: 0; overflow: hidden; }
-  .coding-workbench.mobile-coding-chat .coding-layout > :not(#coding-chat-host),
-  .coding-workbench.mobile-coding-setup .coding-layout > :not(.coding-sidebar-panel) { display: none; }
-  .coding-workbench.mobile-coding-setup .coding-sidebar-panel {
-    display: block; visibility: visible; height: 100%; max-height: none; min-height: 0; overflow-y: auto; }
-  .coding-workbench.mobile-coding-files #coding-chat-host { display: none; }
-  .coding-workbench.mobile-coding-files .coding-activitybar { display: none; }
-  .coding-workbench.mobile-coding-files:not(.mobile-coding-file-open) .coding-editor-panel { display: none; }
-  .coding-workbench.mobile-coding-files:not(.mobile-coding-file-open) .coding-sidebar-panel {
-    display: block; visibility: visible; height: 100%; max-height: none; min-height: 0; overflow-y: auto; }
-  .coding-workbench.mobile-coding-file-open .coding-sidebar-panel { display: none; }
-  .coding-workbench.mobile-coding-file-open .coding-editor-panel { display: flex; height: 100%; max-height: none;
-    min-height: 0; }
+  .coding-layout { position: relative; isolation: isolate; height: 100%; min-height: 0; overflow: hidden; }
+  .coding-layout .coding-activitybar, .coding-layout .coding-sidebar-panel,
+  .coding-workbench:not(.mobile-coding-file-open) .coding-editor-panel,
+  .coding-workbench.mobile-coding-file-open #coding-chat-host { display: none; }
+  .coding-workbench.mobile-coding-file-open .coding-editor-panel {
+    display: flex; height: 100%; max-height: none; min-height: 0; }
+  .coding-workbench.mobile-coding-setup .coding-sidebar-panel,
+  .coding-workbench.mobile-coding-files .coding-sidebar-panel {
+    display: block; visibility: visible; position: absolute; inset: 0 auto 0 0; z-index: 22;
+    width: min(86%, 350px); min-height: 0; max-height: none; overflow: auto;
+    overscroll-behavior: contain; box-shadow: 6px 0 22px #0006; }
+  .coding-workbench:is(.mobile-coding-setup,.mobile-coding-files) #coding-drawer-shade {
+    display: block; position: absolute; inset: 0; z-index: 21; border: 0; padding: 0; background: #0007; }
+  #coding-sidebar .coding-side-heading { position: sticky; top: 0; z-index: 2; height: 46px;
+    padding-right: 3px; background: var(--code-panel); border-bottom: 1px solid var(--code-line); }
+  #coding-sidebar-heading { font-size: 13px; color: var(--text); }
+  #coding-drawer-close, #coding-refresh { display: block; width: 42px; height: 42px; font-size: 20px; }
+  .mobile-coding-setup #coding-refresh { display: none; }
+  #coding-sidebar .coding-tree button { min-height: 40px; }
+  #coding-models-panel .chat-sidebar { display: flex; flex-direction: column; }
+  #coding-models-panel .chat-loaded { order: 1; }
+  #coding-models-panel .chat-sidebar > h2 { margin: 16px 0 4px; }
+  #coding-models-panel .chat-conversation { min-height: 46px; }
   .coding-mobile-back { display: inline-flex; flex: 0 0 auto; align-items: center; }
   #coding-chat-host { display: block; height: 100%; min-height: 0; }
   #coding-chat-host .chat-layout, #coding-chat-host .chat-main { height: 100%; min-height: 0; }

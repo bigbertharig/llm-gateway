@@ -116,7 +116,10 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert ".mobile-sidebar-open" in css.text and "env(safe-area-inset-bottom)" in css.text
         assert "--mobile-inline-bound: 100%" in css.text and "overflow-x: clip" in css.text
         assert ".mobile-coding-nav" in css.text and ".mobile-coding-file-open" in css.text
-        assert "mobile-coding-files #coding-chat-host" in css.text
+        assert "mobile-coding-file-open #coding-chat-host" in css.text
+        assert page.text.index('data-mobile-coding-view="setup"') < page.text.index('data-mobile-coding-view="chat"')
+        assert 'id="coding-drawer-close"' in page.text and 'id="coding-drawer-shade"' in page.text
+        assert 'dismissCodingDrawer()' in chat.text
         assert "body.coding-active" in css.text and "overscroll-behavior: contain" in css.text
         assert "setMobileChatSidebar(!chatId)" in app.text
         assert 'classList.toggle("coding-active", name === "coding")' in app.text

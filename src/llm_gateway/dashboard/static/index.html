@@ -373,9 +373,9 @@
     <div class="coding-workbench mobile-coding-chat" id="coding-workbench">
       <span id="coding-window-title" hidden>Coding workspace</span>
       <div class="mobile-coding-nav" role="tablist" aria-label="Mobile coding view">
-        <button type="button" data-mobile-coding-view="chat" role="tab" aria-selected="true">Chat</button>
-        <button type="button" data-mobile-coding-view="setup" role="tab" aria-selected="false">Setup</button>
-        <button type="button" data-mobile-coding-view="files" role="tab" aria-selected="false">Files</button>
+        <button type="button" data-mobile-coding-view="setup" role="tab" aria-selected="false" aria-controls="coding-sidebar" aria-expanded="false"><span aria-hidden="true">☰</span> Setup</button>
+        <button type="button" data-mobile-coding-view="chat" role="tab" aria-selected="true" aria-controls="coding-chat-host">Chat</button>
+        <button type="button" data-mobile-coding-view="files" role="tab" aria-selected="false" aria-controls="coding-sidebar" aria-expanded="false">Files</button>
       </div>
       <div class="coding-layout" id="coding-layout">
       <div class="coding-activitybar" role="navigation" aria-label="Coding views">
@@ -386,9 +386,11 @@
         <button type="button" data-coding-activity="models" aria-label="Models and conversations" title="Models and conversations" aria-pressed="false">◫</button>
         <span class="coding-activitybar-spacer"></span>
       </div>
-      <aside class="coding-panel coding-sidebar-panel">
-        <div class="coding-side-heading"><h2>Explorer</h2>
-          <div class="coding-toolbar"><button class="act" id="coding-refresh" type="button" title="Refresh explorer" aria-label="Refresh explorer">↻</button></div>
+      <button id="coding-drawer-shade" type="button" aria-label="Dismiss sidebar" tabindex="-1"></button>
+      <aside class="coding-panel coding-sidebar-panel" id="coding-sidebar" aria-labelledby="coding-sidebar-heading">
+        <div class="coding-side-heading"><h2 id="coding-sidebar-heading">Explorer</h2>
+          <div class="coding-toolbar"><button class="act" id="coding-refresh" type="button" title="Refresh explorer" aria-label="Refresh explorer">↻</button>
+            <button class="act" id="coding-drawer-close" type="button" aria-label="Close sidebar">×</button></div>
         </div>
         <div id="coding-workspace-panel" class="coding-side-view">
           <label id="chat-workspace-picker" hidden>Workspace

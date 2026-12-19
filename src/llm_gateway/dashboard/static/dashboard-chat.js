@@ -1399,10 +1399,7 @@ function renderChatTabs(conversations, mode) {
     button.append(provider, conversationName(c) +
       (placement ? " · GPU " + placement.gpu_ids.join(", ") : ""));
     button.title = conversationName(c) + " · Drag to reorder" + (mode === "coding" ? " or move between panes" : "");
-    button.onclick = () => {
-      if (mode === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
-      openSavedChat(id, false);
-    };
+    button.onclick = () => openSavedChat(id, false);
     wrap.append(button);
     const close = document.createElement("button"); close.type = "button"; close.className = "chat-tab-close";
     close.setAttribute("aria-label", "Close " + conversationName(c) + " tab"); close.textContent = "×";
@@ -1795,6 +1792,7 @@ function openSavedChat(id, reloadList = true) {
     selectSideChat(id);
     return;
   }
+  if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
   if (tab === "coding") showRightFile(null);
   if (narrowChatLayout.matches) setMobileChatSidebar(false);
   openChat(id, reloadList, false, tab, true).catch((error) => toast("Could not open saved chat: " + error.message, "bad"));
@@ -2617,6 +2615,11 @@ $("#side-stop").onclick = () => stopActiveTurn(true);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.isComposing || event.repeat || event.defaultPrevented ||
       !(tab === "chat" || tab === "coding")) return;
+  if (tab === "coding" && narrowCodingLayout.matches && mobileDrawerView()) {
+    event.preventDefault();
+    if (explorerPathMenu.hidden) dismissCodingDrawer();
+    return;
+  }
   const side = !!event.target.closest?.("#coding-side-chat, #coding-editor-tabs .chat-tab-wrap");
   if (!side && (mainPaneCovered() || event.target.closest?.(".coding-editor-panel"))) return;
   if ($(side ? "#side-stop" : "#chat-stop").hidden) return;
@@ -3218,26 +3221,45 @@ $("#coding-diff").onclick = async () => {
 
 const codingLayout = $("#coding-layout");
 const narrowCodingLayout = window.matchMedia("(max-width: 700px)");
+function mobileDrawerView() {
+  const classes = $("#coding-workbench").classList;
+  return classes.contains("mobile-coding-setup") ? "setup" : classes.contains("mobile-coding-files") ? "files" : "";
+}
+function dismissCodingDrawer() {
+  const trigger = mobileDrawerView();
+  const preview = codingFile && $("#coding-workbench").classList.contains("mobile-coding-file-open");
+  setMobileCodingView(preview ? "preview" : "chat");
+  if (trigger) document.querySelector('[data-mobile-coding-view="' + trigger + '"]').focus({preventScroll: true});
+}
 function setMobileCodingFileOpen(open) {
-  $("#coding-workbench").classList.toggle("mobile-coding-file-open", !!open);
+  setMobileCodingView(open ? "preview" : "files");
 }
 function setMobileCodingView(view) {
-  const files = view === "files", setup = view === "setup", workbench = $("#coding-workbench");
-  if (tab === "coding" && view !== "chat") saveChatScroll();
+  const workbench = $("#coding-workbench");
+  const files = view === "files", setup = view === "setup", drawer = files || setup;
+  const preview = view === "preview" || (drawer && !!codingFile && workbench.classList.contains("mobile-coding-file-open"));
+  if (tab === "coding" && !mobileDrawerView() && view !== "chat") saveChatScroll();
   workbench.classList.toggle("mobile-coding-chat", view === "chat");
   workbench.classList.toggle("mobile-coding-files", files);
   workbench.classList.toggle("mobile-coding-setup", setup);
-  if (files || setup) {
-    setMobileCodingFileOpen(false);
-    showCodingSidebar(setup ? "models" : "workspace");
+  workbench.classList.toggle("mobile-coding-file-open", preview);
+  $("#coding-chat-host").inert = $(".coding-editor-panel").inert = drawer;
+  if (drawer) {
+    showCodingSidebar(setup ? "models" : "workspace", true);
+    $("#coding-sidebar").scrollTop = 0;
   }
-  for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
-    button.setAttribute("aria-selected", String(button.dataset.mobileCodingView === view));
+  for (const button of document.querySelectorAll("[data-mobile-coding-view]")) {
+    const name = button.dataset.mobileCodingView;
+    button.setAttribute("aria-selected", String(name === (view === "preview" ? "files" : view)));
+    if (name !== "chat") button.setAttribute("aria-expanded", String(name === view));
+  }
   if (tab === "coding" && view === "chat" && chatId === displayedChatId) restoreChatScroll(chatId);
   if (files) loadCodingWorkspace().catch((error) => toast(error.message, "bad"));
 }
 for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
-  button.onclick = () => setMobileCodingView(button.dataset.mobileCodingView);
+  button.onclick = () => mobileDrawerView() === button.dataset.mobileCodingView
+    ? dismissCodingDrawer() : setMobileCodingView(button.dataset.mobileCodingView);
+$("#coding-drawer-close").onclick = $("#coding-drawer-shade").onclick = dismissCodingDrawer;
 $("#coding-mobile-back").onclick = () => setMobileCodingFileOpen(false);
 const mobileTabObserver = new ResizeObserver(() => {
   const strip = $("#chat-tabs");
@@ -3261,19 +3283,23 @@ narrowCodingLayout.addEventListener("change", (event) => {
   if (currentChatSnapshot?.id === chatId && $("#chat-switch").hidden)
     $("#chat-status").textContent = chatContextStatus(currentChatSnapshot);
   if (!event.matches) {
-    $("#coding-workbench").classList.remove("mobile-coding-file-open", "mobile-coding-files", "mobile-coding-setup");
-    $("#coding-workbench").classList.add("mobile-coding-chat");
+    setMobileCodingView("chat");
+    showCodingSidebar(desktopSidebarView, true);
   }
 });
-function showCodingSidebar(name) {
+let desktopSidebarView = "workspace";
+function showCodingSidebar(name, temporary = false) {
   $("#coding-workspace-panel").hidden = name === "models";
   $("#coding-models-panel").hidden = name !== "models";
   const heading = $(".coding-side-heading h2");
   if (heading) heading.textContent = name === "models" ? "Models & chats" : "Explorer";
-  setCodingSidebarCollapsed(false);
+  if (!temporary) {
+    desktopSidebarView = name;
+    setCodingSidebarCollapsed(false);
+    try { localStorage.setItem("dash-coding-sidebar", name); } catch (e) { /* private window */ }
+  }
   document.querySelectorAll("[data-coding-activity]").forEach((button) =>
     button.setAttribute("aria-pressed", String(button.dataset.codingActivity === name)));
-  try { localStorage.setItem("dash-coding-sidebar", name); } catch (e) { /* private window */ }
 }
 function setCodingSidebarCollapsed(collapsed) {
   codingLayout.classList.toggle("sidebar-collapsed", collapsed);
