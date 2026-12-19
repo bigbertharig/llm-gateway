@@ -281,17 +281,30 @@ function rememberChatSnapshot(conversation) {
     codexActivityCache.delete(oldest);
   }
 }
+async function readTranscript(path, id, timeout) {
+  // Retry only idempotent reads. Never merge an incomplete response into the cache.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const data = await api(path, undefined, timeout);
+      if (data?.id === id && Array.isArray(data.messages) && Array.isArray(data.events)) return data;
+    } catch (error) {
+      if (error.status) throw error;
+    }
+  }
+  throw new Error("Chat download was incomplete. Check your connection and reopen the chat.");
+}
 async function fetchChatSnapshot(id) {
   const path = "chat/conversations/" + encodeURIComponent(id);
   const cached = chatSnapshots.get(id);
   if (!cached?._history_token || (cached.message_count && expandedTranscripts.has(id)))
-    return recentTranscript(await api(path + transcriptQuery(id), undefined, 30000));
+    return recentTranscript(await readTranscript(path + (transcriptQuery(id) || "?recent=false") +
+      "&compact_images=true", id, 30000));
   const cursor = new URLSearchParams({
     after_message_id: cached.messages.at(-1)?.id || 0,
     after_event_id: cached.events.at(-1)?.id || 0,
-    history_token: cached._history_token, turn_token: cached._turn_token
+    history_token: cached._history_token, turn_token: cached._turn_token, compact_images: "true"
   });
-  const update = await api(path + "/delta?" + cursor, undefined, 20000);
+  const update = await readTranscript(path + "/delta?" + cursor, id, 20000);
   return {...cached, ...update,
     ...(cached.message_count ? {message_count: cached.message_count + update.messages.length} : {}),
     messages: cached.messages.concat(update.messages),
@@ -977,7 +990,7 @@ async function runCodexSlashCommand(prompt, side = false) {
     }
   } else if (command === "status") {
     if (!id || !isCodexChoice(model)) throw new Error("Open a Codex chat first.");
-    const c = await api("chat/conversations/" + encodeURIComponent(id) + "?recent=true");
+    const c = await api("chat/conversations/" + encodeURIComponent(id) + "?recent=true&compact_images=true");
     output("Chat: " + conversationName(c) + "\nWorkspace: " + c.cwd + "\nThread: " + (c.thread_id || "not started") +
       "\nModel: " + (c.codex_model || "Codex default") +
       "\nLast turn: " + (c.last_turn?.state || "none") + (c.last_turn?.error ? "\nError: " + c.last_turn.error : ""));
@@ -1007,9 +1020,24 @@ function renderChatImages(target, images, removable = false, refresh = renderPen
       target.append(chip); continue;
     }
     const figure = document.createElement("div"); figure.className = "chat-image";
-    const preview = document.createElement("img"); preview.src = image.data_url; preview.alt = image.name || "Attached image";
-    preview.loading = "lazy"; const caption = document.createElement("span"); caption.textContent = image.name || "image";
-    figure.append(preview, caption);
+    const preview = document.createElement("img");
+    preview.loading = "lazy";
+    preview.alt = image.name || "Attached image";
+    const caption = document.createElement("span"); caption.textContent = image.name || "image";
+    if (image.image_ref) {
+      const original = document.createElement("a");
+      original.href = dashboardApiUrl("chat/conversations/" + encodeURIComponent(image.conversation_id) +
+        "?image=" + encodeURIComponent(image.image_ref));
+      original.target = "_blank"; original.rel = "noopener noreferrer";
+      original.title = "Open full image";
+      preview.onerror = () => { original.textContent = "Open full image"; };
+      preview.src = original.href + "&preview=true";
+      original.append(preview);
+      figure.append(original, caption);
+    } else {
+      preview.src = image.data_url;
+      figure.append(preview, caption);
+    }
     if (removable) { const remove = document.createElement("button"); remove.type = "button";
       remove.setAttribute("aria-label", "Remove " + caption.textContent); remove.textContent = "×";
       remove.onclick = () => { images.splice(index, 1); refresh(); }; figure.append(remove); }

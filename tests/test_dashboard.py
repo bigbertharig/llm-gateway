@@ -455,6 +455,34 @@ async function api(path, file) { assert.equal(path, "transfers"); uploads++; ret
     subprocess.run(["node", "-e", script], check=True)
 
 
+def test_incomplete_chat_download_retries_without_poisoning_cache():
+    from pathlib import Path
+    import subprocess
+    js = (Path(__file__).resolve().parents[1] /
+          "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text(encoding="utf-8")
+    helpers = js[js.index("const expandedTranscripts"):js.index("const narrowChatLayout")]
+    script = """
+const assert = require("node:assert/strict");
+const chatSnapshots = new Map(), codexActivityCache = new Map();
+let calls = 0;
+async function api(path) {
+  assert.match(path, /compact_images=true/);
+  calls++;
+  return calls === 2 ? {id:"a", messages:[{id:1}], events:[], _history_token:"h"} : {};
+}
+""" + helpers + """
+(async()=>{
+ const c = await fetchChatSnapshot("a");
+ assert.equal(calls,2);
+ rememberChatSnapshot(c);
+ await assert.rejects(fetchChatSnapshot("a"), /download was incomplete/);
+ assert.equal(calls,4);
+ assert.equal(chatSnapshots.get("a").messages.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-e", script], check=True)
+
+
 def test_dashboard_lazy_selection_cache_and_expand():
     from pathlib import Path
     import subprocess

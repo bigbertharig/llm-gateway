@@ -1645,6 +1645,49 @@ def test_codex_status_reports_subscription_windows_without_account_details(monke
     assert calls == ["account/read", "account/rateLimits/read"]
 
 
+def test_compact_chat_images_are_scoped_and_full_transcript_is_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    store = ChatStore(tmp_path / "chat")
+    cid = store.create("Codex", "codex")["id"]
+    other = store.create("Codex", "codex")["id"]
+    import io
+    from PIL import Image
+    source = io.BytesIO()
+    Image.new("RGB", (1200, 600), "green").save(source, format="PNG")
+    payload = source.getvalue()
+    image = {"name": "map.png", "type": "image/png",
+             "data_url": "data:image/png;base64," + base64.b64encode(payload).decode()}
+    turn = store.begin_turn(cid, 0, "Codex", "inspect", [image])
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    app.include_router(router(None, None, None))
+    base = "/dashboard/api/chat/conversations/"
+    with TestClient(app) as client:
+        active = client.get(base + cid + "?recent=true&compact_images=true").json()
+        ref = active["last_turn"]["attachments"][0]["image_ref"]
+        assert client.get(base + cid, params={"image": ref}).content == payload
+        store.append_exchange(cid, 0, "Codex", "inspect", "done", turn_id=turn, attachments=[image])
+        full = client.get(base + cid).json()
+        assert full["messages"][0]["attachments"] == [image]
+        for suffix in ("?recent=true&compact_images=true", "/delta?compact_images=true"):
+            result = client.get(base + cid + suffix)
+            assert b"data:image" not in result.content
+            compact = result.json()
+            assert compact["_turn_token"] == full["_turn_token"]
+            ref = compact["messages"][0]["attachments"][0]["image_ref"]
+            response = client.get(base + cid, params={"image": ref})
+            assert response.headers["content-type"] == "image/png"
+            assert response.content == payload
+            thumb = client.get(base + cid, params={"image": ref, "preview": True})
+            assert thumb.headers["content-type"] == "image/webp"
+            assert Image.open(io.BytesIO(thumb.content)).size == (440, 220)
+            assert client.get(base + other, params={"image": ref, "preview": True}).status_code == 404
+            assert client.get(base + other, params={"image": ref}).status_code == 404
+            assert client.get(base + cid, params={"image": "../file"}).status_code == 404
+        assert client.get(base + cid).json() == full
+
+
 def test_sidebar_and_recent_transcript_leave_full_history_intact(tmp_path, monkeypatch):
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
     store = ChatStore(tmp_path / "chat")

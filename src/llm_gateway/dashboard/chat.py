@@ -39,7 +39,7 @@ from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .coding_workspace import (_windows_open, explorer_location, explorer_mounts, list_files,
                                read_file, read_image, search_files, save_file)
-from .transfers import selected_items
+from .transfers import chat_image_preview, selected_items
 from .upload_filter import MAX_UPLOAD_BYTES
 from . import anchors, dashboard_mcp_servers, tool_runtime
 
@@ -1003,6 +1003,25 @@ class ChatStore:
                        "WHERE id=? AND provider IN ('codex','codex_api')", (model, effort, reviewer, access, _now(), cid))
         return self.get(cid)
 
+    def transcript_image(self, cid: str, ref: str) -> tuple[bytes, str]:
+        """Read only an image belonging to this conversation, never an inbox path."""
+        match = re.fullmatch(r"(message|turn)-([0-9a-f]{1,32})-([0-9]{1,3})", ref)
+        if not match:
+            raise ManagerError(404, "image not found")
+        kind, key, index = match.groups()
+        query = ("SELECT attachments FROM messages WHERE conversation_id=? AND id=?" if kind == "message"
+                 else "SELECT attachments FROM turns WHERE conversation_id=? AND id=?")
+        with self._db() as db:
+            row = db.execute(query, (cid, key)).fetchone()
+        items = json.loads(row["attachments"] or "[]") if row else []
+        if int(index) >= len(items):
+            raise ManagerError(404, "image not found")
+        image = items[int(index)]
+        encoded = IMAGE_DATA_URL.fullmatch(image.get("data_url") or "")
+        if image.get("method") or not encoded:
+            raise ManagerError(404, "image not found")
+        return base64.b64decode(encoded.group(2), validate=True), encoded.group(1)
+
     def get(self, cid: str, after_message_id: int = 0, after_event_id: int = 0) -> dict:
         with self._db() as db:
             # Read the turn and its messages at the same revision, even during completion.
@@ -1946,9 +1965,35 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 current[key] = [row for row in current[key] if row['created_at'] >= cutoff]
         return current
 
+    def compact_transcript(current: dict) -> dict:
+        # Only modify the wire representation. Full exports and model inputs stay inline.
+        def reference_images(row, kind):
+            for index, item in enumerate(row.get("attachments") or []):
+                if not item.get("method") and (item.get("data_url") or "").startswith("data:image/"):
+                    del item["data_url"]
+                    item["conversation_id"] = current["id"]
+                    item["image_ref"] = f"{kind}-{row['id']}-{index}"
+
+        for message in current["messages"]:
+            reference_images(message, "message")
+        for turn in current["historical_turns"]:
+            reference_images(turn, "turn")
+        if current.get("last_turn"):
+            reference_images(current["last_turn"], "turn")
+        return current
+
     @r.get("/conversations/{cid}")
-    async def get(cid: str, recent: bool = False):
-        return snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
+    async def get(cid: str, recent: bool = False, compact_images: bool = False,
+                  image: str | None = None, preview: bool = False):
+        if image is not None:
+            data, mime = await asyncio.to_thread(get_store(cid).transcript_image, cid, image)
+            if preview:
+                data = await asyncio.to_thread(chat_image_preview, data, mime)
+                mime = "image/webp"
+            return Response(data, media_type=mime, headers={
+                "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        current = snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
+        return compact_transcript(current) if compact_images else current
 
     async def check_anchor(cid: str, action: str = "refresh") -> str | dict:
         try:
@@ -1975,7 +2020,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.get("/conversations/{cid}/delta")
     async def get_delta(cid: str, after_message_id: int = 0,
                         after_event_id: int = 0, history_token: str = '',
-                        turn_token: str = ''):
+                        turn_token: str = '', compact_images: bool = False):
         """Return appended rows and changed turn state for a cached mobile chat."""
         if min(after_message_id, after_event_id) < 0 or max(after_message_id, after_event_id) >= 2**63:
             raise ManagerError(400, 'invalid conversation cursor')
@@ -1983,6 +2028,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         history = current['historical_turns']
         next_history_token = transcript_token([row['id'] for row in history])
         next_turn_token = transcript_token(current['last_turn'])
+        if compact_images:
+            compact_transcript(current)
         return {
             **current,
             'historical_turns': history if next_history_token != history_token else [],

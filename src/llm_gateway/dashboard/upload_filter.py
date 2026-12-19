@@ -33,7 +33,7 @@ def clean_text(text: str) -> bytes:
     return result
 
 
-def clean_image(data: bytes, suffix: str) -> bytes:
+def clean_image(data: bytes, suffix: str, *, preview: bool = False) -> bytes:
     """Decode one bounded raster and discard metadata and trailing content."""
     from PIL import Image, ImageOps
 
@@ -48,7 +48,11 @@ def clean_image(data: bytes, suffix: str) -> bytes:
             clean = ImageOps.exif_transpose(image).convert(
                 "RGBA" if fmt != "JPEG" and ("A" in image.getbands() or "transparency" in image.info) else "RGB")
             clean.info.clear()
-            clean.save(output, format=fmt, quality=95)
+            if preview:
+                clean.thumbnail((440, 360), Image.Resampling.LANCZOS)
+                clean.save(output, format="WEBP", quality=80)
+            else:
+                clean.save(output, format=fmt, quality=95)
     except TooLarge:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
@@ -144,7 +148,7 @@ if __name__ == "__main__":
     data = sys.stdin.buffer.read(MAX_UPLOAD_BYTES + 1)
     try:
         if suffix in IMAGE_FORMATS:
-            result = clean_image(data, suffix)
+            result = clean_image(data, suffix, preview="--preview" in sys.argv[2:])
         else:
             result = clean_text({".docx": docx_text, ".pdf": pdf_text}[suffix](data))
     except NoText:

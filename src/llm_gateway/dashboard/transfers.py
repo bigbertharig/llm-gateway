@@ -14,6 +14,7 @@ import sys
 import threading
 import unicodedata
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -73,14 +74,35 @@ def _simple_name(value: object, remote: bool) -> str:
     return name
 
 
-def _filter_upload(data: bytes, suffix: str) -> bytes:
+# Cache only reduced previews. The lookup is always after conversation authorization.
+_PREVIEWS: OrderedDict[bytes, bytes] = OrderedDict()
+_PREVIEW_LOCK = threading.Lock()
+
+
+def chat_image_preview(data: bytes, mime: str) -> bytes:
+    key = hashlib.sha256(data).digest()
+    with _PREVIEW_LOCK:
+        if key in _PREVIEWS:
+            _PREVIEWS.move_to_end(key)
+            return _PREVIEWS[key]
+    suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[mime]
+    preview = _filter_upload(data, suffix, preview=True)
+    with _PREVIEW_LOCK:
+        _PREVIEWS[key] = preview
+        if len(_PREVIEWS) > 64:
+            _PREVIEWS.popitem(last=False)
+    return preview
+
+
+def _filter_upload(data: bytes, suffix: str, *, preview: bool = False) -> bytes:
     """Run complex remote decoders outside the Gateway process without its credentials."""
-    if not _FILTER_SLOTS.acquire(blocking=False):
+    if not _FILTER_SLOTS.acquire(timeout=10 if preview else 0):
         raise ManagerError(429, "Two files are already processing. Try again shortly.")
     try:
         env = {k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP", "LANG") if k in os.environ}
         result = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("upload_filter.py")), suffix],
+            [sys.executable, "-I", str(Path(__file__).with_name("upload_filter.py")), suffix,
+             *(["--preview"] if preview else [])],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
             env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as exc:
