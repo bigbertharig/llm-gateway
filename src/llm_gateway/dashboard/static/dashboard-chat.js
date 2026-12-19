@@ -3259,66 +3259,92 @@ document.querySelectorAll("[data-coding-activity]").forEach((button) => {
   };
 });
 
-function codingPaneWidth(side) {
-  const key = side === "left" ? "--coding-left" : "--coding-middle";
-  return Number.parseInt(getComputedStyle(codingLayout).getPropertyValue(key), 10) || (side === "left" ? 260 : 440);
+// CSS Grid fits these preferred widths to the available space. A temporary
+// window resize must never replace the user's saved divider positions.
+const splitLayout = matchMedia("(width > 900px)");
+const paneWidths = {left: 260, middle: 440};
+const paneMinimum = {left: 180, middle: 260, right: 320};
+const paneSplitters = {left: $("#coding-left-splitter"), middle: $("#coding-middle-splitter")};
+function applyCodingWidths(widths, save = false) {
+  for (const side of ["left", "middle"]) {
+    if (!Number.isFinite(widths[side])) continue;
+    const value = Math.max(paneMinimum[side], Math.round(widths[side]));
+    if (paneWidths[side] === value) continue;
+    paneWidths[side] = value;
+    codingLayout.style.setProperty("--coding-" + side, value + "px");
+  }
+  if (save) {
+    try { localStorage.setItem("dash-coding-widths", JSON.stringify(paneWidths)); } catch (_) {}
+  }
 }
-function setCodingPaneWidth(side, requested) {
-  const total = codingLayout.getBoundingClientRect().width || Math.max(1100, window.innerWidth - 40);
-  const left = codingPaneWidth("left");
-  const min = side === "left" ? 180 : 260;
-  const max = side === "left" ? Math.min(560, total - codingPaneWidth("middle") - 336)
-                              : Math.min(900, total - left - 336);
-  const value = Math.round(Math.max(min, Math.min(max, requested)));
-  codingLayout.style.setProperty(side === "left" ? "--coding-left" : "--coding-middle", value + "px");
-  const splitter = $(side === "left" ? "#coding-left-splitter" : "#coding-middle-splitter");
-  splitter.setAttribute("aria-valuenow", String(value));
-  splitter.setAttribute("aria-valuemax", String(Math.round(max)));
+try { applyCodingWidths(JSON.parse(localStorage.getItem("dash-coding-widths") || "{}")); }
+catch (_) { /* use default sizes */ }
+
+function codingPaneSizes() {
+  const collapsed = codingLayout.classList.contains("sidebar-collapsed");
+  const left = collapsed ? 0 : $(".coding-sidebar-panel").getBoundingClientRect().width;
+  const middle = $(".coding-editor-panel").getBoundingClientRect().width;
+  const right = $("#coding-chat-host").getBoundingClientRect().width;
+  return {left, middle, budget: Math.floor(left + middle + right - paneMinimum.right)};
 }
-function saveCodingPaneWidths() {
-  try { localStorage.setItem("dash-coding-widths", JSON.stringify({left: codingPaneWidth("left"),
-    middle: codingPaneWidth("middle")})); } catch (e) { /* private window */ }
+function resizeCodingPanes(sizes, side, delta) {
+  const {left, middle, budget} = sizes;
+  if (side === "middle") {
+    // Pin the visible sidebar so Grid cannot absorb the drag into a larger saved width.
+    const width = Math.max(paneMinimum.middle, Math.min(middle + delta, budget - left));
+    return left ? {left, middle: width} : {middle: width};
+  }
+  // Let Explorer borrow space from the middle when the right pane is at its minimum.
+  const width = Math.max(paneMinimum.left, Math.min(left + delta, budget - paneMinimum.middle));
+  return {left: width, middle: Math.min(middle, budget - width)};
 }
-try {
-  const saved = JSON.parse(localStorage.getItem("dash-coding-widths") || "{}");
-  if (Number.isFinite(saved.left)) setCodingPaneWidth("left", saved.left);
-  if (Number.isFinite(saved.middle)) setCodingPaneWidth("middle", saved.middle);
-} catch (e) { /* use default sizes */ }
-for (const [side, id] of [["left", "#coding-left-splitter"], ["middle", "#coding-middle-splitter"]]) {
-  const splitter = $(id);
-  let startX = 0, startWidth = 0;
+const paneObserver = new ResizeObserver(() => {
+  if (!splitLayout.matches || !codingLayout.clientWidth) return;
+  const sizes = codingPaneSizes();
+  for (const [side, splitter] of Object.entries(paneSplitters)) {
+    if (!sizes[side]) continue;
+    const max = sizes.budget - (side === "left" ? paneMinimum.middle : sizes.left);
+    splitter.setAttribute("aria-valuenow", String(Math.round(sizes[side])));
+    splitter.setAttribute("aria-valuemax", String(Math.round(max)));
+  }
+});
+for (const panel of [codingLayout, $(".coding-sidebar-panel"), $(".coding-editor-panel")])
+  paneObserver.observe(panel);
+
+for (const [side, splitter] of Object.entries(paneSplitters)) {
+  let drag = null, frame = 0;
   splitter.onpointerdown = (event) => {
-    if (event.button !== 0 || matchMedia("(max-width: 1100px)").matches) return;
-    startX = event.clientX; startWidth = codingPaneWidth(side);
+    if (event.button !== 0 || !splitLayout.matches || drag) return;
+    drag = {id: event.pointerId, start: event.clientX, delta: 0, sizes: codingPaneSizes(), saved: {...paneWidths}};
     splitter.setPointerCapture(event.pointerId);
     splitter.classList.add("dragging"); codingLayout.classList.add("resizing");
   };
   splitter.onpointermove = (event) => {
-    if (splitter.hasPointerCapture(event.pointerId)) setCodingPaneWidth(side, startWidth + event.clientX - startX);
+    if (drag?.id !== event.pointerId) return;
+    drag.delta = event.clientX - drag.start;
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      applyCodingWidths(drag.delta ? resizeCodingPanes(drag.sizes, side, drag.delta) : drag.saved);
+    });
   };
   const endDrag = (event) => {
-    if (!splitter.hasPointerCapture(event.pointerId)) return;
-    splitter.releasePointerCapture(event.pointerId);
+    if (drag?.id !== event.pointerId) return;
+    cancelAnimationFrame(frame); frame = 0;
+    if (event.type === "pointerup") drag.delta = event.clientX - drag.start;
+    applyCodingWidths(drag.delta ? resizeCodingPanes(drag.sizes, side, drag.delta) : drag.saved, true);
+    drag = null;
     splitter.classList.remove("dragging"); codingLayout.classList.remove("resizing");
-    saveCodingPaneWidths();
   };
-  splitter.onpointerup = endDrag; splitter.onpointercancel = endDrag;
+  splitter.onpointerup = splitter.onpointercancel = splitter.onlostpointercapture = endDrag;
   splitter.onkeydown = (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    setCodingPaneWidth(side, codingPaneWidth(side) + (event.key === "ArrowRight" ? 20 : -20));
-    saveCodingPaneWidths();
+    applyCodingWidths(resizeCodingPanes(codingPaneSizes(), side, event.key === "ArrowRight" ? 20 : -20), true);
   };
 }
-window.addEventListener("resize", () => {
-  if (window.innerWidth <= 1100) return;
-  setCodingPaneWidth("left", codingPaneWidth("left"));
-  setCodingPaneWidth("middle", codingPaneWidth("middle"));
-});
 
 // Coding has two tab groups. Keep the workspace bound to the main conversation,
 // even when its last tab is temporarily in the left group.
-const splitLayout = matchMedia("(min-width: 1101px)");
 let paneDrag = null, rightFile = null, sideId = "", sideSnapshot = null;
 const leftChats = new Set();
 try {
@@ -3506,11 +3532,19 @@ document.addEventListener("dragend", finishPaneDrag);
 splitLayout.addEventListener("change", () => {
   if (tab !== "coding") return;
   saveChatComposer();
-  $("#side-input").dataset.owner = "";
   sideRequest = null;
   if (!splitLayout.matches) {
     for (const doc of codingDocuments.values()) doc.right = false;
     showRightFile(null);
+  } else if (sideId && sideSnapshot?.id === sideId) {
+    // Reuse the transcript when returning from a narrow window. The same
+    // conversation may have been edited in the single-pane composer.
+    const input = $("#side-input");
+    input.value = chatDrafts.get(sideId) || "";
+    checkChatLength(input.value.trim(), $("#side-length-warning"));
+    renderSideAttachments();
+    syncDesktopToolVisibility(true);
+    sideRefreshAt = 0;
   }
   renderChatTabs(chatSavedConversations, tab);
 });

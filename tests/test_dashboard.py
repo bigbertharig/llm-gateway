@@ -580,6 +580,29 @@ assert.equal($("#side-toggle-tools").textContent, "Hide tools");
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_coding_dividers_use_visible_widths_and_available_space():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    limits = source[source.index("const paneMinimum"):source.index("const paneSplitters")]
+    resize = source[source.index("function resizeCodingPanes"):source.index("const paneObserver")]
+    script = limits + resize + """
+const assert = require("node:assert/strict");
+const wide = {left:260, middle:440, budget:2024};
+assert.deepEqual(resizeCodingPanes(wide, "middle", 800), {left:260, middle:1240});
+assert.deepEqual(resizeCodingPanes(wide, "left", 600), {left:860, middle:440});
+const compressed = {left:297, middle:377, budget:674};
+assert.deepEqual(resizeCodingPanes(compressed, "middle", -80), {left:297, middle:297});
+assert.deepEqual(resizeCodingPanes(compressed, "left", 800), {left:414, middle:260});
+assert.deepEqual(resizeCodingPanes(compressed, "left", -800), {left:180, middle:377});
+const collapsed = {left:0, middle:800, budget:2028};
+assert.deepEqual(resizeCodingPanes(collapsed, "middle", 1500), {middle:2028});
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_dashboard_tabs_reorder_move_and_protect_dirty_workspace():
     from pathlib import Path
     import subprocess

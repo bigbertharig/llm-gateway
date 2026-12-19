@@ -78,8 +78,10 @@ textarea { width: 100%; min-height: 80px; }
   display: grid; grid-template-rows: minmax(0, 1fr) 22px; height: calc(100vh - 94px);
   min-height: 560px; margin: -16px -20px -40px; background: var(--code-bg); color: #cccccc; }
 .mobile-coding-nav, .coding-mobile-back { display: none; }
-.coding-layout { --coding-left: 260px; --coding-middle: 440px; display: grid;
-  grid-template-columns: 48px var(--coding-left) 4px var(--coding-middle) 4px minmax(320px, 1fr);
+@property --coding-left { syntax: "<length>"; inherits: false; initial-value: 260px; }
+@property --coding-middle { syntax: "<length>"; inherits: false; initial-value: 440px; }
+.coding-layout { display: grid; min-width: 0;
+  grid-template-columns: 48px minmax(180px, var(--coding-left, 260px)) 4px minmax(260px, var(--coding-middle, 440px)) 4px minmax(320px, 1fr);
   gap: 0; min-height: 0; }
 .coding-activitybar { display: flex; flex-direction: column; align-items: stretch; background: hsl(calc(206.9deg + var(--dashboard-hue-shift)) 79.6% 19.2%);
   border-right: 1px solid var(--code-line); }
@@ -92,12 +94,12 @@ textarea { width: 100%; min-height: 80px; }
 .coding-activitybar-spacer { flex: 1; }
 .coding-panel { min-width: 0; overflow: auto; background: var(--code-surface); border: 0; border-radius: 0; padding: 0; }
 .coding-sidebar-panel { background: var(--code-panel); border-right: 1px solid var(--code-line); }
-.coding-layout.sidebar-collapsed { grid-template-columns: 48px 0 0 var(--coding-middle) 4px minmax(320px, 1fr); }
+.coding-layout.sidebar-collapsed { grid-template-columns: 48px 0 0 minmax(260px, var(--coding-middle, 440px)) 4px minmax(320px, 1fr); }
 .coding-layout.sidebar-collapsed .coding-sidebar-panel,
 .coding-layout.sidebar-collapsed #coding-left-splitter { visibility: hidden; overflow: hidden; }
 .coding-panel h2 { margin: 0; color: #bbbbbb; font-size: 11px; font-weight: 500; letter-spacing: .08em; }
-.coding-splitter { cursor: col-resize; background: var(--code-line); border: 0; border-radius: 0; padding: 0; position: relative; }
-.coding-splitter::after { content: ""; position: absolute; inset: 0; background: transparent; }
+.coding-splitter { touch-action: none; z-index: 1; cursor: col-resize; background: var(--code-line); border: 0; border-radius: 0; padding: 0; position: relative; }
+.coding-splitter::after { content: ""; position: absolute; inset: 0 -3px; background: transparent; }
 .coding-splitter:hover::after, .coding-splitter:focus-visible::after, .coding-splitter.dragging::after { background: var(--code-accent); }
 .coding-layout.resizing { cursor: col-resize; user-select: none; }
 .coding-side-heading { display: flex; align-items: center; justify-content: space-between; height: 35px; padding: 0 12px; }
@@ -175,7 +177,7 @@ textarea { width: 100%; min-height: 80px; }
   background: hsl(calc(200.8deg + var(--dashboard-hue-shift)) 91.9% 38.8%); color: #ffffff; font: 11px var(--mono); }
 .coding-statusbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coding-status-spacer { flex: 1; }
-@media (max-width: 1100px) { .coding-workbench { height: auto; min-height: 0; margin-bottom: 0; grid-template-rows: auto 22px; }
+@media (max-width: 900px) { .coding-workbench { height: auto; min-height: 0; margin-bottom: 0; grid-template-rows: auto 22px; }
   .coding-layout { display: flex; flex-direction: column; height: auto; min-height: 0; gap: 0; }
   .coding-activitybar { flex-direction: row; min-height: 42px; border-right: 0; border-bottom: 1px solid var(--code-line); }
   .coding-activitybar button { width: 48px; height: 42px; border-left: 0; border-bottom: 2px solid transparent; }
@@ -246,6 +248,13 @@ textarea { width: 100%; min-height: 80px; }
 .chat-messages { flex: 1; min-height: 260px; max-height: 60vh; overflow: auto; padding: 8px 0; }
 .chat-message { max-width: 100%; margin: 8px 0 14px; padding: 4px 2px; border: 0; border-radius: 0;
   background: transparent; overflow-wrap: anywhere; }
+/* Skip rewrapping older offscreen messages while the panes change width.
+   Keep the latest messages measured for follow-to-bottom scrolling. */
+@media (width > 900px) {
+  #coding-layout .chat-messages .chat-message:not(:nth-last-child(-n+4)) {
+    content-visibility: auto; contain-intrinsic-block-size: auto 120px;
+  }
+}
 .chat-message.assistant { max-width: 100%; margin-left: 0; color: #fff; }
 .chat-message.user { max-width: min(82%, 900px); margin-left: auto; padding-right: 10px; border-right: 2px solid var(--cool);
   text-align: right; }
