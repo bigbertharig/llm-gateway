@@ -407,6 +407,18 @@ async def refresh(path, cid, action="refresh", *, timeout=30):
         await asyncio.to_thread(queue_update, path, "DELETE FROM chat_anchor_requests WHERE id=?", (request_id,))
 
 
+async def respond_to_peer(path, entry, link, action, head=None):
+    if not entry or action not in ACTIONS or link not in configured_links(entry):
+        return "unavailable"
+    # Matching histories need only the existing authenticated connection.
+    # exchange checks the digest and running turns under the same write lock.
+    if action in ("continue", "preview") and isinstance(head, dict) and head.get("state") == "head":
+        result = await asyncio.to_thread(exchange, path, link, {**head, "state": action})
+        if result["state"] != "retry":
+            return handoff_result(result)
+    return await check_peer(path, entry, link, action, requested_by_peer=True)
+
+
 async def watch(root):
     """Receive refresh requests on an idle outbound SSH connection."""
     path = root / "conversations.sqlite3"
@@ -416,15 +428,14 @@ async def watch(root):
             entry = load_peer(root)
             if entry and configured_links(entry):
                 command = ssh_command(entry["host"], entry["address"], entry["network"], "requests")
+                # Older receivers ignore this opt-in and send the original three fields.
+                command[-1] = "GATEWAY_ANCHOR_HEAD=1 " + command[-1]
                 proc = await asyncio.create_subprocess_exec(
                     *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 while line := await proc.stdout.readline():
-                    request_id, link, action = json.loads(line)
-                    current = load_peer(root)
-                    result = "unavailable"
-                    if current and action in ACTIONS and link in configured_links(current):
-                        result = await check_peer(path, current, link, action, requested_by_peer=True)
+                    request_id, link, action, *extra = json.loads(line)
+                    result = await respond_to_peer(path, load_peer(root), link, action, *extra)
                     proc.stdin.write(encode([request_id, result]) + b"\n")
                     await proc.stdin.drain()
         except CHECK_ERRORS as exc:
@@ -450,6 +461,8 @@ def respond_to_requests(path):
             if select.select([sys.stdin.buffer], [], [], .4)[0]:
                 return
             continue
+        if os.getenv("GATEWAY_ANCHOR_HEAD") == "1" and row[2] in ("continue", "preview"):
+            row = [*row, exchange(path, row[1])]
         sys.stdout.buffer.write(encode(row) + b"\n")
         sys.stdout.buffer.flush()
         reply = sys.stdin.buffer.readline(CHECKPOINT_LIMIT + 1024)

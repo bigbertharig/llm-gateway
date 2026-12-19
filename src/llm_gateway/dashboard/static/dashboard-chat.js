@@ -2191,11 +2191,15 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
       const body = steer ? {message: turnBody.message, compact_response: true} : turnBody;
       return {delivery: steer ? "steer" : "turn", result: await api(path, body)};
     } catch (error) {
-      if (error.status !== 409) throw error;
+      // Only a local turn starting or ending permits switching delivery modes.
+      // A peer handoff, model or history conflict must reach the user unchanged.
+      const boundary = steer
+        ? ["This Codex conversation no longer has a running turn", "Codex no longer has an active turn to steer"]
+        : ["This Codex conversation already has a running turn", "This conversation already has a running turn"];
+      if (error.status !== 409 || !boundary.includes(error.message) || attempt === 2) throw error;
       steer = !steer;
     }
   }
-  throw new Error("The Codex turn changed state repeatedly. Your message was not duplicated; try once more.");
 }
 function scrollChatToEnd() {
   const scroller = chatScrollContainer($("#chat-messages"));
@@ -2402,7 +2406,9 @@ $("#chat-form").onsubmit = async (event) => {
       "Turn failed. Completed tool steps are shown below and saved for retry.";
     const failure = document.createElement("div"); failure.className = "line bad";
     failure.setAttribute("role", "alert");
-    failure.textContent = "Reply failed: " + e.message + ". No reply was saved. Use Edit message or Retry below.";
+    failure.textContent = cloud && e.status === 409
+      ? "Message not sent. " + e.message
+      : "Reply failed: " + e.message.replace(/[.]+$/, "") + ". No reply was saved. Use Edit message or Retry below.";
     if (!cloud) addFailedTurnActions(failure, pendingPrompt, sendingId,
       turnFiles.map((file) => ({name: file.name})));
     pending.after(failure);

@@ -226,3 +226,25 @@ def test_preview_shows_saved_progress_without_claiming_the_turn(pair, running):
     assert right.get(b)["last_turn"]["state"] == preview["turn_state"]
     if not running:
         assert right.get(b)["auto_continue"]["state"] == "scheduled"
+
+
+def test_request_head_uses_existing_connection_only_when_histories_match(pair, monkeypatch):
+    import asyncio
+    left, a, right, b = pair
+    entry = {"links": [LINK]}
+    calls = []
+
+    async def fallback(*args, **kwargs):
+        calls.append(args)
+        return "fallback"
+
+    monkeypatch.setattr(anchors, "check_peer", fallback)
+    head = anchors.exchange(right.path, LINK)
+    for action in ("preview", "continue"):
+        result = asyncio.run(anchors.respond_to_peer(left.path, entry, LINK, action, head))
+        assert result == {"state": "linked"}
+    assert not calls
+    assert asyncio.run(anchors.respond_to_peer(left.path, entry, LINK, "preview")) == "fallback"
+    left.append_exchange(a, 0, "Codex", "new", "reply")
+    assert asyncio.run(anchors.respond_to_peer(left.path, entry, LINK, "continue", head)) == "fallback"
+    assert len(calls) == 2
