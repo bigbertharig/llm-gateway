@@ -765,3 +765,30 @@ assert.equal(explorerAbsolutePath("/home/bryan/repo", "county-map-data"), "/home
 assert.equal(explorerAbsolutePath("D:\\", "."), "D:\\");
 """
     subprocess.run(["node","-e",helper+assertions],check=True,capture_output=True,text=True)
+
+
+def test_codex_delivery_only_switches_on_local_turn_boundaries():
+    import subprocess
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text(encoding="utf8")
+    helper = js[js.index("async function deliverCodexAtNextBoundary"):js.index("function scrollChatToEnd")]
+    subprocess.run(["node", "-e", helper + """
+const assert = require("node:assert/strict");
+let calls = [], conflict;
+async function api(path) {
+  calls.push(path);
+  if (calls.length === 1) throw Object.assign(new Error(conflict), {status: 409});
+  return {};
+}
+(async () => {
+  for (conflict of ["Could not confirm the handoff with the linked Gateway.", "The linked Gateway is running a turn", "conversation changed"]) {
+    calls = [];
+    await assert.rejects(deliverCodexAtNextBoundary("id", {}, false), e => e.message === conflict);
+    assert.equal(calls.length, 1);
+  }
+  calls = []; conflict = "This Codex conversation already has a running turn";
+  assert.equal((await deliverCodexAtNextBoundary("id", {}, false)).delivery, "steer");
+  calls = []; conflict = "This Codex conversation no longer has a running turn";
+  assert.equal((await deliverCodexAtNextBoundary("id", {}, true)).delivery, "turn");
+})().catch(e => {console.error(e); process.exit(1)});
+"""], check=True)
