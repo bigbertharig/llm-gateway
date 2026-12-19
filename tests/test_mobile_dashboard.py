@@ -125,6 +125,11 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert '.mobile-coding-setup .coding-sidebar-panel' in css.text
         assert "narrowChatLayout" in chat.text and "setMobileChatSidebar(false)" in chat.text
         assert "setMobileCodingFileOpen(true)" in chat.text
+        assert '$("#coding-setup-ready").before(strip)' in chat.text
+        assert '#tab-coding > #chat-tabs' in css.text
+        assert 'id="chat-attach"' in page.text and 'id="chat-attach-file"' in page.text
+        assert 'id="chat-attachment-help" class="sr-only"' in page.text
+        assert '#chat-form .chat-icon-button svg' in css.text
         assert 'savedToolVisibility === null ? !window.matchMedia("(max-width: 700px)").matches' in chat.text
         assert client.get("/mobile/assets/mobile.html", headers=identity).status_code == 404
         assert client.get("/mobile/not-a-view", headers=identity).status_code == 404

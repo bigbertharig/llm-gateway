@@ -49,6 +49,16 @@ function setChatContextMeter(used, limit, recounting = false, meter = $("#chat-c
   return {percent, warning};
 }
 function chatContextStatus(c, liveContext = null, contextPending = false, meter = $("#chat-context-meter")) {
+  const detail = detailedChatContext(c, liveContext, contextPending, meter);
+  meter.title = detail;
+  if (!narrowCodingLayout.matches || (meter.hidden && (c.shared_chat_id || c.model?.startsWith("shared-")))) return detail;
+  const count = c.message_count ?? c.messages.length;
+  const percent = meter.hidden ? null : meter.getAttribute("aria-valuenow");
+  const usage = percent === null ? "Context unavailable" : percent + "% context";
+  return count + (count === 1 ? " message" : " messages") + " · " + usage +
+    (meter.classList.contains("full") ? " · Nearly full" : "");
+}
+function detailedChatContext(c, liveContext, contextPending, meter) {
   const count = (c.message_count ?? c.messages.length) + " saved messages.";
   if (c.provider === "codex") {
     const used = liveContext?.used_tokens ?? c.last_total_tokens;
@@ -1383,10 +1393,16 @@ function renderChatTabs(conversations, mode) {
     button.type = "button"; button.className = "chat-tab" + (busyChats.has(id) ? " busy" : "");
     button.setAttribute("role", "tab"); button.setAttribute("aria-selected", id === chatId ? "true" : "false");
     const placement = chatPlacement(c);
-    button.textContent = (c.provider === "codex" ? "Codex: " : "Local: ") + conversationName(c) +
-      (placement ? " · GPU " + placement.gpu_ids.join(", ") : "");
+    const provider = document.createElement("span");
+    provider.className = "chat-tab-provider";
+    provider.textContent = c.provider === "codex" ? "Codex: " : "Local: ";
+    button.append(provider, conversationName(c) +
+      (placement ? " · GPU " + placement.gpu_ids.join(", ") : ""));
     button.title = conversationName(c) + " · Drag to reorder" + (mode === "coding" ? " or move between panes" : "");
-    button.onclick = () => openSavedChat(id, false);
+    button.onclick = () => {
+      if (mode === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
+      openSavedChat(id, false);
+    };
     wrap.append(button);
     const close = document.createElement("button"); close.type = "button"; close.className = "chat-tab-close";
     close.setAttribute("aria-label", "Close " + conversationName(c) + " tab"); close.textContent = "×";
@@ -1414,9 +1430,9 @@ function renderChatTabs(conversations, mode) {
   }
   if (mode === "coding") {
     renderCodingDocumentTabs();
-    updatePaneViews();
   }
   tabs.scrollLeft = scroll;
+  if (mode === "coding") updatePaneViews();
   syncChatTabSelection();
   saveChatTabs();
 }
@@ -1427,6 +1443,18 @@ function syncChatTabSelection() {
     wrap.setAttribute("aria-current", String(selected));
     wrap.querySelector(".chat-tab").setAttribute("aria-selected", String(selected));
   }
+  if (tab === "coding" && narrowCodingLayout.matches) revealMobileChatTab();
+}
+function revealMobileChatTab() {
+  // Keep the selected tab visible without undoing a swipe on every poll.
+  const strip = $("#chat-tabs");
+  if (strip.parentElement.id !== "tab-coding" || strip.dataset.revealed === chatId) return;
+  const selected = strip.querySelector('.chat-tab-wrap[aria-current="true"]');
+  if (!selected || !strip.clientWidth) return;
+  strip.dataset.revealed = chatId;
+  const edge = selected.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
+  if (edge.left < bounds.left) strip.scrollLeft += edge.left - bounds.left;
+  else if (edge.right > bounds.right) strip.scrollLeft += edge.right - bounds.right;
 }
 function chatProviderChanged() {
   const cloud = isCodexChoice($("#chat-model").value);
@@ -2128,6 +2156,7 @@ function connectChatActivity(c) {
 }
 
 function restoreChatView(mode) {
+  positionChatTabs(mode);
   updatePaneViews();
   if (chatListCached) renderSavedConversationList(mode);
   if (currentChatSnapshot?.id === chatId && displayedChatId === chatId) {
@@ -3210,7 +3239,27 @@ function setMobileCodingView(view) {
 for (const button of document.querySelectorAll("[data-mobile-coding-view]"))
   button.onclick = () => setMobileCodingView(button.dataset.mobileCodingView);
 $("#coding-mobile-back").onclick = () => setMobileCodingFileOpen(false);
+const mobileTabObserver = new ResizeObserver(() => {
+  const strip = $("#chat-tabs");
+  if (strip.parentElement.id !== "tab-coding") return;
+  delete strip.dataset.revealed;
+  revealMobileChatTab();
+});
+mobileTabObserver.observe($("#chat-tabs"));
+function positionChatTabs(mode) {
+  const strip = $("#chat-tabs");
+  if (mode === "coding" && narrowCodingLayout.matches) {
+    $("#coding-setup-ready").before(strip);
+    delete strip.dataset.revealed;
+  } else if (strip.parentElement !== $(".chat-main")) {
+    $(".chat-main").prepend(strip);
+  }
+}
 narrowCodingLayout.addEventListener("change", (event) => {
+  positionChatTabs(tab);
+  if (tab === "coding") syncChatTabSelection();
+  if (currentChatSnapshot?.id === chatId && $("#chat-switch").hidden)
+    $("#chat-status").textContent = chatContextStatus(currentChatSnapshot);
   if (!event.matches) {
     $("#coding-workbench").classList.remove("mobile-coding-file-open", "mobile-coding-files", "mobile-coding-setup");
     $("#coding-workbench").classList.add("mobile-coding-chat");
