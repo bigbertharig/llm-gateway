@@ -40,11 +40,12 @@ from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .coding_workspace import (_windows_open, explorer_location, explorer_mounts, list_files,
                                read_file, read_image, search_files, save_file)
 from .transfers import selected_items
+from .upload_filter import MAX_UPLOAD_BYTES
 from . import anchors, dashboard_mcp_servers, tool_runtime
 
 MAX_MESSAGE = 64_000
 MAX_IMAGES = 3
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = MAX_UPLOAD_BYTES
 MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024
 IMAGE_DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$")
 MAX_FILES = 3

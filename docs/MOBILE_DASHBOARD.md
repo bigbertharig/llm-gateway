@@ -53,7 +53,7 @@ retested in this change.
   operator. Buttons, paste and drop use `/mobile/api/transfers`. The separate
   Upload tab and downloads require `transfer-read`. Deleting inbox files requires
   `transfer-delete`. Remote transfer IDs cannot select local uploads.
-- Codex accepts still PNG, JPEG and WebP images up to 5 MiB each and 25 megapixels,
+- Codex accepts still PNG, JPEG and WebP images up to 8 MiB each and 25 megapixels,
   with a 10 MiB total per message. Gateway decodes and re-encodes them to remove
   metadata. Local chat images stay inline. Send attachments between turns.
 - Remote documents can be UTF-8 TXT or Markdown, standard DOCX, or PDFs with

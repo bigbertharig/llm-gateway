@@ -314,9 +314,12 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
     backend.include_router(chat.router(None, None, None, Bridge()))
     path = f"/mobile/api/chat/conversations/{cid}"
     source = io.BytesIO()
-    Image.new("RGB", (3, 2), "blue").save(source, format="PNG")
+    # Exercise the old 5 MiB boundary even after the sanitizer strips padding.
+    import random
+    pixels = random.Random(42).randbytes(2048 * 1024 * 3)
+    Image.frombytes("RGB", (2048, 1024), pixels).save(source, format="PNG")
     image = {"name": "screen.png", "data_url": "data:image/png;base64," +
-             base64.b64encode(source.getvalue() + b"trailing data").decode()}
+             base64.b64encode((source.getvalue() + b"trailing data").ljust(8 * 1024 * 1024, b"x")).decode()}
     with TestClient(create_app(httpx.ASGITransport(app=backend))) as phone:
         assert phone.get("/mobile/api/transfers", headers=identity).status_code == 403
         upload = phone.post("/mobile/api/transfers", headers=post, json=image)
@@ -354,4 +357,5 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
         assert "Complete original:" not in received[0]["prompt"]
         clean = base64.b64decode(received[0]["images"][0]["data_url"].split(",")[1])
         assert b"trailing data" not in clean
-        assert Image.open(io.BytesIO(clean)).size == (3, 2)
+        assert 5 * 1024 * 1024 < len(clean) <= 8 * 1024 * 1024
+        assert Image.open(io.BytesIO(clean)).size == (2048, 1024)

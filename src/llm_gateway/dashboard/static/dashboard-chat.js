@@ -1061,7 +1061,7 @@ async function uploadDocuments(files, attachToChat, owner = chatComposerKey) {
       toast(file.name + " is outside the supported attachment formats.", "bad");
       continue;
     }
-    if (!file.size || file.size > 8 * 1024 * 1024) { toast(file.name + " must be under 8 MiB.", "bad"); continue; }
+    if (!file.size || file.size > 8 * 1024 * 1024) { toast(file.name + " must be nonempty and at most 8 MiB.", "bad"); continue; }
     if (attachToChat && target().length >= 3) { toast("Attach at most 3 files.", "bad"); break; }
     let data_url = await new Promise((resolve, reject) => { const reader = new FileReader();
       reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
@@ -1132,7 +1132,7 @@ async function addChatImages(files, owner = chatComposerKey, model = $("#chat-mo
   const supported = new Set(["image/png", "image/jpeg", "image/webp"]);
   for (const file of files) {
     if (!supported.has(file.type)) { toast(file.name + " is not a supported image type.", "bad"); continue; }
-    if (file.size > 5 * 1024 * 1024) { toast(file.name + " is larger than 5 MiB.", "bad"); continue; }
+    if (file.size > 8 * 1024 * 1024) { toast(file.name + " is larger than 8 MiB.", "bad"); continue; }
     const data_url = await new Promise((resolve, reject) => { const reader = new FileReader();
       reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
     const current = owner === chatComposerKey;

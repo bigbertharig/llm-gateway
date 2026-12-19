@@ -6,6 +6,7 @@ import unicodedata
 import zipfile
 
 IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_TEXT = 1024 * 1024
 
 
@@ -37,8 +38,7 @@ def clean_image(data: bytes, suffix: str) -> bytes:
     from PIL import Image, ImageOps
 
     fmt = IMAGE_FORMATS[suffix]
-    limit = 5 * 1024 * 1024
-    if len(data) > limit:
+    if len(data) > MAX_UPLOAD_BYTES:
         raise TooLarge()
     output = io.BytesIO()
     try:
@@ -53,7 +53,7 @@ def clean_image(data: bytes, suffix: str) -> bytes:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("Invalid image") from exc
-    if output.tell() > limit:
+    if output.tell() > MAX_UPLOAD_BYTES:
         raise TooLarge()
     return output.getvalue()
 
@@ -141,7 +141,7 @@ def limit_memory():
 if __name__ == "__main__":
     job_handle = limit_memory()
     suffix = sys.argv[1]
-    data = sys.stdin.buffer.read(8 * 1024 * 1024 + 1)
+    data = sys.stdin.buffer.read(MAX_UPLOAD_BYTES + 1)
     try:
         if suffix in IMAGE_FORMATS:
             result = clean_image(data, suffix)

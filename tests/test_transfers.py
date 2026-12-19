@@ -22,6 +22,24 @@ def data_url(data: bytes, mime: str = "text/plain") -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
+def test_chat_image_size_boundaries():
+    from llm_gateway.dashboard.chat import _image_attachments
+
+    def image(size):
+        return {"name": "screen.png", "type": "image/png", "data_url": data_url(b"x" * size, "image/png")}
+
+    mib = 1024 * 1024
+    full = image(8 * mib)
+    assert _image_attachments([full]) == [full]
+    oversized = image(8 * mib + 1)
+    with pytest.raises(ManagerError, match="8 MiB"):
+        _image_attachments([oversized])
+    with pytest.raises(ManagerError, match="8 MiB"):
+        transfers._admit(oversized, remote=True)
+    with pytest.raises(ManagerError, match="10 MiB"):
+        _image_attachments([full, image(2 * mib + 1)])
+
+
 def test_transfer_store_uses_generated_private_path_and_checks_integrity(tmp_path):
     root = tmp_path / "Desktop" / "Transfer"
     store = TransferStore(root)
