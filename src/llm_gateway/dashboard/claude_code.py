@@ -232,21 +232,35 @@ class ClaudeCodeBridge:
         await self.cancel_login()
 
     async def turn(self, session_id: str | None, prompt: str, *, workspace: Path,
-                   mode: str = "chat", surface: str = "local", on_started=None) -> dict:
+                   mode: str = "chat", surface: str = "local", access: str = "local",
+                   additional_workspaces=(), on_started=None) -> dict:
         existing_session = bool(session_id)
         session_id = session_id or str(uuid.uuid4())
         session = ["--resume", session_id] if existing_session else ["--session-id", session_id]
-        # Safe mode excludes personal hooks/plugins/settings. Restricted mode confines
-        # built-in file tools to the selected dashboard workspace and removes shell/WebFetch.
+        # Safe mode excludes personal hooks/plugins/settings. Workspace and Local retain
+        # restricted mode, which removes shell/WebFetch. Local adds only Gateway-registered
+        # projects to Claude's file boundary; Full deliberately enables Claude's native tools.
         gateway_config = dashboard_mcp_servers.cloud_config(
             workspace if mode == "coding" else None, cloud_route="cloud/claude-code", mode=mode, surface=surface)
         servers, allowed = {}, []
         for name, value in gateway_config.get("mcp_servers", {}).items():
             servers[name] = {"type": "stdio", "command": value["command"], "args": value["args"]}
             allowed.extend("mcp__" + name + "__" + tool for tool in value.get("enabled_tools", []))
-        args = ["--print", "--output-format", "json", "--safe-mode", "--restricted",
-                "--permission-mode", "auto", "--permission-prompts", "none",
-                "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers})]
+        args = ["--print", "--output-format", "json", "--safe-mode"]
+        if access != "full":
+            args.append("--restricted")
+        if access == "local":
+            roots = []
+            selected = workspace.resolve()
+            for value in additional_workspaces:
+                path = Path(value).resolve()
+                if path != selected and path.is_dir() and str(path) not in roots:
+                    roots.append(str(path))
+            if roots:
+                args.extend(["--add-dir", *roots])
+        args.extend(["--permission-mode", "auto", "--permission-prompts", "none",
+                     "--strict-mcp-config", "--mcp-config",
+                     json.dumps({"mcpServers": servers})])
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
         args.extend([*session, prompt])

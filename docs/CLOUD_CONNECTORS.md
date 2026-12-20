@@ -7,7 +7,7 @@ Follow the [local tool priorities](LOCAL_AGENT_DELEGATION.md#local-tool-prioriti
 | Dashboard path | What the current adapter controls |
 |---|---|
 | Codex app server | Gateway adds configured MCP servers and explicitly disables native web search on start and resume. Search activity here cannot establish a preference between native and local search. |
-| Claude Code | Gateway launches a safe, restricted session with a workspace boundary and explicit MCP configuration. Only tools available inside that session can be chosen. |
+| Claude Code | Gateway launches a safe session with explicit MCP configuration. Workspace-bound access confines files to one project; Local adds registered projects while retaining restricted mode; Full enables native host tools. |
 | Claude API and OpenRouter | Gateway sends reviewed function definitions on each request. A subscription client’s built-in tools do not automatically accompany an API model. |
 
 When comparing workflows, identify the client, mode, available tools and restrictions. A missing event cannot establish whether a provider used a hidden capability. Retain existing permissions and avoid repeating a write through another adapter when the first outcome is uncertain.
@@ -67,7 +67,11 @@ and API products have different credentials:
 - **Claude Code (subscription)** uses the gateway host's Claude Code login and a persistent CLI
   session. The Settings tab relays Claude Code's browser authorization URL and one-time-code prompt,
   so sign-in and sign-out are managed without moving back to the Chat sidebar or an SSH terminal.
-  Dashboard sessions start Claude Code in safe, restricted mode rooted at the selected workspace.
+  Dashboard sessions always start Claude Code in safe mode. **Workspace bound** confines its file
+  tools to the selected project. **Local**, the default, retains restricted mode (no native shell or
+  WebFetch) while adding every registered Gateway project to the file boundary. **Full** removes
+  restricted mode and enables Claude Code's native host command and web tools. The access selector
+  belongs to each conversation and can be changed only while its turn is idle.
 
 Existing deployments using `CLAUDE_API_KEY_FILE` and `CLAUDE_API_MODEL` continue to work as a
 migration fallback until the Settings tab stores a replacement. Neither Claude path consumes rig GPUs.

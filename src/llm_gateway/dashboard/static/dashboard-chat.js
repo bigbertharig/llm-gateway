@@ -618,13 +618,24 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
     localAccessChoice, codexAccessChoice, codexReviewerChoice, codexModelChoice, codexEffortChoice, selectSetting}) {
   const get = name => $(prefix + name);
   const cloud = isCodexChoice(model);
+  const claudeCode = model === "Claude Code" || bound === "Claude Code";
   const codexModels = modelCatalogs.get(modelAuth(model)) || [];
   get("codex-controls").hidden = !cloud;
   get("local-controls").hidden = cloud || !id || isCodexChoice(bound)
-    || bound === "Claude" || bound.startsWith("local-endpoint/");
+    || bound === "Claude" || bound.startsWith("openrouter/") || bound.startsWith("local-endpoint/");
   const localLabels = {workspace: "Workspace bound", local: "Local", full: "Full"};
+  const localDetails = claudeCode ? {
+    workspace: "Use file tools only inside the selected project",
+    local: "Read registered projects without shell or WebFetch",
+    full: "Enable Claude command, web, and full host file tools",
+  } : {
+    workspace: "Read selected workspace and use status tools",
+    local: "Run commands on the Pi, rig, and CPU workers",
+    full: "Also target devices on the configured private network",
+  };
   get("local-access-summary").textContent = localLabels[localAccessChoice] || "Local";
   get("local-access-menu").querySelectorAll("[data-local-access]").forEach((button) => {
+    button.querySelector("small").textContent = localDetails[button.dataset.localAccess];
     button.setAttribute("aria-checked", button.dataset.localAccess === localAccessChoice ? "true" : "false");
     button.disabled = chatBusy || localAccessSaving;
   });
@@ -1423,7 +1434,8 @@ function renderChatTabs(conversations, mode) {
     const placement = chatPlacement(c);
     const provider = document.createElement("span");
     provider.className = "chat-tab-provider";
-    provider.textContent = c.provider === "codex" ? "Codex: " : "Local: ";
+    provider.textContent = ({codex: "Codex", codex_api: "Codex API", claude_code: "Claude",
+      claude: "Claude API", openrouter: "OpenRouter", local: "Local"}[c.provider] || "Local") + ": ";
     button.append(provider, conversationName(c) +
       (placement ? " · GPU " + placement.gpu_ids.join(", ") : ""));
     button.title = conversationName(c) + " · Drag to reorder" + (mode === "coding" ? " or move between panes" : "");
@@ -2052,7 +2064,8 @@ function showChatSnapshot(c, preserveSelection = false) {
   if (tab === "coding") updatePaneViews();
   chatBoundModel = c.model;
   activeChatWorkspace = c.mode === "coding" ? c.cwd || null : null;
-  if (c.provider === "local") localAccessChoice = c.local_access || "local";
+  if (c.provider === "local" || c.provider === "claude_code")
+    localAccessChoice = c.local_access || "local";
   if (c.provider === "codex") {
     codexModelChoice = c.codex_model || null;
     codexEffortChoice = c.codex_effort || null;

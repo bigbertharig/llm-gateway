@@ -110,6 +110,8 @@ def test_dashboard_exposes_workspace_selection_only_in_coding():
     assert "Local agent capacity" not in page
     assert "The manager controls model loading and GPU placement" not in page
     assert "box.append(activity, item)" in page
+    assert 'claude_code: "Claude"' in page
+    assert "Read registered projects without shell or WebFetch" in page
 
 
 def test_codex_attachment_original_is_private_complete_and_conversation_scoped(tmp_path):
@@ -168,6 +170,9 @@ def test_chat_store_persists_and_checks_concurrent_turns(tmp_path):
     assert saved["messages"][0]["attachments"] == [image]
     assert saved["messages"][1]["attachments"] == []
     assert ChatStore(root).get(c["id"])["messages"][1]["content"] == "world"
+    claude = store.create("Claude Code", "claude_code")
+    assert store.set_local_access(claude["id"], "full")["local_access"] == "full"
+    store.delete(claude["id"])
     assert store.switch_model(c["id"], "small", "large")["model"] == "large"
     assert store.list()[0]["last_message_at"] == saved["messages"][-1]["created_at"]
     try:

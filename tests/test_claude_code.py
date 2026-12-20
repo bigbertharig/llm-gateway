@@ -47,6 +47,40 @@ def test_new_and_resumed_turns_use_persistent_claude_session(tmp_path, monkeypat
     assert second["answer"] == "Done."
 
 
+def test_access_levels_expand_only_registered_workspaces(tmp_path, monkeypatch):
+    bridge = ClaudeCodeBridge()
+    workspace = tmp_path / "selected"
+    other = tmp_path / "other"
+    missing = tmp_path / "missing"
+    workspace.mkdir()
+    other.mkdir()
+    calls = []
+    monkeypatch.setattr("llm_gateway.dashboard.claude_code.dashboard_mcp_servers.cloud_config",
+                        lambda *args, **kwargs: {"mcp_servers": {}})
+
+    async def run(*args, **kwargs):
+        calls.append(args)
+        return 0, json.dumps({"type": "result", "subtype": "success", "result": "Done.",
+                              "session_id": "11111111-1111-4111-8111-111111111111",
+                              "usage": {}}), ""
+
+    bridge._run = run
+    asyncio.run(bridge.turn(None, "Bound", workspace=workspace, access="workspace",
+                            additional_workspaces=[other]))
+    asyncio.run(bridge.turn(None, "Local", workspace=workspace, access="local",
+                            additional_workspaces=[workspace, other, missing]))
+    asyncio.run(bridge.turn(None, "Full", workspace=workspace, access="full",
+                            additional_workspaces=[other]))
+
+    assert "--restricted" in calls[0] and "--add-dir" not in calls[0]
+    assert "--restricted" in calls[1]
+    add_at = calls[1].index("--add-dir")
+    assert calls[1][add_at + 1] == str(other.resolve())
+    assert str(workspace.resolve()) not in calls[1][add_at + 1:]
+    assert str(missing.resolve()) not in calls[1]
+    assert "--restricted" not in calls[2] and "--add-dir" not in calls[2]
+
+
 def test_subscription_usage_reads_only_meter_data_without_a_prompt():
     bridge = ClaudeCodeBridge()
     calls = []

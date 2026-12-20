@@ -987,7 +987,7 @@ class ChatStore:
     def set_local_access(self, cid: str, access: str) -> dict:
         with self._db() as db:
             db.execute("UPDATE conversations SET local_access=?,updated_at=? "
-                       "WHERE id=? AND provider='local'", (access, _now(), cid))
+                       "WHERE id=? AND provider IN ('local','claude_code')", (access, _now(), cid))
         return self.get(cid)
 
     def set_codex_model(self, cid: str, model: str) -> None:
@@ -2162,8 +2162,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.post("/conversations/{cid}/local/access")
     async def local_access_settings(cid: str, request: Request):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
-        if conversation["provider"] != "local":
-            raise ManagerError(400, "Local model access settings require a local conversation")
+        if conversation["provider"] not in ("local", "claude_code"):
+            raise ManagerError(400, "Access settings require a local or Claude Code conversation")
         if cid in active_local or (conversation["last_turn"] and conversation["last_turn"]["state"] == "running"):
             raise ManagerError(409, "Wait for the current local turn before changing access")
         body = await _json_body(request)
@@ -2452,6 +2452,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         started = time.monotonic()
         claude_tasks[cid] = asyncio.current_task()
 
+        registered_workspaces = list(getattr(codex, "workspaces", ()))
+        for root in tuple(registered_workspaces):
+            try:
+                registered_workspaces.extend(explorer_mounts(Path(root)).values())
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+
         async def session_started(session, pid):
             await asyncio.to_thread(store.save_claude_session, turn_id, session, pid, files)
 
@@ -2460,6 +2467,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             result = await claude_code.turn(
                 conversation.get("thread_id"), message + ("\n\n" + _file_context(files) if files else ""),
                 workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface,
+                access=conversation.get("local_access") or "local",
+                additional_workspaces=registered_workspaces,
                 on_started=session_started)
             if not conversation.get("thread_id"):
                 await asyncio.to_thread(store.set_thread, cid, result["session_id"])
