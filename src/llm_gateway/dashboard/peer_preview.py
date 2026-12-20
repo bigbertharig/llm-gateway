@@ -53,13 +53,19 @@ def read(peer, root, path, operation):
         raise ValueError("Invalid peer preview path")
     limit = MAX_IMAGE_BYTES if operation == "image" else MAX_FILE_BYTES
     parts = root[1:].split("/") + path.split("/")
-    command = anchors.lan_ssh(peer["host"], peer["address"], peer["network"])
-    command.append("python3 -I -B -c " + shlex.quote(_READER))
+    def read_on_path(alias, address, network):
+        command = anchors.lan_ssh(alias, address, network)
+        command.append("python3 -I -B -c " + shlex.quote(_READER))
+        result = subprocess.run(command, input=json.dumps([parts, limit]).encode(),
+                                capture_output=True, timeout=12, check=False)
+        if result.returncode == 255:
+            raise ConnectionError("Could not establish SSH on this path")
+        return result
+
     if not _slots.acquire(blocking=False):
         raise ValueError("Peer previews are busy. Try again shortly.")
     try:
-        result = subprocess.run(command, input=json.dumps([parts, limit]).encode(),
-                                capture_output=True, timeout=12, check=False)
+        result = anchors.try_paths(peer, read_on_path)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("Gateway could not reach the peer on its local network.") from exc
     finally:

@@ -34,8 +34,25 @@ It does not grant the other Gateway a login. No dashboard token is exchanged.
    in `anchor-peer.json` beside the main chat database. Replace example values.
    Include one ID per pair. Each pair syncs and forks independently. The original
    single `link` setting is also supported. The list takes precedence when both exist.
-   Keep both configuration files private. Both endpoints must be in the configured
-   RFC 1918 IPv4 subnet with a prefix length of at least 24. Reserve the peer address.
+   Keep both configuration files private. Both endpoints must share an approved
+   RFC 1918 IPv4 subnet with a prefix length of at least 24. Reserve each peer address.
+   To allow more than one route, the desktop can use a paths list with up to four
+   ordered host, address and network entries in anchor-peer.json. Keep links at the
+   top level. All paths must resolve to the same peer and use verified SSH host keys.
+   The Linux receiver can use a networks list with up to four approved subnets.
+   A connection must have both endpoints in one approved subnet.
+
+       {
+         "links": ["<link-id>"],
+         "paths": [
+           {"host": "pi", "address": "10.0.0.2", "network": "10.0.0.0/24"},
+           {"host": "pi-wifi", "address": "192.168.50.32", "network": "192.168.50.0/24"}
+         ]
+       }
+
+   Configure just the wired path when the peer's Wi-Fi is disabled. Gateway tries
+   the next path after a connection failure. A peer response such as busy or forked
+   still applies to the chat and does not trigger a path change.
 5. Restart services after installing new code, once turns are idle. Check the
    title on each side. Removing the desktop peer config disables checks. Unlinking or
    detected divergence permanently retires that binding.
