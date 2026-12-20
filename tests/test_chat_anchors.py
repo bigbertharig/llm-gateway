@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -303,3 +304,54 @@ def test_request_listener_falls_back_to_next_approved_path(tmp_path, monkeypatch
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(anchors.watch(tmp_path))
     assert tried == ["pi", "pi-wifi"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux SSH responder uses pipes")
+@pytest.mark.parametrize("partial", [b"", b'["pending",'])
+def test_receiver_exits_on_missing_or_partial_reply(partial):
+    import time
+
+    reader, writer = os.pipe()
+    try:
+        if partial:
+            os.write(writer, partial)
+        assert anchors.read_request_reply(reader, time.time() + 0.04) is None
+        os.write(writer, b'["next","linked"]\n')
+        assert anchors.read_request_reply(reader, time.time() + 1) == b'["next","linked"]\n'
+        os.close(writer)
+        writer = None
+        assert anchors.read_request_reply(reader, time.time() + 1) is None
+    finally:
+        os.close(reader)
+        if writer is not None:
+            os.close(writer)
+
+
+def test_listener_terminates_json_with_newline(tmp_path, monkeypatch):
+    written = []
+
+    async def noop():
+        pass
+
+    async def spawn(*args, **kwargs):
+        reader = asyncio.StreamReader()
+        reader.feed_data(anchors.encode(["r", LINK, "preview"]) + b"\n")
+        reader.feed_eof()
+        return SimpleNamespace(stdout=reader, returncode=0, wait=noop,
+                               stdin=SimpleNamespace(write=written.append, drain=noop))
+
+    monkeypatch.setattr(anchors.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(anchors, "ssh_command", lambda *args: ["ssh", "requests"])
+    asyncio.run(anchors.listen_for_requests(tmp_path, tmp_path / "db", ("pi", "host", "lan")))
+    assert written == [anchors.encode(["r", "unavailable"]) + b"\n"]
+
+
+def test_receiver_accepts_old_desktop_delimiter_only_after_complete_packet(monkeypatch):
+    import time
+
+    packet = anchors.encode(["r", {"preview": "a]\nb"}])
+    split = packet.index(b"]\\n") + 3
+    chunks = iter([packet[:split], packet[split:] + b"\\", b"n"])
+    monkeypatch.setattr(anchors.select, "select", lambda *args: ([42], [], []))
+    monkeypatch.setattr(anchors.os, "read", lambda fd, size: next(chunks))
+    assert anchors.read_request_reply(42, time.time() + 1) == packet

@@ -470,7 +470,7 @@ async def listen_for_requests(root, path, route):
         while line := await proc.stdout.readline():
             request_id, link, action, *extra = json.loads(line)
             result = await respond_to_peer(path, load_peer(root), link, action, *extra)
-            proc.stdin.write(encode([request_id, result]) + b"\\n")
+            proc.stdin.write(encode([request_id, result]) + b"\n")
             await proc.stdin.drain()
     finally:
         if proc.returncode is None:
@@ -498,22 +498,50 @@ async def watch(root):
         await asyncio.sleep(15)
 
 
+def read_request_reply(fd, expires):
+    """Bound even a partial line to the queue deadline so SSH can reconnect."""
+    deadline = time.monotonic() + max(0, expires - time.time())
+    data = bytearray()
+    limit = CHECKPOINT_LIMIT + 1024
+    while len(data) < limit:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            return None
+        chunk = os.read(fd, min(65536, limit - len(data)))
+        if not chunk:
+            return None
+        data.extend(chunk)
+        if b"\n" in chunk:
+            return bytes(data)
+        # Desktop e69251a wrote a literal backslash-n. Only accept it after
+        # a complete JSON array, never inside a split checkpoint string.
+        if data.endswith(b"]\\n"):
+            try:
+                json.loads(data[:-2])
+            except ValueError:
+                continue
+            return bytes(data[:-2])
+    raise ValueError("Anchor reply too large")
+
+
 def respond_to_requests(path):
     with transaction(path) as db:
         db.execute(QUEUE)
     while True:
-        row = read_one(path, """SELECT q.id,q.link,q.action FROM chat_anchor_requests q
+        row = read_one(path, """SELECT q.id,q.link,q.action,q.expires FROM chat_anchor_requests q
             JOIN chat_anchors a ON a.link=q.link AND a.state='linked'
             WHERE q.result IS NULL AND q.expires>? ORDER BY q.expires LIMIT 1""", (time.time(),))
         if not row:
             if select.select([sys.stdin.buffer], [], [], .4)[0]:
                 return
             continue
+        expires = row[3]
+        row = row[:3]
         if os.getenv("GATEWAY_ANCHOR_HEAD") == "1" and row[2] in ("continue", "preview"):
             row = [*row, exchange(path, row[1])]
         sys.stdout.buffer.write(encode(row) + b"\n")
         sys.stdout.buffer.flush()
-        reply = sys.stdin.buffer.readline(CHECKPOINT_LIMIT + 1024)
+        reply = read_request_reply(sys.stdin.buffer.fileno(), expires)
         if not reply:
             return
         request_id, result = json.loads(reply)

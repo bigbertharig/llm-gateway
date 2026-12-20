@@ -9,6 +9,12 @@ One SSH connection direction handles both directions of message flow.
 The desktop keeps an idle outbound SSH connection for requests from the Linux
 dashboard. No inbound desktop service is needed.
 
+A laptop or phone can open the Linux Gateway over Tailscale while away from home.
+The two Gateways must stay awake and connected on the approved LAN. The browser
+does not carry the SSH connection. If a reply stalls past the request deadline,
+the Linux worker exits and the desktop reconnects automatically. Refresh the
+linked chat after reconnection to check again.
+
 The anchor in the chat list and title shows the last successful check on hover.
 A muted anchor means the link has not completed its first check. Click the anchor in a local
 dashboard title to unlink. A fork leaves a broken link indicator. Local and remote
