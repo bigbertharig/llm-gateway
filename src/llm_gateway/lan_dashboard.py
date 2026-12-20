@@ -22,7 +22,7 @@ GET_PATHS = frozenset({
     "/dashboard/assets/dashboard-benchmarks.js", "/dashboard/assets/dashboard-chat.js",
     "/dashboard/assets/dashboard-app.js", "/dashboard/api/rig", "/dashboard/api/models",
     "/dashboard/api/benchmarks", "/dashboard/api/fleet", "/dashboard/api/fleet/install-orchestration",
-    "/dashboard/api/chat/options", "/dashboard/api/chat/conversations",
+    "/dashboard/api/chat/options", "/dashboard/api/chat/providers", "/dashboard/api/chat/conversations",
     "/dashboard/api/chat/codex/account",
     "/dashboard/api/chat/codex/models", "/dashboard/api/chat/codex/status", "/dashboard/api/chat/claude/status",
     "/dashboard/api/cloud/settings", "/dashboard/api/cloud/openrouter/models",

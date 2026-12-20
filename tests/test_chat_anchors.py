@@ -248,3 +248,58 @@ def test_request_head_uses_existing_connection_only_when_histories_match(pair, m
     left.append_exchange(a, 0, "Codex", "new", "reply")
     assert asyncio.run(anchors.respond_to_peer(left.path, entry, LINK, "continue", head)) == "fallback"
     assert len(calls) == 2
+
+
+def test_approved_paths_fall_back_after_connectivity_errors():
+    entry = {"paths": [
+        {"host": "pi", "address": "10.0.0.2", "network": "10.0.0.0/24"},
+        {"host": "pi-wifi", "address": "192.168.50.32", "network": "192.168.50.0/24"},
+    ]}
+    tried = []
+
+    def check(host, address, network):
+        tried.append(host)
+        if host == "pi":
+            raise ConnectionError("wired path is offline")
+        return {"state": "linked"}
+
+    assert anchors.try_paths(entry, check) == {"state": "linked"}
+    assert tried == ["pi", "pi-wifi"]
+
+    def busy(host, address, network):
+        assert host == "pi"
+        return {"state": "busy"}
+
+    assert anchors.try_paths(entry, busy) == {"state": "busy"}
+    assert anchors.configured_paths(entry["paths"][0]) == [("pi", "10.0.0.2", "10.0.0.0/24")]
+
+
+def test_receiver_uses_approved_network_for_both_endpoints():
+    entry = {"networks": ["10.0.0.0/24", "192.168.50.0/24"]}
+    anchors.check_receiver_network(entry, "10.0.0.4", "10.0.0.2")
+    anchors.check_receiver_network(entry, "192.168.50.16", "192.168.50.32")
+    anchors.check_receiver_network({"network": "10.0.0.0/24"}, "10.0.0.4", "10.0.0.2")
+    with pytest.raises(ValueError, match="approved private LAN"):
+        anchors.check_receiver_network(entry, "192.168.50.16", "10.0.0.2")
+
+
+def test_request_listener_falls_back_to_next_approved_path(tmp_path, monkeypatch):
+    (tmp_path / "anchor-peer.json").write_text(json.dumps({
+        "links": [LINK],
+        "paths": [
+            {"host": "pi", "address": "10.0.0.2", "network": "10.0.0.0/24"},
+            {"host": "pi-wifi", "address": "192.168.50.32", "network": "192.168.50.0/24"},
+        ],
+    }))
+    tried = []
+
+    async def listen(root, path, route):
+        tried.append(route[0])
+        if route[0] == "pi":
+            raise ConnectionError("wired path is offline")
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(anchors, "listen_for_requests", listen)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(anchors.watch(tmp_path))
+    assert tried == ["pi", "pi-wifi"]

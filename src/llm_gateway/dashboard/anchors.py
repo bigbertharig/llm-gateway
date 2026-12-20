@@ -287,21 +287,60 @@ def check_lan(network, source, target):
         raise ValueError("Both endpoints must use the configured private LAN")
 
 
-def ssh_command(alias, address, network, action):
+def configured_paths(entry):
+    paths = entry.get("paths")
+    if paths is None:
+        paths = [entry]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 4 or not all(isinstance(route, dict) for route in paths):
+        raise ValueError("Expected one to four approved LAN paths")
+    return list(dict.fromkeys((route["host"], route["address"], route["network"]) for route in paths))
+
+
+def check_receiver_network(entry, source, target):
+    networks = entry.get("networks", [entry.get("network")])
+    if not isinstance(networks, list) or not 1 <= len(networks) <= 4:
+        raise ValueError("Expected one to four approved receiver networks")
+    for network in networks:
+        try:
+            check_lan(network, source, target)
+            return
+        except ValueError:
+            continue
+    raise ValueError("Both endpoints must share an approved private LAN")
+
+
+def try_paths(entry, operation):
+    last_error = None
+    for route in configured_paths(entry):
+        try:
+            return operation(*route)
+        except (OSError, subprocess.SubprocessError) as exc:
+            last_error = exc
+    raise ConnectionError("No configured LAN path reached the peer") from last_error
+
+
+def lan_ssh(alias, address, network):
     address = str(ipaddress.IPv4Address(address))
     # A UDP route lookup sends no traffic. Bind SSH to this interface even on a dual-homed host.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
         route.connect((address, 22))
         source = route.getsockname()[0]
-    check_lan(network, source, address)
+    try:
+        check_lan(network, source, address)
+    except ValueError as exc:
+        raise ConnectionError("This interface is not on the approved peer LAN") from exc
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", alias):
         raise ValueError("Invalid SSH host alias")
 
     return ["ssh", "-T", "-b", source, "-oHostname=" + address, "-oProxyCommand=none",
             "-oControlPath=none", "-oPermitLocalCommand=no", "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oServerAliveInterval=30",
+            "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oServerAliveInterval=30", "-oServerAliveCountMax=2",
             "-oClearAllForwardings=yes",
-            "-oForwardAgent=no", alias, REMOTE + action]
+            "-oForwardAgent=no", alias]
+
+
+def ssh_command(alias, address, network, action):
+    return lan_ssh(alias, address, network) + [REMOTE + action]
 
 
 def poll(path, alias, link, address, network, action="refresh", requested_by_peer=False):
@@ -368,8 +407,9 @@ def enqueue(path, link, request_id, expires, action):
 
 async def check_peer(path, entry, link, action, requested_by_peer=False):
     try:
-        return await asyncio.to_thread(poll, path, entry["host"], link, entry["address"],
-                                       entry["network"], action, requested_by_peer)
+        return await asyncio.to_thread(
+            try_paths, entry, lambda alias, address, network:
+                poll(path, alias, link, address, network, action, requested_by_peer))
     except CHECK_ERRORS as exc:
         log.warning("Chat anchor check deferred (%s)", type(exc).__name__)
         return "unavailable"
@@ -419,34 +459,42 @@ async def respond_to_peer(path, entry, link, action, head=None):
     return await check_peer(path, entry, link, action, requested_by_peer=True)
 
 
+async def listen_for_requests(root, path, route):
+    command = ssh_command(*route, "requests")
+    # Older receivers ignore this opt-in and send the original three fields.
+    command[-1] = "GATEWAY_ANCHOR_HEAD=1 " + command[-1]
+    proc = await asyncio.create_subprocess_exec(
+        *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        while line := await proc.stdout.readline():
+            request_id, link, action, *extra = json.loads(line)
+            result = await respond_to_peer(path, load_peer(root), link, action, *extra)
+            proc.stdin.write(encode([request_id, result]) + b"\\n")
+            await proc.stdin.drain()
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+
+
 async def watch(root):
     """Receive refresh requests on an idle outbound SSH connection."""
     path = root / "conversations.sqlite3"
     while True:
-        proc = None
         try:
             entry = load_peer(root)
             if entry and configured_links(entry):
-                command = ssh_command(entry["host"], entry["address"], entry["network"], "requests")
-                # Older receivers ignore this opt-in and send the original three fields.
-                command[-1] = "GATEWAY_ANCHOR_HEAD=1 " + command[-1]
-                proc = await asyncio.create_subprocess_exec(
-                    *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                while line := await proc.stdout.readline():
-                    request_id, link, action, *extra = json.loads(line)
-                    result = await respond_to_peer(path, load_peer(root), link, action, *extra)
-                    proc.stdin.write(encode([request_id, result]) + b"\n")
-                    await proc.stdin.drain()
+                for route in configured_paths(entry):
+                    try:
+                        await listen_for_requests(root, path, route)
+                    except CHECK_ERRORS as exc:
+                        log.warning("Chat anchor request path deferred (%s)", type(exc).__name__)
         except CHECK_ERRORS as exc:
             log.warning("Chat anchor request connection deferred (%s)", type(exc).__name__)
-        finally:
-            if proc and proc.returncode is None:
-                try:
-                    proc.terminate()
-                except ProcessLookupError:
-                    pass
-                await proc.wait()
         await asyncio.sleep(15)
 
 
@@ -492,7 +540,7 @@ def main():
     config = Path.home() / ".config/llm-gateway/anchor-receiver.json"
     entry = json.loads(config.read_text())
     source, _, target, _ = os.environ["SSH_CONNECTION"].split()
-    check_lan(entry["network"], source, target)
+    check_receiver_network(entry, source, target)
     path = Path(entry["database"])
     if args.command == "requests":
         respond_to_requests(path)

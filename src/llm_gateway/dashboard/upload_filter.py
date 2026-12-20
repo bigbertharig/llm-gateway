@@ -6,6 +6,7 @@ import unicodedata
 import zipfile
 
 IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_TEXT = 1024 * 1024
 
 
@@ -32,13 +33,12 @@ def clean_text(text: str) -> bytes:
     return result
 
 
-def clean_image(data: bytes, suffix: str) -> bytes:
+def clean_image(data: bytes, suffix: str, *, preview: bool = False) -> bytes:
     """Decode one bounded raster and discard metadata and trailing content."""
     from PIL import Image, ImageOps
 
     fmt = IMAGE_FORMATS[suffix]
-    limit = 5 * 1024 * 1024
-    if len(data) > limit:
+    if len(data) > MAX_UPLOAD_BYTES:
         raise TooLarge()
     output = io.BytesIO()
     try:
@@ -48,12 +48,16 @@ def clean_image(data: bytes, suffix: str) -> bytes:
             clean = ImageOps.exif_transpose(image).convert(
                 "RGBA" if fmt != "JPEG" and ("A" in image.getbands() or "transparency" in image.info) else "RGB")
             clean.info.clear()
-            clean.save(output, format=fmt, quality=95)
+            if preview:
+                clean.thumbnail((440, 360), Image.Resampling.LANCZOS)
+                clean.save(output, format="WEBP", quality=80)
+            else:
+                clean.save(output, format=fmt, quality=95)
     except TooLarge:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("Invalid image") from exc
-    if output.tell() > limit:
+    if output.tell() > MAX_UPLOAD_BYTES:
         raise TooLarge()
     return output.getvalue()
 
@@ -141,10 +145,10 @@ def limit_memory():
 if __name__ == "__main__":
     job_handle = limit_memory()
     suffix = sys.argv[1]
-    data = sys.stdin.buffer.read(8 * 1024 * 1024 + 1)
+    data = sys.stdin.buffer.read(MAX_UPLOAD_BYTES + 1)
     try:
         if suffix in IMAGE_FORMATS:
-            result = clean_image(data, suffix)
+            result = clean_image(data, suffix, preview="--preview" in sys.argv[2:])
         else:
             result = clean_text({".docx": docx_text, ".pdf": pdf_text}[suffix](data))
     except NoText:

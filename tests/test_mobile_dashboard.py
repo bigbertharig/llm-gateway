@@ -116,7 +116,10 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert ".mobile-sidebar-open" in css.text and "env(safe-area-inset-bottom)" in css.text
         assert "--mobile-inline-bound: 100%" in css.text and "overflow-x: clip" in css.text
         assert ".mobile-coding-nav" in css.text and ".mobile-coding-file-open" in css.text
-        assert "mobile-coding-files #coding-chat-host" in css.text
+        assert "mobile-coding-file-open #coding-chat-host" in css.text
+        assert page.text.index('data-mobile-coding-view="setup"') < page.text.index('data-mobile-coding-view="chat"')
+        assert 'id="coding-drawer-close"' in page.text and 'id="coding-drawer-shade"' in page.text
+        assert 'dismissCodingDrawer()' in chat.text
         assert "body.coding-active" in css.text and "overscroll-behavior: contain" in css.text
         assert "setMobileChatSidebar(!chatId)" in app.text
         assert 'classList.toggle("coding-active", name === "coding")' in app.text
@@ -125,6 +128,11 @@ def test_remote_front_door_serves_the_shared_responsive_dashboard(monkeypatch):
         assert '.mobile-coding-setup .coding-sidebar-panel' in css.text
         assert "narrowChatLayout" in chat.text and "setMobileChatSidebar(false)" in chat.text
         assert "setMobileCodingFileOpen(true)" in chat.text
+        assert '$("#coding-setup-ready").before(strip)' in chat.text
+        assert '#tab-coding > #chat-tabs' in css.text
+        assert 'id="chat-attach"' in page.text and 'id="chat-attach-file"' in page.text
+        assert 'id="chat-attachment-help" class="sr-only"' in page.text
+        assert '#chat-form .chat-icon-button svg' in css.text
         assert 'savedToolVisibility === null ? !window.matchMedia("(max-width: 700px)").matches' in chat.text
         assert client.get("/mobile/assets/mobile.html", headers=identity).status_code == 404
         assert client.get("/mobile/not-a-view", headers=identity).status_code == 404
@@ -230,6 +238,8 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
     assert operation("GET", "/mobile/api/chat/claude/status") == (
         "observe", "/dashboard/api/chat/claude/status")
     assert operation("POST", "/mobile/api/chat/claude/status") is None
+    assert operation("GET", "/mobile/api/chat/providers") == (
+        "observe", "/dashboard/api/chat/providers")
     assert operation("POST", "/mobile/api/fleet/swarms") == ("rig-control", "/dashboard/api/fleet/swarms")
     assert operation("POST", "/mobile/api/models/activate") is None
     assert operation("GET", "/mobile/api/chat/codex/account") == (
@@ -304,9 +314,12 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
     backend.include_router(chat.router(None, None, None, Bridge()))
     path = f"/mobile/api/chat/conversations/{cid}"
     source = io.BytesIO()
-    Image.new("RGB", (3, 2), "blue").save(source, format="PNG")
+    # Exercise the old 5 MiB boundary even after the sanitizer strips padding.
+    import random
+    pixels = random.Random(42).randbytes(2048 * 1024 * 3)
+    Image.frombytes("RGB", (2048, 1024), pixels).save(source, format="PNG")
     image = {"name": "screen.png", "data_url": "data:image/png;base64," +
-             base64.b64encode(source.getvalue() + b"trailing data").decode()}
+             base64.b64encode((source.getvalue() + b"trailing data").ljust(8 * 1024 * 1024, b"x")).decode()}
     with TestClient(create_app(httpx.ASGITransport(app=backend))) as phone:
         assert phone.get("/mobile/api/transfers", headers=identity).status_code == 403
         upload = phone.post("/mobile/api/transfers", headers=post, json=image)
@@ -344,4 +357,5 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
         assert "Complete original:" not in received[0]["prompt"]
         clean = base64.b64decode(received[0]["images"][0]["data_url"].split(",")[1])
         assert b"trailing data" not in clean
-        assert Image.open(io.BytesIO(clean)).size == (3, 2)
+        assert 5 * 1024 * 1024 < len(clean) <= 8 * 1024 * 1024
+        assert Image.open(io.BytesIO(clean)).size == (2048, 1024)

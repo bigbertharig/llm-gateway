@@ -28,6 +28,8 @@ class ClaudeCodeBridge:
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
         self.login_process: asyncio.subprocess.Process | None = None
         self.login_lock = asyncio.Lock()
+        self.account_lock = asyncio.Lock()
+        self.account_cache: tuple[float, dict] | None = None
         self.usage_lock = asyncio.Lock()
         self.usage_cache: tuple[float, dict] | None = None
 
@@ -59,6 +61,17 @@ class ClaudeCodeBridge:
         return process.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
     async def account(self) -> dict:
+        async with self.account_lock:
+            if self.account_cache is not None:
+                age = monotonic() - self.account_cache[0]
+                ttl = 60 if self.account_cache[1].get("connected") is True else 5
+                if age < ttl:
+                    return self.account_cache[1]
+            result = await self._account()
+            self.account_cache = monotonic(), result
+            return result
+
+    async def _account(self) -> dict:
         try:
             code, stdout, stderr = await self._run("auth", "status", "--json", timeout=20)
             value = json.loads(stdout or "{}")
@@ -151,6 +164,8 @@ class ClaudeCodeBridge:
         code, _stdout, stderr = await self._run("auth", "logout", timeout=30)
         if code != 0:
             raise ClaudeCodeError((stderr.strip() or "Claude Code sign-out failed")[:300])
+        async with self.account_lock:
+            self.account_cache = monotonic(), {"connected": False}
         async with self.usage_lock:
             self.usage_cache = None
 
@@ -197,6 +212,8 @@ class ClaudeCodeBridge:
             if process.returncode != 0:
                 raise ClaudeCodeError((stdout.decode(errors="replace").strip() or
                                        "Claude Code rejected the authorization code")[-500:])
+            async with self.account_lock:
+                self.account_cache = None
             async with self.usage_lock:
                 self.usage_cache = None
             return await self.account()
@@ -215,21 +232,35 @@ class ClaudeCodeBridge:
         await self.cancel_login()
 
     async def turn(self, session_id: str | None, prompt: str, *, workspace: Path,
-                   mode: str = "chat", surface: str = "local", on_started=None) -> dict:
+                   mode: str = "chat", surface: str = "local", access: str = "local",
+                   additional_workspaces=(), on_started=None) -> dict:
         existing_session = bool(session_id)
         session_id = session_id or str(uuid.uuid4())
         session = ["--resume", session_id] if existing_session else ["--session-id", session_id]
-        # Safe mode excludes personal hooks/plugins/settings. Restricted mode confines
-        # built-in file tools to the selected dashboard workspace and removes shell/WebFetch.
+        # Safe mode excludes personal hooks/plugins/settings. Workspace and Local retain
+        # restricted mode, which removes shell/WebFetch. Local adds only Gateway-registered
+        # projects to Claude's file boundary; Full deliberately enables Claude's native tools.
         gateway_config = dashboard_mcp_servers.cloud_config(
             workspace if mode == "coding" else None, cloud_route="cloud/claude-code", mode=mode, surface=surface)
         servers, allowed = {}, []
         for name, value in gateway_config.get("mcp_servers", {}).items():
             servers[name] = {"type": "stdio", "command": value["command"], "args": value["args"]}
             allowed.extend("mcp__" + name + "__" + tool for tool in value.get("enabled_tools", []))
-        args = ["--print", "--output-format", "json", "--safe-mode", "--restricted",
-                "--permission-mode", "auto", "--permission-prompts", "none",
-                "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers})]
+        args = ["--print", "--output-format", "json", "--safe-mode"]
+        if access != "full":
+            args.append("--restricted")
+        if access == "local":
+            roots = []
+            selected = workspace.resolve()
+            for value in additional_workspaces:
+                path = Path(value).resolve()
+                if path != selected and path.is_dir() and str(path) not in roots:
+                    roots.append(str(path))
+            if roots:
+                args.extend(["--add-dir", *roots])
+        args.extend(["--permission-mode", "auto", "--permission-prompts", "none",
+                     "--strict-mcp-config", "--mcp-config",
+                     json.dumps({"mcpServers": servers})])
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
         args.extend([*session, prompt])

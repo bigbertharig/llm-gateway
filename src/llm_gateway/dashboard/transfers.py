@@ -14,6 +14,7 @@ import sys
 import threading
 import unicodedata
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,12 +24,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from .coding_workspace import _windows_open
-from .upload_filter import IMAGE_FORMATS, clean_image, clean_text
+from .upload_filter import IMAGE_FORMATS, MAX_UPLOAD_BYTES, clean_image, clean_text
 from ..orchestration_client import ManagerError
 
 router = APIRouter(prefix="/dashboard/api/transfers", tags=["dashboard-transfers"])
 
-MAX_BYTES = 8 * 1024 * 1024
+MAX_BYTES = MAX_UPLOAD_BYTES
 MAX_ITEMS = 3
 DATA_URL = re.compile(r"^data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$")
 TRANSFER_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -73,14 +74,35 @@ def _simple_name(value: object, remote: bool) -> str:
     return name
 
 
-def _filter_upload(data: bytes, suffix: str) -> bytes:
+# Cache only reduced previews. The lookup is always after conversation authorization.
+_PREVIEWS: OrderedDict[bytes, bytes] = OrderedDict()
+_PREVIEW_LOCK = threading.Lock()
+
+
+def chat_image_preview(data: bytes, mime: str) -> bytes:
+    key = hashlib.sha256(data).digest()
+    with _PREVIEW_LOCK:
+        if key in _PREVIEWS:
+            _PREVIEWS.move_to_end(key)
+            return _PREVIEWS[key]
+    suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[mime]
+    preview = _filter_upload(data, suffix, preview=True)
+    with _PREVIEW_LOCK:
+        _PREVIEWS[key] = preview
+        if len(_PREVIEWS) > 64:
+            _PREVIEWS.popitem(last=False)
+    return preview
+
+
+def _filter_upload(data: bytes, suffix: str, *, preview: bool = False) -> bytes:
     """Run complex remote decoders outside the Gateway process without its credentials."""
-    if not _FILTER_SLOTS.acquire(blocking=False):
+    if not _FILTER_SLOTS.acquire(timeout=10 if preview else 0):
         raise ManagerError(429, "Two files are already processing. Try again shortly.")
     try:
         env = {k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP", "LANG") if k in os.environ}
         result = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("upload_filter.py")), suffix],
+            [sys.executable, "-I", str(Path(__file__).with_name("upload_filter.py")), suffix,
+             *(["--preview"] if preview else [])],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
             env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -90,7 +112,7 @@ def _filter_upload(data: bytes, suffix: str) -> bytes:
     if result.returncode == 2:
         raise ManagerError(422, "No readable text found. Use a text document or attach a screenshot.")
     if result.returncode == 3:
-        raise ManagerError(413, "Use at most 100 PDF pages, 1 MiB of text or a 5 MiB still image up to 25 MP")
+        raise ManagerError(413, "Use at most 100 PDF pages, 1 MiB of text or an 8 MiB still image up to 25 MP")
     if result.returncode or not result.stdout or len(result.stdout) > MAX_BYTES:
         raise ManagerError(422, "Cannot read this file. Check the format and remove any password or macros.")
     return result.stdout
@@ -113,8 +135,8 @@ def _admit(item: object, remote: bool = False) -> tuple[str, str, bytes]:
     suffix = Path(name).suffix.lower()
     if suffix in IMAGE_FORMATS:
         mime = match.group(1)
-        if mime != "image/" + IMAGE_FORMATS[suffix].lower() or len(data) > 5 * 1024 * 1024:
-            raise ManagerError(400, "Image type must match its extension and size must be at most 5 MiB")
+        if mime != "image/" + IMAGE_FORMATS[suffix].lower():
+            raise ManagerError(400, "Image type must match its extension")
         try:
             data = _filter_upload(data, suffix) if remote else clean_image(data, suffix)
         except ValueError as exc:

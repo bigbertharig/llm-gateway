@@ -39,12 +39,13 @@ from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
 from .coding_workspace import (_windows_open, explorer_location, explorer_mounts, list_files,
                                read_file, read_image, search_files, save_file)
-from .transfers import selected_items
-from . import anchors, dashboard_mcp_servers, tool_runtime
+from .transfers import chat_image_preview, selected_items
+from .upload_filter import MAX_UPLOAD_BYTES
+from . import anchors, dashboard_mcp_servers, peer_preview, tool_runtime
 
 MAX_MESSAGE = 64_000
 MAX_IMAGES = 3
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = MAX_UPLOAD_BYTES
 MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024
 IMAGE_DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$")
 MAX_FILES = 3
@@ -986,7 +987,7 @@ class ChatStore:
     def set_local_access(self, cid: str, access: str) -> dict:
         with self._db() as db:
             db.execute("UPDATE conversations SET local_access=?,updated_at=? "
-                       "WHERE id=? AND provider='local'", (access, _now(), cid))
+                       "WHERE id=? AND provider IN ('local','claude_code')", (access, _now(), cid))
         return self.get(cid)
 
     def set_codex_model(self, cid: str, model: str) -> None:
@@ -1001,6 +1002,25 @@ class ChatStore:
             db.execute("UPDATE conversations SET codex_model=?,codex_effort=?,codex_reviewer=?,codex_access=?,updated_at=? "
                        "WHERE id=? AND provider IN ('codex','codex_api')", (model, effort, reviewer, access, _now(), cid))
         return self.get(cid)
+
+    def transcript_image(self, cid: str, ref: str) -> tuple[bytes, str]:
+        """Read only an image belonging to this conversation, never an inbox path."""
+        match = re.fullmatch(r"(message|turn)-([0-9a-f]{1,32})-([0-9]{1,3})", ref)
+        if not match:
+            raise ManagerError(404, "image not found")
+        kind, key, index = match.groups()
+        query = ("SELECT attachments FROM messages WHERE conversation_id=? AND id=?" if kind == "message"
+                 else "SELECT attachments FROM turns WHERE conversation_id=? AND id=?")
+        with self._db() as db:
+            row = db.execute(query, (cid, key)).fetchone()
+        items = json.loads(row["attachments"] or "[]") if row else []
+        if int(index) >= len(items):
+            raise ManagerError(404, "image not found")
+        image = items[int(index)]
+        encoded = IMAGE_DATA_URL.fullmatch(image.get("data_url") or "")
+        if image.get("method") or not encoded:
+            raise ManagerError(404, "image not found")
+        return base64.b64decode(encoded.group(2), validate=True), encoded.group(1)
 
     def get(self, cid: str, after_message_id: int = 0, after_event_id: int = 0) -> dict:
         with self._db() as db:
@@ -1657,6 +1677,30 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             # summary must never let the next turn continue in the mutated cache.
             raise
 
+    async def provider_options() -> dict:
+        async def account(bridge) -> dict:
+            try:
+                return await bridge.account()
+            except (ClaudeCodeError, CodexBridgeError, AttributeError):
+                return {"connected": False}
+
+        claude_code_account, codex_subscription_account, codex_api_account = await asyncio.gather(
+            account(claude_code), account(codex), account(codex_api))
+        return {
+            "claude_api_available": claude.available(),
+            "claude_code_available": claude_code_account.get("connected") is True,
+            "codex_subscription_available": codex_subscription_account.get("connected") is True,
+            "codex_api_available": codex_api_account.get("connected") is True,
+            "cloud_models": [{"id": "openrouter/" + model, "model": model,
+                              "provider": "openrouter", "description": "OpenRouter cloud model"}
+                             for model in openrouter.models()],
+        }
+
+    @r.get("/providers")
+    async def providers():
+        """Cloud choices do not depend on Orchestration or rig reachability."""
+        return await provider_options()
+
     @r.get("/options")
     async def options():
         try:
@@ -1746,23 +1790,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                               "working": (bool(cid in active_local or owner.get("last_turn_state") == "running")
                                           if owner else None),
                               "parkable": bool(cid and place["chat_id"].startswith("dash-"))})
-        claude_code_account = await claude_code.account()
-        try:
-            codex_subscription_account = await codex.account()
-        except (CodexBridgeError, AttributeError):
-            codex_subscription_account = {"connected": False}
-        try:
-            codex_api_account = await codex_api.account()
-        except (CodexBridgeError, AttributeError):
-            codex_api_account = {"connected": False}
+        providers = await provider_options()
         return {"rig_available": rig_available, "rig_busy": availability["busy"],
-                "claude_api_available": claude.available(),
-                "claude_code_available": claude_code_account.get("connected") is True,
-                "codex_subscription_available": codex_subscription_account.get("connected") is True,
-                "codex_api_available": codex_api_account.get("connected") is True,
-                "cloud_models": [{"id": "openrouter/" + model, "model": model,
-                                  "provider": "openrouter", "description": "OpenRouter cloud model"}
-                                 for model in openrouter.models()],
+                **providers,
                 "codex_attachment_capabilities": {"native_inputs": ["text", "image/png", "image/jpeg", "image/webp"],
                     "converted_inputs": ["pdf", "text_file"]},
                 "chat_placements": chat_placements,
@@ -1935,9 +1965,35 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 current[key] = [row for row in current[key] if row['created_at'] >= cutoff]
         return current
 
+    def compact_transcript(current: dict) -> dict:
+        # Only modify the wire representation. Full exports and model inputs stay inline.
+        def reference_images(row, kind):
+            for index, item in enumerate(row.get("attachments") or []):
+                if not item.get("method") and (item.get("data_url") or "").startswith("data:image/"):
+                    del item["data_url"]
+                    item["conversation_id"] = current["id"]
+                    item["image_ref"] = f"{kind}-{row['id']}-{index}"
+
+        for message in current["messages"]:
+            reference_images(message, "message")
+        for turn in current["historical_turns"]:
+            reference_images(turn, "turn")
+        if current.get("last_turn"):
+            reference_images(current["last_turn"], "turn")
+        return current
+
     @r.get("/conversations/{cid}")
-    async def get(cid: str, recent: bool = False):
-        return snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
+    async def get(cid: str, recent: bool = False, compact_images: bool = False,
+                  image: str | None = None, preview: bool = False):
+        if image is not None:
+            data, mime = await asyncio.to_thread(get_store(cid).transcript_image, cid, image)
+            if preview:
+                data = await asyncio.to_thread(chat_image_preview, data, mime)
+                mime = "image/webp"
+            return Response(data, media_type=mime, headers={
+                "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        current = snapshot(await asyncio.to_thread(get_store(cid).get, cid), recent)
+        return compact_transcript(current) if compact_images else current
 
     async def check_anchor(cid: str, action: str = "refresh") -> str | dict:
         try:
@@ -1964,7 +2020,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.get("/conversations/{cid}/delta")
     async def get_delta(cid: str, after_message_id: int = 0,
                         after_event_id: int = 0, history_token: str = '',
-                        turn_token: str = ''):
+                        turn_token: str = '', compact_images: bool = False):
         """Return appended rows and changed turn state for a cached mobile chat."""
         if min(after_message_id, after_event_id) < 0 or max(after_message_id, after_event_id) >= 2**63:
             raise ManagerError(400, 'invalid conversation cursor')
@@ -1972,6 +2028,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         history = current['historical_turns']
         next_history_token = transcript_token([row['id'] for row in history])
         next_turn_token = transcript_token(current['last_turn'])
+        if compact_images:
+            compact_transcript(current)
         return {
             **current,
             'historical_turns': history if next_history_token != history_token else [],
@@ -1983,13 +2041,33 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             'auto_continue': current['auto_continue'],
         }
 
+    chat_data_root = root
+
     @r.get("/workspaces")
     async def explorer_workspaces():
-        return {"workspaces": [str(path) for path in codex.workspaces if path.is_dir()]}
+        roots = [path for path in codex.workspaces if path.is_dir()]
+        mounts = []
+        for root in roots:
+            try:
+                registered = await asyncio.to_thread(explorer_mounts, root)
+            except (OSError, ValueError):
+                continue
+            mounts.extend({"root": str(root), "name": name, "target": str(target)}
+                          for name, target in registered.items())
+        return {"workspaces": [str(root) for root in roots], "mounts": mounts,
+                "peer_roots": peer_preview.roots(anchors.load_peer(chat_data_root))}
 
     @r.get("/workspaces/{operation}")
     async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):
         try:
+            peer = anchors.load_peer(chat_data_root)
+            if root in peer_preview.roots(peer):
+                result = await asyncio.to_thread(peer_preview.read, peer, root, path, operation)
+                headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+                if operation == "image":
+                    data, media_type = result
+                    return Response(data, media_type=media_type, headers=headers)
+                return Response(json.dumps(result), media_type="application/json", headers=headers)
             workspace = codex.workspace(root)
             mounts = await asyncio.to_thread(explorer_mounts, workspace)
             selected, relative, mount = explorer_location(workspace, path, mounts)
@@ -2084,8 +2162,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.post("/conversations/{cid}/local/access")
     async def local_access_settings(cid: str, request: Request):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
-        if conversation["provider"] != "local":
-            raise ManagerError(400, "Local model access settings require a local conversation")
+        if conversation["provider"] not in ("local", "claude_code"):
+            raise ManagerError(400, "Access settings require a local or Claude Code conversation")
         if cid in active_local or (conversation["last_turn"] and conversation["last_turn"]["state"] == "running"):
             raise ManagerError(409, "Wait for the current local turn before changing access")
         body = await _json_body(request)
@@ -2374,6 +2452,13 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         started = time.monotonic()
         claude_tasks[cid] = asyncio.current_task()
 
+        registered_workspaces = list(getattr(codex, "workspaces", ()))
+        for root in tuple(registered_workspaces):
+            try:
+                registered_workspaces.extend(explorer_mounts(Path(root)).values())
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+
         async def session_started(session, pid):
             await asyncio.to_thread(store.save_claude_session, turn_id, session, pid, files)
 
@@ -2382,6 +2467,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             result = await claude_code.turn(
                 conversation.get("thread_id"), message + ("\n\n" + _file_context(files) if files else ""),
                 workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface,
+                access=conversation.get("local_access") or "local",
+                additional_workspaces=registered_workspaces,
                 on_started=session_started)
             if not conversation.get("thread_id"):
                 await asyncio.to_thread(store.set_thread, cid, result["session_id"])

@@ -176,6 +176,10 @@ def read_image(root: Path, path: str) -> tuple[bytes, str]:
             raise ValueError('Workspace image exceeds the viewer limit')
         with os.fdopen(os.dup(fd), 'rb') as source:
             data = source.read()
+    return image_response(data)
+
+
+def image_response(data: bytes) -> tuple[bytes, str]:
     if data.startswith(b'\x89PNG\r\n\x1a\n'):
         media_type = 'image/png'
     elif data.startswith(b'\xff\xd8\xff'):

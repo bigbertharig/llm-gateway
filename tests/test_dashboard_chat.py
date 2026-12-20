@@ -24,6 +24,7 @@ from llm_gateway.dashboard.chat import (APP_SERVER_RECOVERY_PROMPT, ChatStore, _
                                         context_history, active_context, context_checkpoint_cut,
                                         shared_history_handoff, requested_page_url,
                                         malformed_reasoning, router)
+from llm_gateway.dashboard.cloud_settings import CloudSettings
 from llm_gateway.lan_dashboard import _allowed
 from llm_gateway.orchestration_client import RigUnavailable
 from llm_gateway.orchestration_client import ManagerError
@@ -58,6 +59,37 @@ def test_cloud_gateway_keeps_legacy_history_without_running_a_local_endpoint(tmp
             assert "Orchestration" in reply.json()["error"]
 
 
+def test_cloud_provider_choices_do_not_wait_for_orchestration(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+
+    class Manager:
+        async def chat_availability(self):
+            raise AssertionError("provider discovery must not contact Orchestration")
+
+    class Profiles:
+        shared = {}
+        chat_offers = {}
+
+    class Codex:
+        workspaces = []
+        async def account(self):
+            return {"connected": False}
+
+    class ClaudeCode:
+        async def account(self):
+            return {"connected": True, "auth_method": "claude.ai"}
+
+    app = FastAPI()
+    app.include_router(router(Manager(), Profiles(), None, Codex(),
+                              cloud_settings=CloudSettings(tmp_path / "cloud"),
+                              claude_code=ClaudeCode()))
+    with TestClient(app) as client:
+        providers = client.get("/dashboard/api/chat/providers")
+    assert providers.status_code == 200
+    assert providers.json()["claude_code_available"] is True
+    assert providers.json()["codex_subscription_available"] is False
+
+
 def test_dashboard_exposes_workspace_selection_only_in_coding():
     page = (Path(__file__).parents[1] / "src/llm_gateway/dashboard/static/index.html").read_text(encoding="utf-8")
     static = Path(__file__).parents[1] / "src/llm_gateway/dashboard/static"
@@ -78,6 +110,8 @@ def test_dashboard_exposes_workspace_selection_only_in_coding():
     assert "Local agent capacity" not in page
     assert "The manager controls model loading and GPU placement" not in page
     assert "box.append(activity, item)" in page
+    assert 'claude_code: "Claude"' in page
+    assert "Read registered projects without shell or WebFetch" in page
 
 
 def test_codex_attachment_original_is_private_complete_and_conversation_scoped(tmp_path):
@@ -136,6 +170,9 @@ def test_chat_store_persists_and_checks_concurrent_turns(tmp_path):
     assert saved["messages"][0]["attachments"] == [image]
     assert saved["messages"][1]["attachments"] == []
     assert ChatStore(root).get(c["id"])["messages"][1]["content"] == "world"
+    claude = store.create("Claude Code", "claude_code")
+    assert store.set_local_access(claude["id"], "full")["local_access"] == "full"
+    store.delete(claude["id"])
     assert store.switch_model(c["id"], "small", "large")["model"] == "large"
     assert store.list()[0]["last_message_at"] == saved["messages"][-1]["created_at"]
     try:
@@ -1031,6 +1068,7 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
 def test_lan_chat_routes_are_explicit():
     cid = "a" * 32
     assert _allowed("GET", "/dashboard/api/chat/options")
+    assert _allowed("GET", "/dashboard/api/chat/providers")
     assert _allowed("POST", "/dashboard/api/chat/conversations")
     assert _allowed("GET", "/dashboard/api/transfers")
     assert _allowed("POST", "/dashboard/api/transfers")
@@ -1612,6 +1650,49 @@ def test_codex_status_reports_subscription_windows_without_account_details(monke
     assert calls == ["account/read", "account/rateLimits/read"]
 
 
+def test_compact_chat_images_are_scoped_and_full_transcript_is_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    store = ChatStore(tmp_path / "chat")
+    cid = store.create("Codex", "codex")["id"]
+    other = store.create("Codex", "codex")["id"]
+    import io
+    from PIL import Image
+    source = io.BytesIO()
+    Image.new("RGB", (1200, 600), "green").save(source, format="PNG")
+    payload = source.getvalue()
+    image = {"name": "map.png", "type": "image/png",
+             "data_url": "data:image/png;base64," + base64.b64encode(payload).decode()}
+    turn = store.begin_turn(cid, 0, "Codex", "inspect", [image])
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    app.include_router(router(None, None, None))
+    base = "/dashboard/api/chat/conversations/"
+    with TestClient(app) as client:
+        active = client.get(base + cid + "?recent=true&compact_images=true").json()
+        ref = active["last_turn"]["attachments"][0]["image_ref"]
+        assert client.get(base + cid, params={"image": ref}).content == payload
+        store.append_exchange(cid, 0, "Codex", "inspect", "done", turn_id=turn, attachments=[image])
+        full = client.get(base + cid).json()
+        assert full["messages"][0]["attachments"] == [image]
+        for suffix in ("?recent=true&compact_images=true", "/delta?compact_images=true"):
+            result = client.get(base + cid + suffix)
+            assert b"data:image" not in result.content
+            compact = result.json()
+            assert compact["_turn_token"] == full["_turn_token"]
+            ref = compact["messages"][0]["attachments"][0]["image_ref"]
+            response = client.get(base + cid, params={"image": ref})
+            assert response.headers["content-type"] == "image/png"
+            assert response.content == payload
+            thumb = client.get(base + cid, params={"image": ref, "preview": True})
+            assert thumb.headers["content-type"] == "image/webp"
+            assert Image.open(io.BytesIO(thumb.content)).size == (440, 220)
+            assert client.get(base + other, params={"image": ref, "preview": True}).status_code == 404
+            assert client.get(base + other, params={"image": ref}).status_code == 404
+            assert client.get(base + cid, params={"image": "../file"}).status_code == 404
+        assert client.get(base + cid).json() == full
+
+
 def test_sidebar_and_recent_transcript_leave_full_history_intact(tmp_path, monkeypatch):
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
     store = ChatStore(tmp_path / "chat")
@@ -1717,3 +1798,42 @@ def test_explorer_reads_registered_root_without_a_conversation(tmp_path, monkeyp
     path = "/mobile/api/chat/workspaces/search"
     assert operation("GET", path) == ("workspace-read", base + "/search")
     assert operation("POST", path) is None
+
+
+def test_peer_preview_is_opt_in_read_only_and_uncached(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from llm_gateway.dashboard import peer_preview, anchors
+    from llm_gateway.app import create_app
+    from llm_gateway.settings import Settings
+
+    root = "/home/peer/results"
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.setenv("CODEX_CHAT_WORKSPACES", str(tmp_path))
+    monkeypatch.setattr(anchors, "lan_ssh", lambda *_: ["ssh", "paired-host"])
+    calls = []
+
+    def run(command, *, input, **kwargs):
+        calls.append(json.loads(input))
+        assert "test name" not in command[-1]
+        return subprocess.CompletedProcess(command, 0, b"hello")
+
+    base = "/dashboard/api/chat/workspaces"
+    params = {"root": root, "path": "test name.md"}
+    with TestClient(create_app(Settings.from_env(), orchestration=None)) as client:
+        assert client.get(base).json()["peer_roots"] == []
+        assert client.get(base + "/file", params=params).status_code == 400
+        (tmp_path / "anchor-peer.json").write_text(json.dumps({
+            "host": "peer", "network": "local", "address": "host", "preview_roots": [root]}))
+        assert client.get(base).json()["peer_roots"] == [root]
+        monkeypatch.setattr(peer_preview.subprocess, "run", run)
+        for path in ("../outside", ".env", "/absolute", "a//b", "a\\b", "a\x00b"):
+            assert client.get(base + "/file", params=dict(params, path=path)).status_code == 400
+        assert client.get(base + "/tree", params=params).status_code == 400
+        assert not calls
+        response = client.get(base + "/file", params=params)
+        assert response.json()["read_only"] and response.json()["content"] == "hello"
+        assert "no-store" in response.headers["cache-control"]
+        assert calls == [[["home", "peer", "results", "test name.md"], 1000000]]
+        assert client.get(base + "/image", params=params).status_code == 400

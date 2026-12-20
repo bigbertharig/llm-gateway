@@ -588,6 +588,10 @@ class CodexBridge:
                    effort: str | None = None, reviewer: str = "user",
                    mode: str = "coding", access: str = "local",
                    conversation_id: str | None = None, surface: str = "local") -> tuple[str, str]:
+        # Gateway already published a new running turn. Polls and checkpoints
+        # during thread/resume must not see the completed turn's activity.
+        if thread_id:
+            self.recent.pop(thread_id, None)
         if mode not in ("chat", "coding"):
             raise CodexBridgeError("Invalid Codex conversation mode")
         workspace = self.research_workspace(cwd) if mode == "chat" else self.workspace(cwd)

@@ -186,9 +186,14 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
         calls = []
         async def account(self): return {"connected": True, "auth_method": "claude.ai"}
         async def turn(self, session_id, prompt, *, workspace, **kwargs):
-            self.calls.append((session_id, prompt, workspace))
+            self.calls.append((session_id, prompt, workspace, kwargs))
             return {"answer": "Subscription answer", "session_id": session_id or "session-1",
                     "usage": {"input_tokens": 6, "output_tokens": 2}, "model": "Claude Code"}
+
+    class Codex:
+        workspaces = [tmp_path / "registered-repo"]
+        def research_workspace(self):
+            return tmp_path / "research"
 
     class Profiles:
         shared = {}
@@ -202,16 +207,21 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
     app.add_exception_handler(
         ManagerError, lambda _request, exc: JSONResponse(
             {"error": {"message": str(exc)}}, status_code=exc.status))
-    app.include_router(chat.router(Manager(), Profiles(), None, claude_code=bridge))
+    app.include_router(chat.router(Manager(), Profiles(), None, Codex(), claude_code=bridge))
     with TestClient(app) as client:
         created = client.post("/dashboard/api/chat/conversations", json={
             "model": "Claude Code", "mode": "chat"}).json()
         first = client.post(f"/dashboard/api/chat/conversations/{created['id']}/turn", json={
             "model": "Claude Code", "message": "Hi"})
+        changed = client.post(f"/dashboard/api/chat/conversations/{created['id']}/local/access",
+                              json={"access": "full"})
         second = client.post(f"/dashboard/api/chat/conversations/{created['id']}/turn", json={
             "model": "Claude Code", "message": "Continue"})
         saved = client.get(f"/dashboard/api/chat/conversations/{created['id']}").json()
     assert created["provider"] == "claude_code"
-    assert first.status_code == second.status_code == 200
+    assert first.status_code == changed.status_code == second.status_code == 200
     assert bridge.calls[0][0] is None and bridge.calls[1][0] == "session-1"
+    assert bridge.calls[0][3]["access"] == "local"
+    assert bridge.calls[0][3]["additional_workspaces"] == Codex.workspaces
+    assert bridge.calls[1][3]["access"] == "full"
     assert saved["thread_id"] == "session-1"
