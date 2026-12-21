@@ -10,7 +10,8 @@
     "harness-control/1",
     "harness-event/v1",
     "orchestration-control/1",
-    "stdio MCP"
+    "stdio MCP",
+    "task-status/1"
   ],
   "local_runtime_control": "orchestration-control/1",
   "runtime_decision_owner": "llm_orchestration"

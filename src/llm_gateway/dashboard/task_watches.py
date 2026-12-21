@@ -1,0 +1,209 @@
+"""Durable local task notifications. No subprocess or model needs to remain attached."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import socket
+import sqlite3
+import time
+import uuid
+
+DEFAULT_ROOT = Path.home() / ".local/share/llm-gateway/chat"
+LIMIT = 1024
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS task_watches (
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    source TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    producer TEXT NOT NULL, task_group TEXT NOT NULL, run TEXT NOT NULL, expires REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting', outcome TEXT, delivery_turn TEXT,
+    UNIQUE(conversation_id,producer,task_group,run)
+)"""
+
+
+def initialize(db):
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    if "campaign" in {row[1] for row in db.execute("PRAGMA table_info(task_watches)")}:
+        db.execute("ALTER TABLE task_watches RENAME TO legacy_watches")
+        db.execute(SCHEMA)
+        db.execute("""INSERT INTO task_watches SELECT id, conversation_id, source,
+            CASE WHEN campaign='' THEN '' ELSE 'benchmarking' END, campaign, run, expires,
+            state, outcome, delivery_turn FROM legacy_watches""")
+        db.execute("DROP TABLE legacy_watches")
+    else:
+        db.execute(SCHEMA)
+
+
+def routes():
+    try:
+        config = json.loads(os.getenv("GATEWAY_TASK_SOCKETS", "{}"))
+    except ValueError:
+        return {}
+    if not isinstance(config, dict) or not hasattr(socket, "AF_UNIX"):
+        return {}
+    return {key: path for key, path in config.items()
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", key)
+            and isinstance(path, str) and path.startswith("/")}
+
+
+def hint(root, turn):
+    producers = sorted(routes())
+    if not producers and os.getenv("GATEWAY_TASK_WATCHES") != "1":
+        return ""
+    cmd = shlex.join(["python3", str(Path(__file__).resolve()), "--root", str(root)])
+    register_cmd = f"{cmd} watch {turn} RUN_ID"
+    managed = ""
+    if producers:
+        managed = (f"For managed tasks from {', '.join(producers)} use "
+                   f"'{register_cmd} --producer PRODUCER --group GROUP' after launch. "
+                   "Use the producer's exact group (campaign name) and run ID. "
+                   "Exchange IDs only. Use the task summary, never open private receipts. ")
+    return (f"\n\n[Gateway background tasks] {managed}"
+            f"For independent callback jobs register with '{register_cmd}' and arrange for the worker to call "
+            f"'{cmd} finish WATCH_ID completed' or 'failed'. Use unique run IDs. "
+            "After verified registration, tell the user and END this turn. Gateway starts a fresh "
+            "turn on completion. Do not poll or keep a terminal open. Use list or cancel WATCH_ID "
+            "to inspect or stop notifications. Do not register another watch for the same result.")
+
+
+def register(db, source, run, producer="", group="", hours=24):
+    if bool(producer) != bool(group):
+        raise ValueError("Provide both producer and group, or neither for a callback")
+    for value in [run] + ([producer, group] if producer else []):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+            raise ValueError("Use a unique alphanumeric job name with optional dots, dashes or underscores")
+    if not 1 <= hours <= 168:
+        raise ValueError("Choose a timeout between 1 and 168 hours")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("""SELECT t.conversation_id FROM turns t JOIN conversations c ON c.id=t.conversation_id
+        WHERE t.id=? AND t.state='running' AND t.stop_requested=0 AND t.surface IN ('local','mobile')
+        AND c.provider IN ('codex','codex_api') AND c.mode='coding'""", (source,)).fetchone()
+    if not row:
+        raise ValueError("Registration requires the current running Codex coding turn")
+    cid = row[0]
+    db.execute("""INSERT INTO task_watches(id,conversation_id,source,producer,task_group,run,expires)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(conversation_id,producer,task_group,run) DO NOTHING""",
+               (uuid.uuid4().hex, cid, source, producer, group, run, time.time() + hours * 3600))
+    return dict(db.execute("SELECT * FROM task_watches WHERE conversation_id=? AND producer=? AND task_group=? AND run=?",
+                           (cid, producer, group, run)).fetchone())
+
+
+def finish(db, wid, result):
+    if result not in ("completed", "failed"):
+        raise ValueError("Unknown task outcome")
+    if not db.execute("""UPDATE task_watches SET state='ready',outcome=?
+        WHERE id=? AND producer='' AND state='waiting'""", (result, wid)).rowcount:
+        row = db.execute("SELECT outcome FROM task_watches WHERE id=? AND producer=''", (wid,)).fetchone()
+        if not row or row[0] != result:
+            raise ValueError("Unknown, cancelled or conflicting task")
+
+
+def exchange(endpoint, query):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(2)
+        client.connect(endpoint)
+        client.sendall(json.dumps(query, separators=(",", ":")).encode() + b"\n")
+        with client.makefile("rb") as stream:
+            raw = stream.readline(LIMIT + 1)
+    if len(raw) > LIMIT or not raw.endswith(b"\n"):
+        raise ValueError("Invalid status frame")
+    return json.loads(raw)
+
+
+def task_outcome(job):
+    if not job["producer"]:
+        return None
+    try:
+        endpoint = routes()[job["producer"]]
+        identity = {"producer": job["producer"], "group": job["task_group"], "task_id": job["run"]}
+        reply = exchange(endpoint, dict(identity, schema="task-status-request/1"))
+        if (not isinstance(reply, dict) or set(reply) != {*identity, "state", "completed", "total", "schema"}
+                or reply["schema"] != "task-status/1" or any(reply[k] != v for k, v in identity.items())
+                or reply["state"] not in ("completed", "partial", "interrupted", "failed")):
+            return None
+        done, total = reply["completed"], reply["total"]
+        if type(done) is not int or type(total) is not int or not 0 <= done <= total <= 1000000:
+            return None
+        if reply["state"] == "completed" and (not total or done != total):
+            return None
+        return f"{reply['state']} ({done}/{total} completed)"
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def ready(store):
+    with store._db() as db:
+        waiting = db.execute("SELECT * FROM task_watches WHERE state='waiting'").fetchall()
+    for job in waiting:
+        outcome = task_outcome(job)
+        if not outcome and time.time() >= job["expires"]:
+            outcome = "notification timeout (task outcome unknown)"
+        if outcome:
+            with store._db() as db:
+                db.execute("UPDATE task_watches SET state='ready',outcome=? WHERE id=? AND state='waiting'",
+                           (outcome, job["id"]))
+    with store._db() as db:
+        return [dict(r) for r in db.execute("""SELECT w.*,t.surface FROM task_watches w
+            JOIN turns t ON t.id=w.source WHERE w.state='ready' AND t.stop_requested=0
+            AND NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id=w.conversation_id AND state='running')
+            AND NOT EXISTS (SELECT 1 FROM auto_continuations WHERE conversation_id=w.conversation_id
+                            AND state IN ('scheduled','running')) ORDER BY w.rowid""")]
+
+
+def claim(db, cid, wid, turn):
+    # Same transaction as INSERT INTO turns. A concurrent scheduler or cancellation wins only once.
+    return db.execute("""UPDATE task_watches SET state='dispatched', delivery_turn=?
+        WHERE id=? AND conversation_id=? AND state='ready'
+        AND NOT EXISTS (SELECT 1 FROM auto_continuations WHERE conversation_id=?
+                        AND state IN ('scheduled','running'))
+        AND EXISTS (SELECT 1 FROM turns WHERE id=task_watches.source AND stop_requested=0)""",
+                      (turn, wid, cid, cid)).rowcount
+
+
+def prompt(job):
+    name = "/".join(filter(None, (job["producer"], job["task_group"], job["run"])))
+    return (f"[Gateway task update] {name} — {job['outcome']}. "
+            "Report this summary briefly. Do not open private receipts. Follow the latest user instructions. "
+            "Continue only previously authorized work. Do not restart a job just because this alert arrived.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(os.getenv("CHAT_DATA_ROOT", DEFAULT_ROOT)))
+    commands = parser.add_subparsers(dest="action", required=True)
+    watch = commands.add_parser("watch")
+    watch.add_argument("turn")
+    watch.add_argument("run")
+    watch.add_argument("--producer", default="")
+    watch.add_argument("--group", default="")
+    watch.add_argument("--hours", type=int, default=24)
+    end = commands.add_parser("finish")
+    end.add_argument("id")
+    end.add_argument("result", choices=["completed", "failed"])
+    commands.add_parser("cancel").add_argument("id")
+    commands.add_parser("list")
+    args = parser.parse_args()
+    try:
+        with sqlite3.connect((args.root / "conversations.sqlite3").resolve().as_uri() + "?mode=rw",
+                             uri=True, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            if args.action == "watch":
+                output = register(db, args.turn, args.run, args.producer, args.group, args.hours)
+            elif args.action == "finish":
+                finish(db, args.id, args.result)
+                output = {"id": args.id, "result": args.result}
+            elif args.action == "cancel":
+                count = db.execute("UPDATE task_watches SET state='cancelled' WHERE id=? "
+                                   "AND state IN ('waiting','ready')", (args.id,)).rowcount
+                output = {"cancelled": count}
+            else:
+                output = [dict(r) for r in db.execute("SELECT * FROM task_watches ORDER BY rowid DESC LIMIT 100")]
+        print(json.dumps(output))
+    except (sqlite3.Error, ValueError, OSError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

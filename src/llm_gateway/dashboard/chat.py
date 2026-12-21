@@ -41,6 +41,7 @@ from .coding_workspace import (_windows_open, explorer_location, explorer_mounts
                                read_file, read_image, search_files, save_file)
 from .transfers import chat_image_preview, selected_items
 from .upload_filter import MAX_UPLOAD_BYTES
+from . import task_watches
 from . import anchors, dashboard_mcp_servers, peer_preview, tool_runtime
 
 MAX_MESSAGE = 64_000
@@ -784,6 +785,7 @@ class ChatStore:
                                       ("local_access", "TEXT NOT NULL DEFAULT 'local'")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE conversations ADD COLUMN {name} {definition}")
+            task_watches.initialize(db)
             db.execute(anchors.SCHEMA)
             db.execute(anchors.CHECKPOINTS)
             for name in ("shared_chat_id", "shared_instance_id", "display_name"):
@@ -1203,6 +1205,8 @@ class ChatStore:
             running = db.execute(
                 "UPDATE turns SET stop_requested=1 WHERE conversation_id=? AND id=? AND state='running'",
                 (cid, turn_id)).rowcount
+            pending += db.execute("UPDATE task_watches SET state='cancelled' WHERE conversation_id=? "
+                                  "AND source=? AND state IN ('waiting','ready')", (cid, turn_id)).rowcount
             if pending:
                 db.execute("UPDATE turns SET stop_requested=1 WHERE id=?", (turn_id,))
             if not pending and not running:
@@ -1333,7 +1337,7 @@ class ChatStore:
 
     def begin_turn(self, cid: str, expected_count: int, model: str, prompt: str,
                    attachments: list[dict] | None = None, surface: str | None = None,
-                   peer_checkpoint: dict | None = None) -> str:
+                   peer_checkpoint: dict | None = None, watch_id: str | None = None) -> str:
         if surface is not None and surface not in ("local", "mobile"):
             raise ValueError("invalid turn surface")
         turn_id, now = uuid.uuid4().hex, _now()
@@ -1354,6 +1358,8 @@ class ChatStore:
                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (turn_id, cid, prompt, "running", now, now, json.dumps(attachments or []),
                         self.runner_pid, self.runner_identity, surface))
+            if watch_id and not task_watches.claim(db, cid, watch_id, turn_id):
+                raise ManagerError(409, "Task notification already handled or deferred")
             if peer_checkpoint:
                 db.execute("INSERT INTO chat_anchor_turn_checkpoints VALUES (?,?)",
                            (turn_id, json.dumps(peer_checkpoint, ensure_ascii=False)))
@@ -2329,7 +2335,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     async def start_codex_turn(cid: str, conversation: dict, prompt: str,
                                images: list[dict], attachment_meta: list[dict],
                                file_context: str, surface: str, compact: bool = False,
-                               recovery: dict | None = None, peer_checkpoint: dict | None = None) -> dict:
+                               recovery: dict | None = None, peer_checkpoint: dict | None = None,
+                               watch_id: str | None = None) -> dict:
         codex_bridge = conversation_codex(conversation)
         codex_model_name = "Codex API" if conversation["provider"] == "codex_api" else "Codex"
         if cid in active_codex:
@@ -2342,7 +2349,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             else:
                 turn_id = await asyncio.to_thread(
                     get_store(cid).begin_turn, cid, len(conversation["messages"]),
-                    codex_model_name, prompt, images + attachment_meta, surface, peer_checkpoint)
+                    codex_model_name, prompt, images + attachment_meta, surface, peer_checkpoint, watch_id)
         except BaseException:
             active_codex.discard(cid)
             raise
@@ -2384,7 +2391,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 thread_id, answer = await codex_bridge.turn(
                     conversation["thread_id"], codex_prompt(conversation, codex_checkpoint_prompt(
                         recovery_prompt(recovery) if recovery else prompt, peer_checkpoint)) +
-                    ("\n\n" + file_context if file_context else ""),
+                    ("\n\n" + file_context if file_context else "") +
+                    (task_watches.hint(root, turn_id) if conversation["mode"] == "coding"
+                     and get_store(cid) is get_store() else ""),
                     conversation["cwd"], save_thread, images=images,
                     model=conversation["codex_model"], effort=conversation["codex_effort"],
                     reviewer=conversation["codex_reviewer"], mode=conversation["mode"],
@@ -2534,6 +2543,40 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         except Exception as exc:
             await asyncio.to_thread(store_for_chat.finish_auto_continuation, source, "failed", str(exc))
 
+    async def deliver_watch(job):
+        cid = job["conversation_id"]
+        if cid in active_codex or cid in active_local:
+            return
+        current = await asyncio.to_thread(get_store().get, cid)
+        if not is_codex(current) or current["mode"] != "coding":
+            return
+        if current.get("anchor_state") == "linked":
+            # A background alert must not take over an unfinished peer request.
+            preview = anchors.handoff_result(await check_anchor(cid, "preview"))
+            if preview["state"] != "linked" or preview.get("checkpoint"):
+                return
+            handoff = anchors.handoff_result(await check_anchor(cid, "continue"))
+            if handoff["state"] != "linked" or handoff.get("checkpoint"):
+                return
+            current = await asyncio.to_thread(get_store().get, cid)
+        await start_codex_turn(cid, current, task_watches.prompt(job), [], [], "",
+                               job["surface"], compact=True, watch_id=job["id"])
+
+    async def task_watch_loop():
+        while True:
+            try:
+                for job in await asyncio.to_thread(task_watches.ready, get_store()):
+                    try:
+                        await deliver_watch(job)
+                    except ManagerError as exc:
+                        if exc.status != 409:
+                            log.warning("Task notification deferred: %s", exc)
+                    except Exception:
+                        log.exception("Task notification deferred")
+            except Exception:
+                log.exception("Task receipt scan failed")
+            await asyncio.sleep(15)
+
     async def auto_continue_loop() -> None:
         while True:
             try:
@@ -2557,11 +2600,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         nonlocal shutting_down
         shutting_down = False
         watcher = asyncio.create_task(anchors.watch(root))
+        notifications = asyncio.create_task(task_watch_loop())
         try:
             await auto_continue_loop()
         finally:
             shutting_down = True
-            pending = {watcher, *codex_tasks, *claude_tasks.values()}
+            pending = {watcher, notifications, *codex_tasks, *claude_tasks.values()}
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
