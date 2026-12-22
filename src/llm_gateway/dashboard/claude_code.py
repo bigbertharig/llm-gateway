@@ -23,6 +23,38 @@ class ClaudeCodeExited(ClaudeCodeError):
     """The CLI died unexpectedly, distinct from a rejected request or a user stop."""
 
 
+def _cli_servers(access: str, surface: str, session_id: str) -> tuple[dict, list[str]]:
+    """Only opt in to named user-level HTTPS servers authenticated by Claude itself."""
+    if access not in ("local", "full") or surface not in ("local", "mobile"):
+        return {}, []
+    sessions = os.getenv("GATEWAY_CLAUDE_MCP_SESSIONS", "").split()
+    if sessions and session_id not in sessions:
+        return {}, []
+    policy = os.getenv("GATEWAY_CLAUDE_MCP_" + surface.upper())
+    if not policy:
+        return {}, []
+    try:
+        grants = json.loads(policy)
+        config = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8-sig"))
+        entries = config.get("mcpServers", {})
+    except (OSError, ValueError, AttributeError):
+        return {}, []
+    servers, tools = {}, []
+    if not isinstance(grants, dict) or not isinstance(entries, dict):
+        return servers, tools
+    for name, names in grants.items():
+        entry = entries.get(name)
+        if (not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or not isinstance(names, list)
+                or not names or not all(isinstance(t, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", t) for t in names)
+                or not isinstance(entry, dict) or set(entry) != {"type", "url"}
+                or entry["type"] != "http" or not isinstance(entry["url"], str)
+                or not re.fullmatch(r"https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._/-]*)?", entry["url"])):
+            continue
+        servers[name] = entry
+        tools.extend(f"mcp__{name}__{tool}" for tool in names)
+    return servers, tools
+
+
 class ClaudeCodeBridge:
     def __init__(self, command: str | None = None):
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
@@ -34,12 +66,12 @@ class ClaudeCodeBridge:
         self.usage_cache: tuple[float, dict] | None = None
 
     async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900,
-                   input_data: bytes | None = None, on_started=None) -> tuple[int, str, str]:
+                   input_data: bytes | None = None, on_started=None, env=None) -> tuple[int, str, str]:
         if not shutil.which(self.command):
             raise ClaudeCodeError("Claude Code is not installed on the gateway host")
         try:
             process = await asyncio.create_subprocess_exec(
-                self.command, *args, cwd=str(cwd) if cwd else None,
+                self.command, *args, env=env, cwd=str(cwd) if cwd else None,
                 stdin=asyncio.subprocess.PIPE if input_data is not None else None,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             try:
@@ -237,16 +269,40 @@ class ClaudeCodeBridge:
         existing_session = bool(session_id)
         session_id = session_id or str(uuid.uuid4())
         session = ["--resume", session_id] if existing_session else ["--session-id", session_id]
-        # Safe mode excludes personal hooks/plugins/settings. Workspace and Local retain
-        # restricted mode, which removes shell/WebFetch. Local adds only Gateway-registered
-        # projects to Claude's file boundary; Full deliberately enables Claude's native tools.
         gateway_config = dashboard_mcp_servers.cloud_config(
             workspace if mode == "coding" else None, cloud_route="cloud/claude-code", mode=mode, surface=surface)
         servers, allowed = {}, []
         for name, value in gateway_config.get("mcp_servers", {}).items():
             servers[name] = {"type": "stdio", "command": value["command"], "args": value["args"]}
             allowed.extend("mcp__" + name + "__" + tool for tool in value.get("enabled_tools", []))
-        args = ["--print", "--output-format", "json", "--safe-mode"]
+        personal, grants = _cli_servers(access, surface, session_id)
+        args = ["--print", "--output-format", "json"]
+        env = None
+        if personal:
+            if servers.keys() & personal.keys():
+                raise ClaudeCodeError("Claude MCP server name conflicts with a Gateway server")
+            # Keep Gateway's project/session directory. Only the turn uses the native
+            # credential store, never Gateway login/logout or background checks.
+            env = {**os.environ, "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(Path.home() / ".claude"),
+                   "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
+            code, raw, _ = await self._run("auth", "status", "--json", env=env, timeout=20)
+            try:
+                native = json.loads(raw)
+            except ValueError:
+                native = None
+            account = await self._account()
+            if (code or not isinstance(native, dict) or native.get("loggedIn") is not True
+                    or not native.get("email") or native["email"] != account.get("email")
+                    or native.get("orgName") != account.get("organization")):
+                raise ClaudeCodeError("Sign in to the same Claude account in Gateway and the desktop CLI")
+            servers.update(personal)
+            allowed.extend(grants)
+        # --safe-mode silently drops even explicit --mcp-config entries.
+        if personal:
+            args.extend(["--setting-sources", "", "--disable-slash-commands", "--settings",
+                         json.dumps({"disableAllHooks": True, "claudeMdExcludes": ["**/*"]})])
+        else:
+            args.append("--safe-mode")
         if access != "full":
             args.append("--restricted")
         if access == "local":
@@ -258,14 +314,15 @@ class ClaudeCodeBridge:
                     roots.append(str(path))
             if roots:
                 args.extend(["--add-dir", *roots])
-        args.extend(["--permission-mode", "auto", "--permission-prompts", "none",
+        permission = "dontAsk" if personal else "auto"
+        args.extend(["--permission-mode", permission, "--permission-prompts", "none",
                      "--strict-mcp-config", "--mcp-config",
                      json.dumps({"mcpServers": servers})])
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
-        args.extend([*session, prompt])
+        args.extend([*session, "--", prompt])
         code, stdout, stderr = await self._run(
-            *args, cwd=workspace, on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
+            *args, cwd=workspace, env=env, on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
         if code in (-9, -11, -6, 0xC0000005, 0xC0000409):
             raise ClaudeCodeExited("Claude Code exited unexpectedly")
         try:

@@ -81,6 +81,44 @@ def test_access_levels_expand_only_registered_workspaces(tmp_path, monkeypatch):
     assert "--restricted" not in calls[2] and "--add-dir" not in calls[2]
 
 
+def test_native_mcp_is_scoped_to_session_surface_and_access(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("llm_gateway.dashboard.claude_code.dashboard_mcp_servers.cloud_config",
+                        lambda *args, **kwargs: {"mcp_servers": {}})
+    endpoint = {"type": "http", "url": "https://example.test/mcp"}
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "blog": endpoint, "shell": {"command": "no"}, "other": endpoint,
+        "secret": {**endpoint, "headers": {"Authorization": "private"}},
+    }}))
+    monkeypatch.setenv("GATEWAY_CLAUDE_MCP_MOBILE", json.dumps({
+        "blog": ["profile"], "shell": ["run"], "secret": ["test"]}))
+    monkeypatch.setenv("GATEWAY_CLAUDE_MCP_SESSIONS", "linked")
+    monkeypatch.delenv("GATEWAY_CLAUDE_MCP_LOCAL", raising=False)
+    bridge = ClaudeCodeBridge()
+    calls = []
+
+    async def run(*args, **kwargs):
+        if args[0] == "auth":
+            return 0, json.dumps({"loggedIn": True, "email": "test@example.test"}), ""
+        calls.append((args, kwargs))
+        return 0, json.dumps({"result": "ok"}), ""
+
+    bridge._run = run
+    for sid, surface, access in [("linked", "local", "local"), ("other", "mobile", "local"),
+                                 ("linked", "mobile", "workspace"), ("linked", "mobile", "local")]:
+        asyncio.run(bridge.turn(sid, "test", workspace=tmp_path, surface=surface, access=access))
+    for args, kwargs in calls[:-1]:
+        assert "--safe-mode" in args and kwargs["env"] is None
+    args, kwargs = calls[-1]
+    assert "--safe-mode" not in args and "--restricted" in args and "--strict-mcp-config" in args
+    assert args[args.index("--resume") + 1] == "linked"
+    assert args[args.index("--permission-mode") + 1] == "dontAsk"
+    assert args[args.index("--allowedTools") + 1] == "mcp__blog__profile"
+    assert json.loads(args[args.index("--mcp-config") + 1]) == {"mcpServers": {"blog": endpoint}}
+    assert kwargs["env"]["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == str(tmp_path / ".claude")
+
+
 def test_subscription_usage_reads_only_meter_data_without_a_prompt():
     bridge = ClaudeCodeBridge()
     calls = []

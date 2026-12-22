@@ -67,11 +67,22 @@ and API products have different credentials:
 - **Claude Code (subscription)** uses the gateway host's Claude Code login and a persistent CLI
   session. The Settings tab relays Claude Code's browser authorization URL and one-time-code prompt,
   so sign-in and sign-out are managed without moving back to the Chat sidebar or an SSH terminal.
-  Dashboard sessions always start Claude Code in safe mode. **Workspace bound** confines its file
+  Dashboard sessions start Claude Code in safe mode by default. **Workspace bound** confines its file
   tools to the selected project. **Local**, the default, retains restricted mode (no native shell or
   WebFetch) while adding every registered Gateway project to the file boundary. **Full** removes
   restricted mode and enables Claude Code's native host command and web tools. The access selector
   belongs to each conversation and can be changed only while its turn is idle.
+
+Operators can enable native Claude Code MCP authentication for Local and Full sessions.
+Set `GATEWAY_CLAUDE_MCP_LOCAL` or `GATEWAY_CLAUDE_MCP_MOBILE` independently to JSON such as
+`{"wpcom-mcp":["wpcom-user-profile"]}`. Limit access with `GATEWAY_CLAUDE_MCP_SESSIONS`,
+a space-separated list of Claude session IDs. An empty list covers all eligible sessions.
+Only named user-level HTTPS entries in `~/.claude.json` with just type and URL are imported.
+Both Claude logins must match. These turns use native credentials with Gateway session storage.
+Safe mode suppresses explicit MCP servers, so these turns instead disable hooks, slash commands
+and settings discovery, enforce strict MCP configuration and use `dontAsk`. Tools requiring
+approval outside the grants, including some file edits or commands, may be denied.
+Workspace-bound sessions never import desktop servers.
 
 Existing deployments using `CLAUDE_API_KEY_FILE` and `CLAUDE_API_MODEL` continue to work as a
 migration fallback until the Settings tab stores a replacement. Neither Claude path consumes rig GPUs.
