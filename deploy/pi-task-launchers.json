@@ -1,0 +1,1 @@
+{"benchmarking":["python3","/home/bryan/benchmarking/scripts/integration/launch_named_campaign.py","--rigctl","/home/bryan/llm-gateway/tools/rigctl.py","--rig-root","/mnt/shared/plans/shoulders/benchmarking","--local-root","/media/bryan/shared/plans/shoulders/benchmarking"]}

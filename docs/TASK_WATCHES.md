@@ -95,3 +95,26 @@ and consumes model quota when processed. This does not send an OS notification.
 Configured sockets enable the agent hint. Set GATEWAY_TASK_WATCHES=1 for callback-only use.
 For an alternate chat directory pass --root before the CLI command. The scheduler
 runs in Gateway's application lifespan. Test histories are excluded.
+
+## Launch and register with one command
+
+Set GATEWAY_TASK_LAUNCHERS to the path of an operator-managed JSON map of
+producer IDs to argument arrays. deploy/pi-task-launchers.json is the Pi example.
+The producer command receives GROUP and RUN_ID as its final two arguments.
+On success it returns a task-status-request/1 JSON object matching the watch.
+Only configure launchers for producers with a working status endpoint.
+
+    python3 "$watcher" launch TURN_ID PRODUCER GROUP RUN_ID --config /etc/llm-gateway/task-launchers.json
+
+The CLI reserves the watch before submission. A repeated registration cannot
+launch the same ID twice in a conversation. After an ambiguous submission the
+watch remains active. Verify the job with the producer before retrying. Cancel
+a watch only after confirming the job was never submitted or is no longer needed.
+
+## Scored completion
+
+After a completed status, Gateway makes one optional task-result-request/1
+query on the same socket. The result must match contracts/task-result-v1.json.
+Only validated bounded scores and identifiers enter the wake-up message. A
+missing or invalid result falls back to the execution summary. A missing
+qualification decision stays unassessed. The previous score is optional.

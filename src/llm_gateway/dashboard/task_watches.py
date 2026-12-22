@@ -7,6 +7,7 @@ import re
 import shlex
 import socket
 import sqlite3
+import subprocess
 import time
 import uuid
 
@@ -56,10 +57,15 @@ def hint(root, turn):
     register_cmd = f"{cmd} watch {turn} RUN_ID"
     managed = ""
     if producers:
-        managed = (f"For managed tasks from {', '.join(producers)} use "
+        managed = (f"Only for jobs already running without a watch from {', '.join(producers)} use "
                    f"'{register_cmd} --producer PRODUCER --group GROUP' after launch. "
                    "Use the producer's exact group (campaign name) and run ID. "
                    "Exchange IDs only. Use the task summary, never open private receipts. ")
+    config = os.getenv("GATEWAY_TASK_LAUNCHERS")
+    if config and producers:
+        managed = (f"For an authorized preinstalled campaign use ONE command: "
+                   f"'{cmd} launch {turn} PRODUCER GROUP RUN_ID --config {shlex.quote(config)}'. "
+                   "It submits and registers the watch together. Choose a fresh run ID for every repeat. Do not register twice or retry an uncertain submission. " + managed)
     return (f"\n\n[Gateway background tasks] {managed}"
             f"For independent callback jobs register with '{register_cmd}' and arrange for the worker to call "
             f"'{cmd} finish WATCH_ID completed' or 'failed'. Use unique run IDs. "
@@ -112,6 +118,27 @@ def exchange(endpoint, query):
     return json.loads(raw)
 
 
+def result_summary(identity, reply):
+    fields = {"model", "benchmark", "metric", "methodology", "thinking", "validation",
+              "qualification", "score", "samples", "previous_score", "schema"}
+    if (not isinstance(reply, dict) or set(reply) != fields | set(identity)
+            or reply["schema"] != "task-result/1" or any(reply[k] != v for k, v in identity.items())
+            or reply["validation"] != "validated" or reply["qualification"] not in ("passed", "failed", "not_assessed")
+            or reply["thinking"] not in ("on", "off", "default")
+            or type(reply["samples"]) is not int or not 0 < reply["samples"] <= 1000000):
+        return ""
+    for k in ("model", "benchmark", "methodology", "metric"):
+        if not isinstance(reply[k], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,95}", reply[k]):
+            return ""
+    score, old = reply["score"], reply["previous_score"]
+    if any(type(v) not in (int, float) or not 0 <= v <= 1 for v in ([score] if old is None else [score, old])):
+        return ""
+    comparison = "" if old is None else f", previous {old:.2%} ({100*(score-old):+.2f} pp)"
+    return (f". {reply['model']} {reply['benchmark']} {score:.2%} on {reply['samples']} samples{comparison}. "
+            f"{reply['metric']}, {reply['methodology']}, thinking {reply['thinking']}. "
+            f"Validated score. Qualification {reply['qualification']}")
+
+
 def task_outcome(job):
     if not job["producer"]:
         return None
@@ -128,7 +155,13 @@ def task_outcome(job):
             return None
         if reply["state"] == "completed" and (not total or done != total):
             return None
-        return f"{reply['state']} ({done}/{total} completed)"
+        text = f"{reply['state']} ({done}/{total} completed)"
+        if reply["state"] == "completed":
+            try:
+                text += result_summary(identity, exchange(endpoint, dict(identity, schema="task-result-request/1")))
+            except (OSError, KeyError, TypeError, ValueError, RecursionError):
+                pass  # A status-only producer is sufficient to wake the chat.
+        return text
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
@@ -165,14 +198,36 @@ def claim(db, cid, wid, turn):
 def prompt(job):
     name = "/".join(filter(None, (job["producer"], job["task_group"], job["run"])))
     return (f"[Gateway task update] {name} — {job['outcome']}. "
-            "Report this summary briefly. Do not open private receipts. Follow the latest user instructions. "
+            "Report the supplied score, sample count and comparison if present. Otherwise report execution status only. Do not open private receipts. Follow the latest user instructions. "
             "Continue only previously authorized work. Do not restart a job just because this alert arrived.")
+
+
+def launch(db, args):
+    argv = json.loads(args.config.read_text()).get(args.producer)
+    if not isinstance(argv, list) or not argv or not all(isinstance(v, str) and v for v in argv):
+        raise ValueError("No configured launcher for producer")
+    job = register(db, args.turn, args.run, args.producer, args.group)
+    if db.execute("SELECT changes()").fetchone()[0] != 1:
+        raise ValueError("Already registered. Check existing watch before retrying")
+    db.commit()  # Never hold the chat write lock across a remote submission.
+    try:
+        proc = subprocess.run([*argv, args.group, args.run], capture_output=True, timeout=90)
+        expected = dict(schema="task-status-request/1", producer=args.producer, group=args.group, task_id=args.run)
+        if proc.returncode or len(proc.stdout) > LIMIT or json.loads(proc.stdout) != expected:
+            raise ValueError("unconfirmed")
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        raise ValueError(f"Submission unconfirmed. Watch {job['id']} retained. Check before retrying") from exc
+    return {"watch": job["id"], "state": job["state"], "task": expected}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(os.getenv("CHAT_DATA_ROOT", DEFAULT_ROOT)))
     commands = parser.add_subparsers(dest="action", required=True)
+    start = commands.add_parser("launch")
+    for field in ("turn", "producer", "group", "run"):
+        start.add_argument(field)
+    start.add_argument("--config", type=Path, required=True)
     watch = commands.add_parser("watch")
     watch.add_argument("turn")
     watch.add_argument("run")
@@ -189,7 +244,9 @@ def main():
         with sqlite3.connect((args.root / "conversations.sqlite3").resolve().as_uri() + "?mode=rw",
                              uri=True, timeout=10) as db:
             db.row_factory = sqlite3.Row
-            if args.action == "watch":
+            if args.action == "launch":
+                output = launch(db, args)
+            elif args.action == "watch":
                 output = register(db, args.turn, args.run, args.producer, args.group, args.hours)
             elif args.action == "finish":
                 finish(db, args.id, args.result)
