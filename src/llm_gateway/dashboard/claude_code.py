@@ -1,4 +1,4 @@
-"""Bounded Claude Code subscription bridge for dashboard conversations."""
+"""Claude Code subscription bridge for dashboard conversations."""
 
 from __future__ import annotations
 
@@ -275,35 +275,42 @@ class ClaudeCodeBridge:
         for name, value in gateway_config.get("mcp_servers", {}).items():
             servers[name] = {"type": "stdio", "command": value["command"], "args": value["args"]}
             allowed.extend("mcp__" + name + "__" + tool for tool in value.get("enabled_tools", []))
-        personal, grants = _cli_servers(access, surface, session_id)
+        if access not in ("workspace", "local", "full") or surface not in ("local", "mobile"):
+            raise ClaudeCodeError("Invalid Claude access level or dashboard surface")
+        native = access != "workspace" and os.getenv("GATEWAY_CLAUDE_NATIVE") == "1"
+        personal, grants = ({}, []) if native else _cli_servers(access, surface, session_id)
         args = ["--print", "--output-format", "json"]
         env = None
-        if personal:
+        if personal or native:
             if servers.keys() & personal.keys():
                 raise ClaudeCodeError("Claude MCP server name conflicts with a Gateway server")
             # Keep Gateway's project/session directory. Only the turn uses the native
             # credential store, never Gateway login/logout or background checks.
-            env = {**os.environ, "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(Path.home() / ".claude"),
-                   "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
+            env = {**os.environ, "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(Path.home() / ".claude")}
+            if not native:
+                env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", CLAUDE_CODE_DISABLE_CLAUDE_MDS="1")
             code, raw, _ = await self._run("auth", "status", "--json", env=env, timeout=20)
             try:
-                native = json.loads(raw)
+                cli_account = json.loads(raw)
             except ValueError:
-                native = None
+                cli_account = None
             account = await self._account()
-            if (code or not isinstance(native, dict) or native.get("loggedIn") is not True
-                    or not native.get("email") or native["email"] != account.get("email")
-                    or native.get("orgName") != account.get("organization")):
+            if (code or not isinstance(cli_account, dict) or cli_account.get("loggedIn") is not True
+                    or not cli_account.get("email") or cli_account["email"] != account.get("email")
+                    or cli_account.get("orgName") != account.get("organization")):
                 raise ClaudeCodeError("Sign in to the same Claude account in Gateway and the desktop CLI")
             servers.update(personal)
             allowed.extend(grants)
         # --safe-mode silently drops even explicit --mcp-config entries.
-        if personal:
+        if native:
+            if access == "local":
+                args.extend(["--setting-sources", "", "--settings", '{"disableAllHooks":true}'])
+        elif personal:
             args.extend(["--setting-sources", "", "--disable-slash-commands", "--settings",
                          json.dumps({"disableAllHooks": True, "claudeMdExcludes": ["**/*"]})])
         else:
             args.append("--safe-mode")
-        if access != "full":
+        if not native and access != "full":
             args.append("--restricted")
         if access == "local":
             roots = []
@@ -314,10 +321,15 @@ class ClaudeCodeBridge:
                     roots.append(str(path))
             if roots:
                 args.extend(["--add-dir", *roots])
-        permission = "dontAsk" if personal else "auto"
-        args.extend(["--permission-mode", permission, "--permission-prompts", "none",
-                     "--strict-mcp-config", "--mcp-config",
-                     json.dumps({"mcpServers": servers})])
+        permission = "bypassPermissions" if native else ("dontAsk" if personal else "auto")
+        args.extend(["--permission-mode", permission, "--permission-prompts", "none"])
+        if not native or access != "full":
+            args.append("--strict-mcp-config")
+        args.extend(["--mcp-config", json.dumps({"mcpServers": servers})])
+        # Pass the path, never inline credentials from the CLI's user-level servers.
+        cli_config = Path.home() / ".claude.json"
+        if native and cli_config.is_file():
+            args.append(str(cli_config))
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
         args.extend([*session, "--", prompt])

@@ -624,7 +624,11 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
   get("local-controls").hidden = cloud || !id || isCodexChoice(bound)
     || bound === "Claude" || bound.startsWith("openrouter/") || bound.startsWith("local-endpoint/");
   const localLabels = {workspace: "Workspace bound", local: "Local", full: "Full"};
-  const localDetails = claudeCode ? {
+  const localDetails = claudeCode && claudeNativeAccess ? {
+    workspace: "Use file tools only inside the selected project",
+    local: "Host files, shell, network and CLI servers without approval prompts",
+    full: "Also load project settings, hooks and MCP servers without approval prompts",
+  } : claudeCode ? {
     workspace: "Use file tools only inside the selected project",
     local: "Read registered projects without shell or WebFetch",
     full: "Enable Claude command, web, and full host file tools",
@@ -1676,7 +1680,9 @@ function refreshConversationSetup(mode) {
     ? (mode === "chat" ? "Chat ready" : "Coding ready") : "");
 }
 
+let claudeNativeAccess = false;
 function applyChatOptions(opts, mode) {
+  claudeNativeAccess = opts.claude_code_native === true;
   const choices = opts.models || [];
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
