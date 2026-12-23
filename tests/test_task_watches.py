@@ -33,6 +33,16 @@ def cli(store, *args):
                                               str(store.path.parent), *args]))
 
 
+def test_failure_alert_requests_action_within_authorized_scope():
+    job = dict(producer='benchmarking', task_group='compare', run='run1', outcome='failed (0/1 completed)')
+    alert = watches.prompt(job)
+    assert 'one concrete next action' in alert
+    assert 'public task summary' in alert
+    assert 'when already authorized' in alert
+    assert 'Do not open private receipts' in alert
+    assert 'one concrete next action' not in watches.prompt(dict(job, outcome='completed (1/1 completed)'))
+
+
 def test_campaign_busy_restart_and_duplicate(chat, tmp_path, monkeypatch):
     store, cid, tid = chat
     args = ("watch", tid, "run1", "--producer", "benchmarking", "--group", "compare")

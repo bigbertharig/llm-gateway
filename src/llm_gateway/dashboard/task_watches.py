@@ -197,9 +197,16 @@ def claim(db, cid, wid, turn):
 
 def prompt(job):
     name = "/".join(filter(None, (job["producer"], job["task_group"], job["run"])))
-    return (f"[Gateway task update] {name} — {job['outcome']}. "
-            "Report the supplied score, sample count and comparison if present. Otherwise report execution status only. Do not open private receipts. Follow the latest user instructions. "
-            "Continue only previously authorized work. Do not restart a job just because this alert arrived.")
+    outcome = job["outcome"]
+    follow_up = (
+        "Report the supplied score, sample count and comparison if present. Otherwise report execution status."
+        if outcome.split()[0] == "completed" else
+        "Report the execution outcome and one concrete next action. Use the producer's public task summary "
+        "if available. Continue diagnosis and repair when already authorized. A retry requires an identified "
+        "fix or separate authorization."
+    )
+    return (f"[Gateway task update] {name} — {outcome}. {follow_up} "
+            "Do not open private receipts. Follow the latest user instructions and stay within their authorized scope.")
 
 
 def launch(db, args):
