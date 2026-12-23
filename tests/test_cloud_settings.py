@@ -225,3 +225,55 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
     assert bridge.calls[0][3]["additional_workspaces"] == Codex.workspaces
     assert bridge.calls[1][3]["access"] == "full"
     assert saved["thread_id"] == "session-1"
+
+
+def test_claude_code_settings_and_images_reach_the_bridge(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    monkeypatch.setenv("CODEX_CHAT_RESEARCH_ROOT", str(tmp_path / "research"))
+
+    class ClaudeCode:
+        calls = []
+        async def account(self): return {"connected": True, "auth_method": "claude.ai"}
+        async def turn(self, session_id, prompt, *, workspace, **kwargs):
+            self.calls.append((prompt, kwargs))
+            return {"answer": "Red", "session_id": "session-1", "usage": {}, "model": "Claude Code"}
+
+    class Codex:
+        workspaces = []
+        def research_workspace(self):
+            return tmp_path / "research"
+
+    class Profiles:
+        shared = {}
+        @property
+        def chat_offers(self):
+            return self.all()
+        def all(self): return {}
+    class Manager: pass
+    bridge = ClaudeCode()
+    app = FastAPI()
+    app.add_exception_handler(
+        ManagerError, lambda _request, exc: JSONResponse(
+            {"error": {"message": str(exc)}}, status_code=exc.status))
+    app.include_router(chat.router(Manager(), Profiles(), None, Codex(), claude_code=bridge))
+    image = {"name": "red.png", "data_url": "data:image/png;base64,iVBORw0KGgo="}
+    with TestClient(app) as client:
+        models = client.get("/dashboard/api/chat/claude/models").json()["models"]
+        created = client.post("/dashboard/api/chat/conversations", json={
+            "model": "Claude Code", "mode": "chat"}).json()
+        path = f"/dashboard/api/chat/conversations/{created['id']}"
+        rejected = client.post(path + "/claude/settings", json={"model": "gpt-5", "effort": None})
+        saved = client.post(path + "/claude/settings", json={"model": "sonnet", "effort": "low"})
+        turn = client.post(path + "/turn", json={"model": "Claude Code", "message": "", "images": [image]})
+        reset = client.post(path + "/claude/settings", json={"model": None, "effort": None})
+        transcript = client.get(path).json()
+    assert {item["model"] for item in models} >= {"opus", "sonnet"}
+    assert rejected.status_code == 400
+    assert saved.status_code == reset.status_code == 200, turn.json()
+    assert turn.status_code == 200, turn.json()
+    prompt, kwargs = bridge.calls[0]
+    assert prompt == "Please analyze the attached file."
+    assert (kwargs["model"], kwargs["effort"]) == ("sonnet", "low")
+    assert kwargs["images"] == [{"name": "red.png", "type": "image/png", "data_url": image["data_url"]}]
+    assert reset.json()["codex_model"] is None and reset.json()["codex_effort"] is None
+    assert transcript["messages"][0]["attachments"][0]["name"] == "red.png"

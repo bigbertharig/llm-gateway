@@ -109,6 +109,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             "/mobile/api/chat/claude/status": ("observe", "/dashboard/api/chat/claude/status"),
             "/mobile/api/chat/codex/status": ("observe", "/dashboard/api/chat/codex/status"),
             "/mobile/api/chat/codex/models": ("observe", "/dashboard/api/chat/codex/models"),
+            "/mobile/api/chat/claude/models": ("observe", "/dashboard/api/chat/claude/models"),
         }
         if path in static:
             return static[path]
@@ -125,7 +126,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             return "continue", base + "/" + suffix
         if method == "POST" and suffix in ("prepare", "park", "model"):
             return "model-control", base + "/" + suffix
-        if method == "POST" and suffix in ("local/access", "codex/settings"):
+        if method == "POST" and suffix in ("local/access", "codex/settings", "claude/settings"):
             return "settings", base + "/" + suffix
         if method == "POST" and suffix == "agent/interrupt":
             return "interrupt", base + "/" + suffix

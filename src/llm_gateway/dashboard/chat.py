@@ -34,6 +34,7 @@ from ..context_policy import CONTEXT_TIERS
 from .codex_bridge import (CodexAppServerExited, CodexBridge, CodexBridgeError, CodexTurnInterrupted,
                            CodexUsageLimitError)
 from .claude_api import ClaudeApi, ClaudeApiError
+from . import claude_code as claude_code_models
 from .claude_code import ClaudeCodeBridge, ClaudeCodeError, ClaudeCodeExited
 from .cloud_settings import CloudSettings
 from .openrouter_api import OpenRouterApi, OpenRouterApiError
@@ -1005,6 +1006,13 @@ class ChatStore:
                        "WHERE id=? AND provider IN ('codex','codex_api')", (model, effort, reviewer, access, _now(), cid))
         return self.get(cid)
 
+    def set_claude_settings(self, cid: str, model: str | None, effort: str | None) -> dict:
+        # Claude Code reuses the Codex model and effort columns; None keeps the CLI default.
+        with self._db() as db:
+            db.execute("UPDATE conversations SET codex_model=?,codex_effort=?,updated_at=? "
+                       "WHERE id=? AND provider='claude_code'", (model, effort, _now(), cid))
+        return self.get(cid)
+
     def transcript_image(self, cid: str, ref: str) -> tuple[bytes, str]:
         """Read only an image belonging to this conversation, never an inbox path."""
         match = re.fullmatch(r"(message|turn)-([0-9a-f]{1,32})-([0-9]{1,3})", ref)
@@ -1866,6 +1874,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         except CodexBridgeError as exc:
             raise ManagerError(502, str(exc)) from exc
 
+    @r.get("/claude/models")
+    async def claude_models():
+        return {"models": claude_code_models.MODELS}
+
     @r.post("/codex/login")
     async def codex_login():
         try:
@@ -2209,6 +2221,17 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             raise ManagerError(400, "Reasoning effort is not available for this model")
         return await asyncio.to_thread(get_store(cid).set_codex_settings, cid, model, effort, reviewer, access)
 
+    @r.post("/conversations/{cid}/claude/settings")
+    async def claude_settings(cid: str, request: Request):
+        conversation = await asyncio.to_thread(get_store(cid).get, cid)
+        if conversation["provider"] != "claude_code":
+            raise ManagerError(400, "Settings are available only in Claude Code conversations")
+        body = await _json_body(request)
+        model, effort = body.get("model"), body.get("effort")
+        if not claude_code_models.model_settings_valid(model, effort):
+            raise ManagerError(400, "Choose an available Claude model and effort")
+        return await asyncio.to_thread(get_store(cid).set_claude_settings, cid, model, effort)
+
     @r.delete("/conversations/{cid}")
     async def delete(cid: str):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
@@ -2458,8 +2481,12 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         return {"turn_id": turn_id, "conversation": ({"id": cid} if compact else
                                                      await asyncio.to_thread(get_store(cid).get, cid))}
 
-    async def run_claude(cid, conversation, turn_id, prompt, files, surface, *, recovery=False):
+    async def run_claude(cid, conversation, turn_id, prompt, files, surface, *, recovery=False, images=(),
+                         on_progress=None, activity=None):
         store = get_store(cid)
+        activity = [] if activity is None else activity
+        images = [] if recovery else list(images)  # A resumed session already holds the images.
+        files = [item for item in files if not item.get("data_url")]
         started = time.monotonic()
         claude_tasks[cid] = asyncio.current_task()
 
@@ -2471,7 +2498,21 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 continue
 
         async def session_started(session, pid):
-            await asyncio.to_thread(store.save_claude_session, turn_id, session, pid, files)
+            await asyncio.to_thread(store.save_claude_session, turn_id, session, pid, images + files)
+
+        async def record_progress(event):
+            # A finished tool call replaces its "running" row, as Codex items do.
+            event["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+            item_id = event.get("item", {}).get("id")
+            for index, prior in enumerate(activity):
+                if item_id and prior.get("item", {}).get("id") == item_id:
+                    activity[index] = event
+                    break
+            else:
+                activity.append(event)
+            await asyncio.to_thread(store.set_turn_progress, turn_id, activity)
+            if on_progress is not None:
+                await on_progress(event)
 
         try:
             message = recovery_prompt(conversation["last_turn"]) if recovery else prompt
@@ -2480,23 +2521,29 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface,
                 access=conversation.get("local_access") or "local",
                 additional_workspaces=registered_workspaces,
-                on_started=session_started)
+                on_started=session_started, model=conversation.get("codex_model"),
+                effort=conversation.get("codex_effort"), images=images, on_progress=record_progress)
             if not conversation.get("thread_id"):
                 await asyncio.to_thread(store.set_thread, cid, result["session_id"])
             usage = result["usage"]
+            # The last text block is the answer itself; keep it out of the activity log.
+            if activity and activity[-1].get("item", {}).get("type") == "agentMessage" \
+                    and activity[-1]["item"].get("text", "").strip() == result["answer"]:
+                activity.pop()
             await asyncio.to_thread(
                 store.append_exchange, cid, len(conversation["messages"]), "Claude Code", prompt,
-                result["answer"], turn_id=turn_id, attachments=files, prompt_tokens=usage.get("input_tokens"),
+                result["answer"], turn_id=turn_id, attachments=images + files, activity=activity,
+                prompt_tokens=usage.get("input_tokens"),
                 completion_tokens=usage.get("output_tokens"), duration_ms=round((time.monotonic()-started)*1000))
             return {"answer": result["answer"], "model": "Claude Code"}
         except asyncio.CancelledError:
             await asyncio.to_thread(store.set_turn_state, turn_id, "interrupted",
-                                    "Claude Code was interrupted", recover=shutting_down)
+                                    "Claude Code was interrupted", activity, recover=shutting_down)
             if not shutting_down:
                 raise ManagerError(409, "Claude Code stopped") from None
             raise
         except Exception as exc:
-            await asyncio.to_thread(store.set_turn_state, turn_id, "failed", str(exc),
+            await asyncio.to_thread(store.set_turn_state, turn_id, "failed", str(exc), activity,
                                     recover=isinstance(exc, ClaudeCodeExited) and not recovery)
             raise
         finally:
@@ -2651,14 +2698,15 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         if conversation["provider"] == "claude_code":
             if model != "Claude Code":
                 raise ManagerError(409, "This conversation uses Claude Code")
-            if images:
-                raise ManagerError(400, "Claude Code dashboard images are not wired yet")
-            if not isinstance(prompt, str) or len(prompt) > MAX_MESSAGE or (not prompt.strip() and not files):
+            if (not isinstance(prompt, str) or len(prompt) > MAX_MESSAGE
+                    or (not prompt.strip() and not files and not images)):
                 raise ManagerError(400, f"provide a message of up to {MAX_MESSAGE} characters or an attachment")
-            prompt = prompt.strip() or "Please analyze the attached file."
+            prompt = prompt.strip() or "Please analyze the attached file."  # Must match the recorded turn.
+            activity = request.state.local_tool_activity = []
             try:
                 result = await run_claude(cid, conversation, request.state.local_turn_id, prompt,
-                                          attachment_meta, surface)
+                                          attachment_meta, surface, images=images,
+                                          on_progress=on_progress, activity=activity)
             except ClaudeCodeError as exc:
                 raise ManagerError(503, str(exc)) from exc
             if on_delta:
