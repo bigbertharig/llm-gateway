@@ -24,7 +24,7 @@ GET_PATHS = frozenset({
     "/dashboard/api/benchmarks", "/dashboard/api/fleet", "/dashboard/api/fleet/install-orchestration",
     "/dashboard/api/chat/options", "/dashboard/api/chat/providers", "/dashboard/api/chat/conversations",
     "/dashboard/api/chat/codex/account",
-    "/dashboard/api/chat/codex/models", "/dashboard/api/chat/codex/status", "/dashboard/api/chat/claude/status",
+    "/dashboard/api/chat/codex/models", "/dashboard/api/chat/claude/models", "/dashboard/api/chat/codex/status", "/dashboard/api/chat/claude/status",
     "/dashboard/api/cloud/settings", "/dashboard/api/cloud/openrouter/models",
     "/v1/manager/local-agent-capabilities",
 })
@@ -92,7 +92,7 @@ def _allowed(method: str, path: str) -> bool:
         return True
     if path.startswith("/dashboard/api/chat/conversations/") and path.endswith((
             "/agent/approval", "/agent/command", "/agent/steer", "/agent/interrupt",
-            "/codex/settings", "/local/access")):
+            "/codex/settings", "/claude/settings", "/local/access")):
         return len(path.split("/")[-3]) == 32
     if re.fullmatch(r"/dashboard/api/chat/conversations/[0-9a-f]{32}/(?:display-name|unlink|anchor-refresh)", path):
         return True

@@ -23,6 +23,80 @@ class ClaudeCodeExited(ClaudeCodeError):
     """The CLI died unexpectedly, distinct from a rejected request or a user stop."""
 
 
+# CLI aliases track the latest release of each family, so the catalog never pins a stale ID.
+EFFORTS = (("low", "Fastest replies"), ("medium", "Balanced"), ("high", "Thorough reasoning"),
+           ("xhigh", "Extended reasoning"), ("max", "Maximum reasoning"))
+MODELS = [
+    {"model": model, "displayName": name, "isDefault": False, "defaultReasoningEffort": None,
+     "supportedReasoningEfforts": [{"reasoningEffort": value, "description": text} for value, text in EFFORTS]}
+    for model, name in (("opus", "Opus"), ("fable", "Fable"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))
+]
+
+
+STREAM_LINE_LIMIT = 32 * 1024 * 1024  # One stream-json line can carry a whole tool result.
+TURN_TIMEOUT = 4 * 3600  # Long agentic turns are normal now that progress is visible.
+_TOOL_FIELDS = ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt")
+
+
+def _tool_detail(name: str, arguments) -> str:
+    if isinstance(arguments, dict):
+        for field in _TOOL_FIELDS:
+            if isinstance(arguments.get(field), str) and arguments[field].strip():
+                return name + " · " + arguments[field].strip()
+        return name + (" · " + json.dumps(arguments, ensure_ascii=False)[:300] if arguments else "")
+    return name
+
+
+def _result_text(content) -> str:
+    if isinstance(content, list):
+        content = "\n".join(part.get("text", "") for part in content
+                            if isinstance(part, dict) and part.get("type") == "text")
+    return content[:4000] if isinstance(content, str) else ""
+
+
+def progress_events(event: dict, started: dict) -> list[dict]:
+    """Map one stream-json event to Codex-shaped activity items the dashboard already renders.
+
+    started remembers each open tool call so its result can replace the "Working" row."""
+    now = datetime.now().astimezone().isoformat(timespec="milliseconds")
+    message = event.get("message") if isinstance(event.get("message"), dict) else {}
+    blocks = message.get("content") if isinstance(message.get("content"), list) else []
+    items = []
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if event.get("type") == "assistant" and kind == "thinking" and str(block.get("thinking", "")).strip():
+            items.append({"method": "item/completed", "item": {
+                "id": str(message.get("id", "")) + ":" + str(index), "type": "thinking",
+                "text": block["thinking"].strip()[:4000]}})
+        elif event.get("type") == "assistant" and kind == "text" and str(block.get("text", "")).strip():
+            items.append({"method": "item/completed", "item": {
+                "id": str(message.get("id", "")) + ":" + str(index), "type": "agentMessage",
+                "text": block["text"].strip()}})
+        elif event.get("type") == "assistant" and kind == "tool_use" and block.get("id"):
+            name = str(block.get("name") or "Tool")
+            parts = name.split("__")
+            item = ({"id": block["id"], "type": "mcpToolCall", "server": parts[1], "tool": "__".join(parts[2:]),
+                     "status": "running", "command": _tool_detail(parts[-1], block.get("input"))}
+                    if len(parts) >= 3 and parts[0] == "mcp" else
+                    {"id": block["id"], "type": "toolCall", "status": "running",
+                     "command": _tool_detail(name, block.get("input"))})
+            started[block["id"]] = item
+            items.append({"method": "item/started", "item": item})
+        elif event.get("type") == "user" and kind == "tool_result" and block.get("tool_use_id") in started:
+            item = {**started.pop(block["tool_use_id"]), "status": "failed" if block.get("is_error") else "completed",
+                    "output": _result_text(block.get("content"))}
+            items.append({"method": "item/completed", "item": item})
+    return [{**item, "source": "claude", "received_at": now} for item in items]
+
+
+def model_settings_valid(model, effort) -> bool:
+    if model is not None and not any(item["model"] == model for item in MODELS):
+        return False
+    return effort is None or effort in dict(EFFORTS)
+
+
 def _cli_servers(access: str, surface: str, session_id: str) -> tuple[dict, list[str]]:
     """Only opt in to named user-level HTTPS servers authenticated by Claude itself."""
     if access not in ("local", "full") or surface not in ("local", "mobile"):
@@ -66,18 +140,23 @@ class ClaudeCodeBridge:
         self.usage_cache: tuple[float, dict] | None = None
 
     async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900,
-                   input_data: bytes | None = None, on_started=None, env=None) -> tuple[int, str, str]:
+                   input_data: bytes | None = None, on_started=None, env=None,
+                   on_line=None) -> tuple[int, str, str]:
         if not shutil.which(self.command):
             raise ClaudeCodeError("Claude Code is not installed on the gateway host")
         try:
             process = await asyncio.create_subprocess_exec(
                 self.command, *args, env=env, cwd=str(cwd) if cwd else None,
                 stdin=asyncio.subprocess.PIPE if input_data is not None else None,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=STREAM_LINE_LIMIT)
             try:
                 if on_started:
                     await on_started(process.pid)
-                stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
+                if on_line is None:
+                    stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
+                else:
+                    stdout, stderr = await asyncio.wait_for(
+                        self._stream(process, input_data, on_line), timeout)
             except BaseException:
                 if process.returncode is None:
                     try:
@@ -91,6 +170,27 @@ class ClaudeCodeBridge:
         except OSError as exc:
             raise ClaudeCodeError("Claude Code could not start") from exc
         return process.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+
+    @staticmethod
+    async def _stream(process, input_data: bytes | None, on_line) -> tuple[bytes, bytes]:
+        """Hand each stdout line to on_line as it arrives; progress never fails the turn."""
+        if input_data is not None:
+            process.stdin.write(input_data)
+            await process.stdin.drain()
+            process.stdin.close()
+        errors = asyncio.ensure_future(process.stderr.read())
+        lines = []
+        try:
+            while line := await process.stdout.readline():
+                lines.append(line)
+                try:
+                    await on_line(line.decode(errors="replace"))
+                except Exception:
+                    pass
+            await process.wait()
+            return b"".join(lines), await errors
+        finally:
+            errors.cancel()
 
     async def account(self) -> dict:
         async with self.account_lock:
@@ -265,7 +365,10 @@ class ClaudeCodeBridge:
 
     async def turn(self, session_id: str | None, prompt: str, *, workspace: Path,
                    mode: str = "chat", surface: str = "local", access: str = "local",
-                   additional_workspaces=(), on_started=None) -> dict:
+                   additional_workspaces=(), on_started=None, model: str | None = None,
+                   effort: str | None = None, images=(), on_progress=None) -> dict:
+        if not model_settings_valid(model, effort):
+            raise ClaudeCodeError("Invalid Claude model or effort")
         existing_session = bool(session_id)
         session_id = session_id or str(uuid.uuid4())
         session = ["--resume", session_id] if existing_session else ["--session-id", session_id]
@@ -279,7 +382,8 @@ class ClaudeCodeBridge:
             raise ClaudeCodeError("Invalid Claude access level or dashboard surface")
         native = access != "workspace" and os.getenv("GATEWAY_CLAUDE_NATIVE") == "1"
         personal, grants = ({}, []) if native else _cli_servers(access, surface, session_id)
-        args = ["--print", "--output-format", "json"]
+        # stream-json reports thinking, tool calls and results as they happen, then the result.
+        args = ["--print", "--output-format", "stream-json", "--verbose"]
         env = None
         if personal or native:
             if servers.keys() & personal.keys():
@@ -332,15 +436,45 @@ class ClaudeCodeBridge:
             args.append(str(cli_config))
         if allowed:
             args.extend(["--allowedTools", ",".join(allowed)])
-        args.extend([*session, "--", prompt])
+        if model:
+            args.extend(["--model", model])
+        if effort:
+            args.extend(["--effort", effort])
+        payload = None
+        if images:
+            # Images travel as content blocks on stdin.
+            args.extend(["--input-format", "stream-json", *session])
+            content = [{"type": "image", "source": {"type": "base64", "media_type": image["type"],
+                                                    "data": image["data_url"].split(",", 1)[1]}}
+                       for image in images]
+            content.append({"type": "text", "text": prompt})
+            payload = (json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n").encode()
+        else:
+            args.extend([*session, "--", prompt])
+        open_tools = {}
+
+        async def follow(line: str) -> None:
+            event = json.loads(line) if on_progress and line.lstrip().startswith("{") else None
+            for item in progress_events(event, open_tools) if isinstance(event, dict) else ():
+                await on_progress(item)
+
         code, stdout, stderr = await self._run(
-            *args, cwd=workspace, env=env, on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
+            *args, cwd=workspace, env=env, input_data=payload, timeout=TURN_TIMEOUT, on_line=follow,
+            on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
         if code in (-9, -11, -6, 0xC0000005, 0xC0000409):
             raise ClaudeCodeExited("Claude Code exited unexpectedly")
-        try:
-            result = json.loads(stdout)
-        except ValueError as exc:
-            raise ClaudeCodeError((stderr.strip() or "Claude Code returned invalid output")[:300]) from exc
+        events = []
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+        result = next((event for event in reversed(events) if event.get("type") == "result"),
+                      events[-1] if events else None)
+        if result is None:
+            raise ClaudeCodeError((stderr.strip() or "Claude Code returned invalid output")[:300])
         if code != 0 or result.get("is_error") or result.get("subtype") not in (None, "success"):
             message = result.get("result") or stderr.strip() or "Claude Code turn failed"
             raise ClaudeCodeError(str(message)[:500])

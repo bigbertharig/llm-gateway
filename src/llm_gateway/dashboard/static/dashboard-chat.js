@@ -581,7 +581,11 @@ const pickerResize = new ResizeObserver(entries => {
 });
 pickerResize.observe(sideForm);
 pickerResize.observe($("#chat-form"));
-function modelAuth(model) { return model === "Codex API" ? "api" : "subscription"; }
+function modelAuth(model) { return model === "Codex API" ? "api" : model === "Claude Code" ? "claude" : "subscription"; }
+// Claude Code shares the Codex model and effort pickers and image attachments.
+const isClaudeCode = (model) => model === "Claude Code";
+const readsImages = (model) => isCodexChoice(model) || isClaudeCode(model);
+const IMAGE_HINT = "This model cannot read images. Start a Codex or Claude chat to send a picture.";
 let codexModelChoice = null, codexEffortChoice = null, codexReviewerChoice = "user", codexAccessChoice = "local";
 let localAccessChoice = "local", localAccessSaving = false;
 let codexSettingsPending = Promise.resolve();
@@ -620,7 +624,7 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
   const cloud = isCodexChoice(model);
   const claudeCode = model === "Claude Code" || bound === "Claude Code";
   const codexModels = modelCatalogs.get(modelAuth(model)) || [];
-  get("codex-controls").hidden = !cloud;
+  get("codex-controls").hidden = !cloud && !isClaudeCode(model);
   get("local-controls").hidden = cloud || !id || isCodexChoice(bound)
     || bound === "Claude" || bound.startsWith("openrouter/") || bound.startsWith("local-endpoint/");
   const localLabels = {workspace: "Workspace bound", local: "Local", full: "Full"};
@@ -645,6 +649,28 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
   });
   get("access-picker").hidden = get("local-access-picker").hidden = !hasDashboardPermission("settings");
   get("permission-picker").hidden = !hasDashboardPermission("settings") || tab === "chat" || codexAccessChoice !== "workspace";
+  if (isClaudeCode(model)) {
+    // Access lives in the local picker; only model and effort apply. No choice keeps the CLI default.
+    get("access-picker").hidden = get("permission-picker").hidden = true;
+    const chosen = codexModels.find(item => item.model === codexModelChoice);
+    get("codex-model-summary").textContent = chosen?.displayName || "Claude default";
+    get("codex-effort-summary").textContent = codexEffortChoice
+      ? codexEffortChoice[0].toUpperCase() + codexEffortChoice.slice(1) : "Default effort";
+    const modelMenu = get("codex-model-menu"); modelMenu.replaceChildren();
+    pickerButton(modelMenu, "Claude default", "Account default model", !chosen, codexSettingSaving,
+      () => selectSetting("model", null));
+    for (const item of codexModels) pickerButton(modelMenu, item.displayName, "Latest " + item.displayName + " release",
+      item.model === chosen?.model, codexSettingSaving, () => selectSetting("model", item.model));
+    const effortMenu = get("codex-effort-menu"); effortMenu.replaceChildren();
+    pickerButton(effortMenu, "Default effort", "Model default", !codexEffortChoice, codexSettingSaving,
+      () => selectSetting("effort", null));
+    for (const option of (chosen || codexModels[0])?.supportedReasoningEfforts || []) {
+      const value = option.reasoningEffort;
+      pickerButton(effortMenu, value[0].toUpperCase() + value.slice(1), option.description,
+        value === codexEffortChoice, codexSettingSaving, () => selectSetting("effort", value));
+    }
+    return;
+  }
   if (!cloud) return;
   get("access-summary").textContent = codexAccessChoice === "workspace" ? "Workspace bound" : "Local + Full";
   get("access-menu").querySelectorAll("[data-access]").forEach((button) =>
@@ -677,11 +703,11 @@ async function loadCodexModels(model = $("#chat-model").value) {
   const auth = modelAuth(model);
   if (modelCatalogs.has(auth)) return;
   if (modelRequests.has(auth)) return modelRequests.get(auth);
-  const request = api("chat/codex/models?auth=" + auth).then((result) => {
+  const request = api(auth === "claude" ? "chat/claude/models" : "chat/codex/models?auth=" + auth).then((result) => {
     modelCatalogs.set(auth, result.models || []);
     renderCodexControls();
     if (sideSnapshot) renderSideControls(sideSnapshot);
-  }).catch((error) => { toast("Codex models unavailable: " + error.message, "bad"); })
+  }).catch((error) => { toast((auth === "claude" ? "Claude" : "Codex") + " models unavailable: " + error.message, "bad"); })
     .finally(() => modelRequests.delete(auth));
   modelRequests.set(auth, request);
   return request;
@@ -689,11 +715,12 @@ async function loadCodexModels(model = $("#chat-model").value) {
 async function selectSideSetting(kind, value) {
   const c = sideSnapshot;
   if (!c || c.id !== sideId || sideSettingsSaving.has(c.id)) return;
-  const local = kind === "localAccess";
+  const local = kind === "localAccess", claude = !local && isClaudeCode(c.model);
   if (local && c.last_turn?.state === "running") return;
-  const body = local ? {access: value} : {model: c.codex_model || null, effort: c.codex_effort || null,
+  const body = local ? {access: value} : claude ? {model: c.codex_model || null, effort: c.codex_effort || null, [kind]: value}
+    : {model: c.codex_model || null, effort: c.codex_effort || null,
     reviewer: c.codex_reviewer || "user", access: c.codex_access || "local", [kind]: value};
-  if (kind === "model") {
+  if (kind === "model" && !claude) {
     const selected = selectedCodexModel(value, modelCatalogs.get(modelAuth(c.model)) || []);
     if (!selected?.supportedReasoningEfforts?.some(option => option.reasoningEffort === body.effort))
       body.effort = selected?.defaultReasoningEffort || null;
@@ -702,7 +729,8 @@ async function selectSideSetting(kind, value) {
   sideSettingsSaving.add(c.id);
   renderSideControls(c);
   try {
-    await api("chat/conversations/" + encodeURIComponent(c.id) + (local ? "/local/access" : "/codex/settings"), body);
+    await api("chat/conversations/" + encodeURIComponent(c.id) +
+      (local ? "/local/access" : claude ? "/claude/settings" : "/codex/settings"), body);
     if (sideId === c.id) {
       sideRequest = null;
       sideSnapshot = {...sideSnapshot, ...(local ? {local_access: value} : {
@@ -710,7 +738,7 @@ async function selectSideSetting(kind, value) {
       rememberChatSnapshot(sideSnapshot);
       await refreshSideChat();
     } else if (chatId === c.id) await openChat(c.id, false);
-    if (c.last_turn?.state === "running") toast("Saved for the next Codex turn.");
+    if (c.last_turn?.state === "running") toast("Saved for the next " + (claude ? "Claude" : "Codex") + " turn.");
   } catch (error) { toast("Settings failed: " + error.message, "bad"); }
   finally {
     sideSettingsSaving.delete(c.id);
@@ -721,7 +749,9 @@ for (const button of sideForm.querySelectorAll("[data-local-access], [data-revie
   const kind = Object.keys(button.dataset)[0];
   button.onclick = () => selectSideSetting(kind, button.dataset[kind]);
 }
-function saveCodexSettings(id) {
+function saveCodexSettings(id, model = chatBoundModel) {
+  if (isClaudeCode(model)) return api("chat/conversations/" + encodeURIComponent(id) + "/claude/settings",
+    {model: codexModelChoice, effort: codexEffortChoice});
   return api("chat/conversations/" + encodeURIComponent(id) + "/codex/settings",
     {model: codexModelChoice, effort: codexEffortChoice, reviewer: codexReviewerChoice,
      access: codexAccessChoice});
@@ -729,7 +759,8 @@ function saveCodexSettings(id) {
 async function selectCodexSetting(kind, value) {
   if (codexSettingSaving) return;
   const before = [codexModelChoice, codexEffortChoice, codexReviewerChoice, codexAccessChoice];
-  if (kind === "model") {
+  if (kind === "model" && isClaudeCode($("#chat-model").value)) codexModelChoice = value;
+  else if (kind === "model") {
     codexModelChoice = value;
     const selected = selectedCodexModel();
     if (!selected?.supportedReasoningEfforts?.some((option) => option.reasoningEffort === codexEffortChoice))
@@ -739,15 +770,16 @@ async function selectCodexSetting(kind, value) {
   else codexReviewerChoice = value;
   document.querySelectorAll("#chat-codex-controls details").forEach((picker) => { picker.open = false; });
   renderCodexControls();
-  if (!chatId || !isCodexChoice(chatBoundModel)) return;
+  if (!chatId || !(isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel))) return;
+  const name = isClaudeCode(chatBoundModel) ? "Claude" : "Codex";
   codexSettingSaving = true; renderCodexControls();
   try {
     codexSettingsPending = saveCodexSettings(chatId);
     await codexSettingsPending;
-    if (chatBusy) toast("Saved for the next Codex turn.");
+    if (chatBusy) toast("Saved for the next " + name + " turn.");
   } catch (error) {
     [codexModelChoice, codexEffortChoice, codexReviewerChoice, codexAccessChoice] = before;
-    renderCodexControls(); toast("Codex settings failed: " + error.message, "bad");
+    renderCodexControls(); toast(name + " settings failed: " + error.message, "bad");
   } finally { codexSettingsPending = Promise.resolve(); codexSettingSaving = false; renderCodexControls(); }
 }
 $("#chat-permission-menu").querySelectorAll("[data-reviewer]").forEach((button) => {
@@ -836,7 +868,8 @@ function renderChatActivity(target, events, active = false, label = "") {
   target.hidden = !items.length;
   if (!items.length) return;
   const summary = document.createElement("summary");
-  summary.textContent = (label || (toolOnly ? "Tools used" : active ? "Codex working" : "Codex activity")) +
+  const agent = items.some((event) => event.source === "claude") ? "Claude" : "Codex";
+  summary.textContent = (label || (toolOnly ? "Tools used" : active ? agent + " working" : agent + " activity")) +
     " · " + items.length + (toolOnly ? (items.length === 1 ? " call" : " calls") : " steps") +
     (toolOnly && items.at(-1)?.elapsed_ms != null ? " · " + loadDuration(items.at(-1).elapsed_ms / 1000) + " elapsed" : "");
   target.append(summary);
@@ -864,6 +897,10 @@ function renderChatActivity(target, events, active = false, label = "") {
         (item.status || (event.method === "item/started" ? "running" : "completed")) + detail));
       continue;
     }
+    if (item.type === "thinking" && item.text) {
+      target.append(chatToolDisclosure(event, "Thinking: " + item.text.replace(/\s+/g, " ").slice(0, 300), item.text));
+      continue;
+    }
     if (item.type === "agentMessage" && item.text) {
       const message = document.createElement("div"); message.className = "chat-message assistant";
       const meta = document.createElement("div"); meta.className = "meta";
@@ -875,7 +912,8 @@ function renderChatActivity(target, events, active = false, label = "") {
       (Array.isArray(item.changes) ? item.changes : []).map((change) => change.path).join(", ") ||
       (event.method === "turn/completed" ? "Turn " + (turn.status || "completed") : item.type || "Working");
     target.append(chatToolDisclosure(event,
-      (event.method === "item/started" ? "Working: " : "Done: ") + String(detail).slice(0, 800)));
+      (event.method === "item/started" ? "Working: " : item.status === "failed" ? "Failed: " : "Done: ") +
+        String(detail).slice(0, 800), item.output || ""));
   }
   if (items.some((event) => event.item?.type === "fileChange" || event.item?.changes?.length)) {
     const review = document.createElement("button"); review.type = "button"; review.className = "act";
@@ -1063,8 +1101,8 @@ function renderPendingChatImages() {
   const box = $("#chat-pending-images");
   box.hidden = !chatImages.length;
   const warning = $("#chat-image-warning");
-  warning.textContent = chatImageWarning || "This local model cannot read images. Start a Codex chat to send the picture, or remove it to send text only.";
-  warning.hidden = isCodexChoice($("#chat-model").value) || (!chatImages.length && !chatImageWarning);
+  warning.textContent = chatImageWarning || IMAGE_HINT + " Or remove it to send text only.";
+  warning.hidden = readsImages($("#chat-model").value) || (!chatImages.length && !chatImageWarning);
   renderDraftAttachments(box, $("#chat-pending-files"), chatImages, chatFiles, renderPendingChatImages);
 }
 function renderDraftAttachments(box, files, images, chatFiles, refresh) {
@@ -1167,8 +1205,8 @@ async function loadUploads() {
 }
 async function addChatImages(files, owner = chatComposerKey, model = $("#chat-model").value) {
   if (!hasDashboardPermission("transfer-write")) throw new Error("Remote uploads are disabled.");
-  if (!isCodexChoice(model)) {
-    chatImageWarning = "This local model cannot read images. Start a Codex chat to send a picture.";
+  if (!readsImages(model)) {
+    chatImageWarning = IMAGE_HINT;
     renderPendingChatImages();
     return;
   }
@@ -1497,28 +1535,34 @@ function revealMobileChatTab() {
   if (edge.left < bounds.left) strip.scrollLeft += edge.left - bounds.left;
   else if (edge.right > bounds.right) strip.scrollLeft += edge.right - bounds.right;
 }
+let pickerFamily = null;
 function chatProviderChanged() {
   const cloud = isCodexChoice($("#chat-model").value);
+  // Codex and Claude model names differ; a new chat starts from each family's default.
+  const family = modelAuth($("#chat-model").value);
+  if (!chatId && pickerFamily && family !== pickerFamily) codexModelChoice = codexEffortChoice = null;
+  pickerFamily = family;
   const claude = $("#chat-model").value === "Claude";
   const claudeCode = $("#chat-model").value === "Claude Code";
   const openrouter = $("#chat-model").value.startsWith("openrouter/");
-  if (cloud) chatImageWarning = "";
-  $("#chat-model-note").hidden = cloud && tab === "coding";
+  if (readsImages($("#chat-model").value)) chatImageWarning = "";
+  $("#chat-model-note").hidden = readsImages($("#chat-model").value) && tab === "coding";
   $("#chat-model-note").textContent = tab === "coding"
-    ? "Text and files supported. Images require Codex."
+    ? "Text and files supported. Images require Codex or Claude."
     : cloud ? "Cloud research chat."
     : claude ? "Claude API chat uses the same reviewed harness tools as local chat. No rig GPU load is needed."
     : claudeCode ? "Claude Code uses the connected Claude subscription and the selected workspace. No rig GPU load is needed."
     : $("#chat-model").value.startsWith("local-endpoint/") ? "This conversation used a retired Gateway runtime. Start a chat with an Orchestration model."
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
-    : "Text and files supported. Images require Codex.";
+    : "Text and files supported. Images require Codex or Claude.";
   $("#chat-attach-row").hidden = false;
-  $("#chat-attach").hidden = !cloud || !hasDashboardPermission("transfer-write");
+  $("#chat-attach").hidden = !readsImages($("#chat-model").value) || !hasDashboardPermission("transfer-write");
   renderCodexControls();
   renderPendingChatImages();
   if (tab === "coding" && $("#chat-workspace").disabled) loadCodingWorkspace().catch(() => {});
   if (cloud) loadCodexAccount();
-  if ($("#chat-model").value === "Codex API" || (cloud && codexConnected)) loadCodexModels();
+  if ($("#chat-model").value === "Codex API" || isClaudeCode($("#chat-model").value) || (cloud && codexConnected))
+    loadCodexModels();
 }
 async function loadCodexAccount() {
   try {
@@ -2072,7 +2116,7 @@ function showChatSnapshot(c, preserveSelection = false) {
   activeChatWorkspace = c.mode === "coding" ? c.cwd || null : null;
   if (c.provider === "local" || c.provider === "claude_code")
     localAccessChoice = c.local_access || "local";
-  if (c.provider === "codex") {
+  if (c.provider === "codex" || c.provider === "claude_code") {
     codexModelChoice = c.codex_model || null;
     codexEffortChoice = c.codex_effort || null;
     codexReviewerChoice = c.codex_reviewer || "user";
@@ -2467,13 +2511,13 @@ $("#chat-form").onsubmit = async (event) => {
     toast("Choose a coding workspace before sending a message.", "bad");
     return;
   }
-  if (!cloud && chatImages.length) {
-    chatImageWarning = "This local model cannot read images. Start a Codex chat, or remove the image to send text only.";
-    $("#chat-status").textContent = "This local model cannot read the attached image. Start a Codex chat, or remove the image to send text only.";
+  if (!readsImages(model) && chatImages.length) {
+    chatImageWarning = IMAGE_HINT + " Or remove the image to send text only.";
+    $("#chat-status").textContent = chatImageWarning;
     renderPendingChatImages();
     return;
   }
-  const turnImages = cloud ? chatImages.map(({name, type, data_url, transfer_id}) => ({name, type, data_url, transfer_id})) : [];
+  const turnImages = readsImages(model) ? chatImages.map(({name, type, data_url, transfer_id}) => ({name, type, data_url, transfer_id})) : [];
   const turnFiles = chatFiles.map(({id, name, type}) => ({id, name, type}));
   if (cloud && prompt.toLowerCase().startsWith("/local-agent")) {
     prompt = localAgentPrompt(prompt, showChatCommandOutput);
@@ -2564,7 +2608,7 @@ $("#chat-form").onsubmit = async (event) => {
     if (!chatId) {
       const c = await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
           cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
-      if (cloud && dashboardSurface === "local") await saveCodexSettings(c.id);
+      if (readsImages(model) && dashboardSurface === "local") await saveCodexSettings(c.id, model);
       chatDrafts.delete("new:" + c.mode);
       chatImageDrafts.delete("new:" + c.mode);
       chatFileDrafts.delete("new:" + c.mode);
@@ -3828,7 +3872,7 @@ function renderSideChat(c, state = null) {
   syncDesktopToolVisibility(true);
   applyDesktopToolPagination(box);
   renderSideControls(c);
-  if (cloud && prior?.model !== c.model) void loadCodexModels(c.model);
+  if (readsImages(c.model) && prior?.model !== c.model) void loadCodexModels(c.model);
   if (state) updateCodexLimitAlert(state.rate_limits, $("#side-limit-alert"));
   const status = chatContextStatus(c, state?.context, state?.context_pending, $("#side-context-meter"));
   $("#side-status").textContent = pending ? "Sending…" : status;
@@ -3838,7 +3882,7 @@ function renderSideChat(c, state = null) {
   $("#side-send").setAttribute("aria-label", $("#side-send").title);
   $("#side-stop").hidden = !((running || c.auto_continue) && canStopAgent(c.model));
   $("#side-attach-row").hidden = !hasDashboardPermission("transfer-write");
-  $("#side-attach").hidden = !cloud;
+  $("#side-attach").hidden = !readsImages(c.model);
   sideSnapshot = c;
   renderSideAttachments();
   if (!prior && sideScroll.has(c.id)) box.scrollTop = sideScroll.get(c.id);
@@ -3893,7 +3937,7 @@ function sideFiles(images) {
   return (images ? chatImageDrafts : chatFileDrafts).get(sideId) || [];
 }
 function renderSideAttachments() {
-  $("#side-image-warning").hidden = isCodexChoice(sideSnapshot?.model) || !sideFiles(true).length;
+  $("#side-image-warning").hidden = readsImages(sideSnapshot?.model) || !sideFiles(true).length;
   renderDraftAttachments($("#side-pending-images"), $("#side-pending-files"), sideFiles(true), sideFiles(false), renderSideAttachments);
 }
 async function attachSideFiles(files) {
@@ -3904,7 +3948,7 @@ async function attachSideFiles(files) {
   try {
     const images = files.filter((item) => item.type.startsWith("image/"));
     if (images.length) {
-      if (!isCodexChoice(sideSnapshot.model)) throw new Error("Images require Codex.");
+      if (!readsImages(sideSnapshot.model)) throw new Error("Images require Codex or Claude.");
       await addChatImages(images, id, sideSnapshot.model);
     }
     const documents = files.filter((item) => !images.includes(item));
@@ -3939,7 +3983,7 @@ $("#side-form").onsubmit = async (event) => {
   const images = sideFiles(true), files = sideFiles(false);
   if (!prompt && !images.length && !files.length) return;
   const running = c.last_turn?.state === "running", cloud = isCodexChoice(c.model);
-  if (!cloud && (running || images.length)) return;
+  if (!cloud && (running || (images.length && !readsImages(c.model)))) return;
   if (cloud && prompt.toLowerCase().startsWith("/local-agent")) {
     prompt = localAgentPrompt(prompt, showSideCommandOutput);
     if (!prompt || !checkChatLength(prompt, $("#side-length-warning"))) return;
