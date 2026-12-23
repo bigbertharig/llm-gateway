@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "exit_code"
+  ],
+  "properties": {
+    "schema": {
+      "const": "task-completion/1"
+    },
+    "status": {
+      "enum": [
+        "PASS",
+        "WARN",
+        "FAIL",
+        "CANCELLED"
+      ]
+    },
+    "exit_code": {
+      "type": "integer"
+    }
+  }
+}

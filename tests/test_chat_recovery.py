@@ -127,7 +127,7 @@ def test_claude_persists_session_before_first_answer(tmp_path, monkeypatch):
         started.append((session, pid))
 
     agent._run = launch
-    answer = asyncio.run(agent.turn(None, "start", workspace=Path(tmp_path), on_started=remember))
+    answer = asyncio.run(agent.turn(None, "start", workspace=Path(tmp_path), access="workspace", on_started=remember))
     assert answer["session_id"] == started[0][0]
 
 

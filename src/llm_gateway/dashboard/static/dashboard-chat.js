@@ -1235,6 +1235,7 @@ function clearChatView() {
   showChatComposer(tab === "coding" ? "coding" : "chat", "");
   chatId = ""; displayedChatId = ""; chatBoundModel = ""; activeChatWorkspace = null;
   currentChatSnapshot = null;
+  showBackgroundTasks([]);
   chatBusy = false;
   $("#chat-title").textContent = "New conversation";
   renderPeerTurn("#chat-peer-turn", null);
@@ -2055,6 +2056,7 @@ function showChatSnapshot(c, preserveSelection = false) {
   if (refreshingDisplayedChat) saveChatScroll();
   const pendingModel = preserveSelection && refreshingDisplayedChat ? $("#chat-model").value : "";
   showChatComposer(c.mode || "chat", id);
+  if (currentChatSnapshot?.id !== c.id) showBackgroundTasks([]);
   currentChatSnapshot = c;
   chatNoSelection = false;
   chatId = c.id;
@@ -2210,6 +2212,7 @@ function restoreChatView(mode) {
     return;
   }
   currentChatSnapshot = null;
+  showBackgroundTasks([]);
   chatBoundModel = "";
   activeChatWorkspace = null;
   displayedChatId = "";
@@ -2704,6 +2707,20 @@ function renderAgentApprovals(box, id, state, refresh) {
   }
 }
 
+function showBackgroundTasks(tasks = []) {
+  const box = $("#chat-background-tasks");
+  if (!box) return;
+  const lines = tasks.map(task => {
+    const minutes = Math.floor(task.elapsed_seconds / 60);
+    const elapsed = minutes ? minutes + " min" : "under 1 min";
+    const label = task.state === "running" ? "Running in background ? " + elapsed
+      : task.state === "ready" ? "Result queued" : "Waiting for background update";
+    return label + " ? " + task.run;
+  }).join("\n");
+  if (box.textContent !== lines) box.textContent = lines;
+  box.hidden = !lines;
+}
+
 let agentRefresh = null;
 async function refreshCodexApprovals(id) {
   if (agentRefresh?.id === id) {
@@ -2729,6 +2746,7 @@ async function updateCodexAgent(id) {
     const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent", undefined, 12000);
     if (request !== agentRefresh) return;
     if (id !== chatId || opening !== chatOpening || !["chat", "coding"].includes(tab)) return;
+    showBackgroundTasks(state.background_tasks);
     if (state.thread_id && codexEventChat !== id) watchCodexEvents(id);
     const finishedCompaction = pendingCodexCompaction?.id === id && (state.events || []).some((event) =>
       event.method === "thread/compacted" &&

@@ -732,3 +732,9 @@ a { color: var(--cool); }
 .chat-link-dialog button { margin-right: .6rem; }
 .chat-link-dialog input, .chat-link-dialog img { display: block; max-width: 100%; margin-top: 1rem; }
 .chat-link-dialog pre { white-space: pre-wrap; font-family: var(--mono); margin-top: 1rem; }
+
+#chat-background-tasks:not([hidden]) {
+  white-space: pre-line; overflow-wrap: anywhere; max-height: 5.5em; overflow: auto;
+  border-left: 3px solid currentColor; padding: 3px 8px; margin-bottom: 6px;
+  font-size: 13px; line-height: 1.5; font-weight: 600;
+}
