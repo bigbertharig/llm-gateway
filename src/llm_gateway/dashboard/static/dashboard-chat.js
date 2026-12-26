@@ -2452,7 +2452,7 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
       return {delivery: steer ? "steer" : "turn", result: await api(path, body)};
     } catch (error) {
       // Only a local turn starting or ending permits switching delivery modes.
-      // A peer handoff, model or history conflict must reach the user unchanged.
+      // Model or history conflicts must reach the user unchanged.
       const boundary = steer
         ? ["This Codex conversation no longer has a running turn", "Codex no longer has an active turn to steer"]
         : ["This Codex conversation already has a running turn", "This conversation already has a running turn"];
@@ -2868,6 +2868,7 @@ function recoverChat(resume = false) {
     agentRefresh = null;
     watchCodexEvents("");
     if (currentChatSnapshot?.thread_id && isCodexChoice(chatBoundModel)) watchCodexEvents(chatId);
+    if (currentChatSnapshot.anchor_state === "linked") void refreshChatAnchor(currentChatSnapshot);
   }
   if (isCodexChoice(chatBoundModel)) refreshCodexApprovals(chatId);
   else if (!busyChats.has(chatId)) return;

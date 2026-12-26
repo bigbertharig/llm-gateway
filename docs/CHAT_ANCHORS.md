@@ -10,10 +10,10 @@ The desktop keeps an idle outbound SSH connection for requests from the Linux
 dashboard. No inbound desktop service is needed.
 
 A laptop or phone can open the Linux Gateway over Tailscale while away from home.
-The two Gateways must stay awake and connected on the approved LAN. The browser
-does not carry the SSH connection. If a reply stalls past the request deadline,
-the Linux worker exits and the desktop reconnects automatically. Refresh the
-linked chat after reconnection to check again.
+The browser does not carry the SSH connection between Gateways. Either copy
+remains usable while its peer is asleep, offline or unreachable. Opening the
+conversation, returning to the browser after reconnecting, or choosing Refresh
+attempts synchronization again.
 
 The anchor in the chat list and title shows the last successful check on hover.
 A muted anchor means the link has not completed its first check. Click the anchor in a local
@@ -73,23 +73,19 @@ thread IDs, workspaces, titles and model settings remain local. A receiver never
 starts a turn automatically. After incoming messages, the next request starts
 a fresh local Codex thread with a bounded tail of the transcript.
 
-When a user sends on a linked conversation, the Gateway first checks that the saved
-histories match and cancels any scheduled continuation on the other Gateway for that
-conversation. The other Gateway confirms the cancellation before the new turn
-starts. A run already claimed by the scheduler or a peer that cannot be reached
-prevents the handoff. To pick up a paused turn, open the linked chat on the other
-Gateway and send Continue. The new Codex turn gets a bounded checkpoint with
-the original request, later guidance, user-visible progress and changed file
-paths. Each Gateway keeps its native Codex session and workspace. The checkpoint
-contains no private reasoning, tool outputs, diffs or attachment bytes. Reattach
-any files the new Gateway needs. The checkpoint is saved with the new turn so
-another handoff or automatic retry can reuse it.
+Starting a turn is always a local operation. It does not require a peer check,
+cancel work on the peer, or acquire a distributed lease. Complete exchanges
+sync at open, refresh and reconnect boundaries. If only one copy advanced, its
+suffix is appended to the other copy when the peers can communicate again.
+Each Gateway keeps its native Codex session and workspace; imported exchanges
+start a fresh local Codex thread with the bounded saved-history handoff.
 
 The receiver checks the prefix again under a SQLite write lock. Incoming appends
 wait for running or scheduled turns. A network failure leaves the binding intact.
-A mismatch in the shared prefix retires the link on both ends, without merging
-or overwriting either history. There is no distributed lock. Sending on both
-machines before a check can intentionally produce a fork.
+If both copies add different exchanges after their last shared prefix, the next
+sync detects the divergence and retires the link on both ends without merging
+or overwriting either history. Both local conversations remain usable. There is
+no distributed lock and peer availability never gates a local turn.
 
 ## Read-only peer previews
 

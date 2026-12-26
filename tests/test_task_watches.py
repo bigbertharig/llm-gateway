@@ -43,7 +43,7 @@ def test_failure_alert_requests_action_within_authorized_scope():
     assert 'one concrete next action' not in watches.prompt(dict(job, outcome='completed (1/1 completed)'))
 
 
-def test_campaign_busy_restart_and_duplicate(chat, tmp_path, monkeypatch):
+def test_campaign_restart_duplicate_and_link_independence(chat, tmp_path, monkeypatch):
     store, cid, tid = chat
     args = ("watch", tid, "run1", "--producer", "benchmarking", "--group", "compare")
     job = cli(store, *args)
@@ -68,11 +68,8 @@ def test_campaign_busy_restart_and_duplicate(chat, tmp_path, monkeypatch):
     assert watches.ready(ChatStore(tmp_path))[0]["outcome"] == "completed (1/1 completed)"
     with store._db() as db:
         db.execute("INSERT INTO chat_anchors VALUES (?,?,?,?)", (cid, "test-link", "linked", None))
-    replies = ["busy", "linked", "linked"]
-
     async def peer(path, conversation, action):
-        assert conversation == cid
-        return replies.pop(0)
+        raise AssertionError("task delivery must not contact the anchor peer")
 
     monkeypatch.setattr(anchors, "refresh", peer)
 
@@ -86,14 +83,12 @@ def test_campaign_busy_restart_and_duplicate(chat, tmp_path, monkeypatch):
         def status(self, session):
             return {"events": []}
 
-    async def run(busy):
+    async def run():
         routes = router(None, None, None, codex=Agent())
         task = asyncio.create_task(routes.auto_continue_loop())
         try:
             for _ in range(200):
-                if busy and len(replies) == 2:
-                    break
-                if not busy and len(store.get(cid)["messages"]) == 4:
+                if len(store.get(cid)["messages"]) == 4:
                     break
                 await asyncio.sleep(.01)
             else:
@@ -102,9 +97,7 @@ def test_campaign_busy_restart_and_duplicate(chat, tmp_path, monkeypatch):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    asyncio.run(run(True))
-    assert not Agent.calls and watches.ready(store)
-    asyncio.run(run(False))
+    asyncio.run(run())
     assert len(Agent.calls) == 1
     session, prompt, kwargs = Agent.calls[0]
     assert session == "original-thread" and "compare/run1" in prompt and "1/1 completed" in prompt

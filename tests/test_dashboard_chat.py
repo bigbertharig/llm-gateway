@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from llm_gateway.dashboard import anchors
 from llm_gateway.dashboard.chat import (APP_SERVER_RECOVERY_PROMPT, ChatStore, _collect_stream, _compact_tool_history,
                                         _model_tool_result, _image_attachments, _file_context,
                                         _materialize_codex_attachments, _remove_codex_attachments,
@@ -305,6 +306,67 @@ def test_agent_status_reconciles_a_saved_turn_without_a_live_runner(tmp_path, mo
             assert "runner is no longer active" in opened.json()["last_turn"]["error"]
 
     asyncio.run(check())
+
+
+def test_linked_codex_turn_starts_without_contacting_peer(tmp_path, monkeypatch):
+    root = tmp_path / "history"
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / ".git").mkdir()
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(root))
+
+    class Codex:
+        def __init__(self):
+            self.workspaces = [workspace]
+        def workspace(self, value):
+            assert value == str(workspace)
+            return workspace
+        def research_workspace(self):
+            return workspace
+        async def account(self):
+            return {"connected": True}
+        async def turn(self, thread_id, prompt, cwd, on_thread, **kwargs):
+            await on_thread(thread_id or "local-thread")
+            return thread_id or "local-thread", "local reply"
+        def status(self, thread_id):
+            return {"events": [], "approvals": []}
+
+    class Profiles:
+        shared = {}
+        chat_offers = {}
+
+    class Manager:
+        async def chat_availability(self):
+            return {"busy": False, "reason": "", "ready_profiles": []}
+
+    async def peer_contact_is_a_bug(*args, **kwargs):
+        raise AssertionError("a local turn must not contact its anchor peer")
+
+    monkeypatch.setattr(anchors, "refresh", peer_contact_is_a_bug)
+    app = FastAPI()
+    app.add_exception_handler(ManagerError,
+        lambda request, exc: JSONResponse({"error": str(exc)}, status_code=exc.status))
+    app.include_router(router(Manager(), Profiles(), None, Codex()))
+    base = "/dashboard/api/chat/conversations"
+    with TestClient(app) as client:
+        created = client.post(base, json={
+            "model": "Codex", "mode": "coding", "cwd": str(workspace),
+        }).json()
+        anchors.bind(ChatStore(root).path, created["id"], "c" * 32)
+        response = client.post(base + f"/{created['id']}/turn", json={
+            "model": "Codex", "message": "continue locally",
+        })
+        assert response.status_code == 200, response.text
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            saved = client.get(base + f"/{created['id']}").json()
+            if saved.get("messages"):
+                break
+            time.sleep(.01)
+        assert [row["content"] for row in saved["messages"]] == [
+            "continue locally", "local reply",
+        ]
+        assert saved["anchor_state"] == "linked"
 
 
 def test_codex_usage_limit_failure_schedules_visible_automatic_continue(tmp_path, monkeypatch):

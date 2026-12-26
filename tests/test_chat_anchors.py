@@ -94,6 +94,26 @@ def test_disconnect_unlink_and_delete(pair):
     assert anchors.exchange(right.path, LINK)["state"] == "unlinked"
 
 
+def test_offline_progress_syncs_later_but_two_sided_progress_forks(pair):
+    left, a, right, b = pair
+    left.append_exchange(a, 0, "Codex", "offline work", "completed locally")
+    assert right.get(b)["messages"] == []
+    assert run(left, right) == "linked"
+    assert [row["content"] for row in right.get(b)["messages"]] == [
+        "offline work", "completed locally",
+    ]
+
+    left.append_exchange(a, 2, "Codex", "left direction", "left result")
+    right.append_exchange(b, 2, "Codex", "right direction", "right result")
+    assert run(left, right) == "forked"
+    assert [row["content"] for row in left.get(a)["messages"]][-2:] == [
+        "left direction", "left result",
+    ]
+    assert [row["content"] for row in right.get(b)["messages"]][-2:] == [
+        "right direction", "right result",
+    ]
+
+
 def test_lan_only():
     anchors.check_lan("192.168.50.0/24", "192.168.50.16", "192.168.50.32")
     for network, source, target in [

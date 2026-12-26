@@ -2601,15 +2601,6 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         current = await asyncio.to_thread(get_store().get, cid)
         if not is_codex(current) or current["mode"] != "coding":
             return
-        if current.get("anchor_state") == "linked":
-            # A background alert must not take over an unfinished peer request.
-            preview = anchors.handoff_result(await check_anchor(cid, "preview"))
-            if preview["state"] != "linked" or preview.get("checkpoint"):
-                return
-            handoff = anchors.handoff_result(await check_anchor(cid, "continue"))
-            if handoff["state"] != "linked" or handoff.get("checkpoint"):
-                return
-            current = await asyncio.to_thread(get_store().get, cid)
         await start_codex_turn(cid, current, task_watches.prompt(job), [], [], "",
                                job["surface"], compact=True, watch_id=job["id"])
 
@@ -2791,19 +2782,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                         files[index] = item
                 file_context = _file_context(files)
                 attachment_meta = _attachment_metadata(files)
-            peer_checkpoint = None
-            if conversation["anchor_state"] == "linked":
-                handoff = anchors.handoff_result(await check_anchor(cid, "continue"))
-                state = handoff["state"]
-                if state == "busy":
-                    raise ManagerError(409, "The linked Gateway is running a turn or automatic continuation. Wait for it to finish or stop it there.")
-                if state != "linked":
-                    raise ManagerError(409, "Could not confirm the handoff with the linked Gateway. Refresh the linked chat and try again.")
-                conversation = await asyncio.to_thread(get_store(cid).get, cid)
-                peer_checkpoint = handoff.get("checkpoint")
             return await start_codex_turn(
                 cid, conversation, prompt, images, attachment_meta, file_context, surface,
-                compact=body.get("compact_response") is True, peer_checkpoint=peer_checkpoint)
+                compact=body.get("compact_response") is True)
         if images:
             raise ManagerError(400, "image attachments are currently available only for Codex conversations")
         choices = offered()
