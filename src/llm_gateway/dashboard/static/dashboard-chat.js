@@ -316,6 +316,7 @@ function chatSnapshotChanged(previous, next) {
   return !previous || previous.id !== next.id || previous.updated_at !== next.updated_at ||
     previous.messages.length !== next.messages.length || previous.events.length !== next.events.length ||
     previous.auto_continue?.state !== next.auto_continue?.state ||
+    JSON.stringify(previous.task_watches || []) !== JSON.stringify(next.task_watches || []) ||
     previous.anchor_state !== next.anchor_state || previous.model !== next.model || previous.thread_id !== next.thread_id ||
     previous._history_token !== next._history_token || previous._turn_token !== next._turn_token;
 }
@@ -2219,6 +2220,7 @@ function showChatSnapshot(c, preserveSelection = false) {
       ". Sending a new message first cancels it.";
     box.append(scheduled);
   }
+  appendTaskWatchNotices(box, c);
   box.append(live);
   syncDesktopToolVisibility();
   applyDesktopToolPagination();
@@ -2233,6 +2235,27 @@ function showChatSnapshot(c, preserveSelection = false) {
     : "This conversation uses " + c.model + ". Continue with the selected model, or start a new conversation.";
   displayedChatId = c.id;
   restoreChatScroll(c.id);
+}
+
+function taskWatchLabel(watch) {
+  return [watch.producer, watch.task_group, watch.run].filter(Boolean).join("/") || "background task";
+}
+function appendTaskWatchNotices(box, conversation) {
+  for (const watch of conversation.task_watches || []) {
+    const notice = document.createElement("div");
+    notice.className = "line chat-task-watch";
+    notice.setAttribute("role", "status");
+    const label = taskWatchLabel(watch);
+    if (watch.state === "ready")
+      notice.textContent = "Background task finished: " + label + ". Waiting to deliver its update here.";
+    else if (watch.state === "dispatched")
+      notice.textContent = "Background task finished: " + label + ". Gateway is preparing the update.";
+    else
+      notice.textContent = "Background task registered: " + label +
+        ". This chat will update when the task reports completion.";
+    notice.title = "Watch " + watch.id;
+    box.append(notice);
+  }
 }
 
 function connectChatActivity(c) {
@@ -3866,6 +3889,7 @@ function renderSideChat(c, state = null) {
     const user = document.createElement("div"); user.className = "chat-message user";
     user.textContent = pending.prompt || "Attached file"; live.append(user);
   }
+  appendTaskWatchNotices(live, c);
   box.append(live);
   if (state) renderAgentApprovals($("#side-approvals"), c.id, state, refreshSideChat);
   else if (!running) $("#side-approvals").hidden = true;

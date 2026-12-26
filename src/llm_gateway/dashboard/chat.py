@@ -1054,6 +1054,17 @@ class ChatStore:
                 "SELECT source_turn_id,due_at,surface,state,created_at,updated_at,error,kind "
                 "FROM auto_continuations WHERE conversation_id=? AND state IN ('scheduled','running') "
                 "ORDER BY due_at DESC LIMIT 1", (cid,)).fetchone()
+            watches = [dict(watch) for watch in db.execute(
+                """SELECT w.id,w.producer,w.task_group,w.run,w.expires,w.state,w.outcome,
+                          source.created_at AS registered_at
+                   FROM task_watches w
+                   JOIN turns source ON source.id=w.source
+                   LEFT JOIN turns delivery ON delivery.id=w.delivery_turn
+                   WHERE w.conversation_id=? AND (
+                       w.state IN ('waiting','ready')
+                       OR (w.state='dispatched' AND delivery.state='running')
+                   )
+                   ORDER BY source.created_at,w.rowid""", (cid,))]
             conversation_events = [dict(event) for event in db.execute(
                 "SELECT id,type,created_at FROM conversation_events "
                 "WHERE conversation_id=? AND id>? ORDER BY created_at,id", (cid, after_event_id))]
@@ -1152,7 +1163,8 @@ class ChatStore:
                                         for later in recent_turns[index + 1:])]
         return {**dict(row), "messages": messages, "events": conversation_events,
                 "historical_turns": historical_turns,
-                "last_turn": turn, "auto_continue": dict(auto_continue) if auto_continue else None}
+                "last_turn": turn, "auto_continue": dict(auto_continue) if auto_continue else None,
+                "task_watches": watches}
 
     def add_conversation_event(self, cid: str, event_type: str) -> dict:
         if event_type != "compacted":

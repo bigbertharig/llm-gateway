@@ -723,6 +723,9 @@ a { color: var(--cool); }
   padding: .5rem .65rem; border-inline-start: 2px solid var(--cool); font-size: .85rem; }
 .chat-peer-turn p { margin: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-peer-turn summary { cursor: pointer; color: var(--muted); }
+.chat-task-watch {
+  border-inline-start: 2px solid var(--cool); background: color-mix(in srgb, var(--cool) 8%, transparent);
+}
 
 .chat-link-dialog {
   width: min(48rem, 88vw); max-height: 80dvh; overflow: auto; overflow-wrap: anywhere;

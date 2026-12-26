@@ -100,6 +100,7 @@ def test_dashboard_exposes_workspace_selection_only_in_coding():
     assert "File located here:" in page and "Copy path" in page
     assert 'timeZoneName: "short"' in page
     assert "Automatic Continue scheduled for" in page
+    assert "Background task registered:" in page
     assert "Agent workspace" not in page
     assert 'id="chat-workspace-picker" hidden' in page
     assert page.index('id="coding-workspace-panel"') < page.index('id="chat-workspace-picker"')

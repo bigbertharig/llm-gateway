@@ -110,7 +110,14 @@ def test_campaign_restart_duplicate_and_link_independence(chat, tmp_path, monkey
 
 def test_worker_signal_after_turn(chat):
     store, cid, tid = chat
-    watch = cli(store, "watch", tid, "build-1")["id"]
+    registered = cli(store, "watch", tid, "build-1")
+    watch = registered["id"]
+    visible = store.get(cid)
+    assert visible["task_watches"] == [{
+        "id": watch, "producer": "", "task_group": "", "run": "build-1",
+        "expires": registered["expires"], "state": "waiting", "outcome": None,
+        "registered_at": visible["last_turn"]["created_at"],
+    }]
     end(chat)
     assert not watches.ready(store)
     for _ in range(2):
@@ -118,6 +125,7 @@ def test_worker_signal_after_turn(chat):
     assert [r["outcome"] for r in watches.ready(store)] == ["failed"]
     assert cli(store, "cancel", watch)["cancelled"] == 1
     assert not watches.ready(store)
+    assert store.get(cid)["task_watches"] == []
 
 
 def test_stop_and_validation(chat):

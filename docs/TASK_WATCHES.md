@@ -81,16 +81,18 @@ Cancelling the original active turn cancels its watches.
 ## Delivery
 
 Gateway queries configured producers every 15 seconds in a background loop. A ready result
-waits for local work and scheduled provider retries. Linked conversations require
-a reachable peer and a clean handoff. An unfinished peer checkpoint defers
-delivery. Resolve it on the peer, or cancel the watch if it is obsolete.
-The browser can be closed. Both linked Gateways must remain reachable for handoff.
+waits for local work and scheduled provider retries. The browser can be closed.
+Linked chats progress independently; peer availability does not block local task
+delivery. A later anchor refresh either appends that completed exchange to a
+matching peer or marks two independently advanced histories as forked.
 
 The database transaction that creates a delivery turn also marks the watch
 dispatched. A duplicate callback or scan cannot insert another delivery turn.
 A dispatched state means a turn was created. Provider availability and the usual
 turn recovery rules govern the answer. The update is visible in chat history
-and consumes model quota when processed. This does not send an OS notification.
+and consumes model quota when processed. While a watch is waiting, ready, or
+actively delivering, the conversation shows a status banner with its public
+producer/group/run name. This does not send an OS notification.
 
 Configured sockets enable the agent hint. Set GATEWAY_TASK_WATCHES=1 for callback-only use.
 For an alternate chat directory pass --root before the CLI command. The scheduler
