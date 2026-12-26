@@ -1,11 +1,10 @@
-# Remote dashboard and Tailscale rollout
+# Tailscale remote-dashboard adapter
 
-This runbook configures the trusted operator dashboard through tailnet-only Tailscale
-Serve. It assumes the gateway and LAN certificate dashboard are already working;
-the remote path has its own listener, identity checks, and permissions. Both
-front doors serve the same responsive dashboard application. Start with
-the [security model](REMOTE_ACCESS_SECURITY.md), then follow the staged setup
-below. Keep deployment-specific identities and recovery details in private
+This runbook records the supported Tailscale Serve adapter for Gateway's generic
+[remote-ingress contract](REMOTE_INGRESS.md). Start with the
+[security model](REMOTE_ACCESS_SECURITY.md), then use the portable activation
+sequence in [Tailscale activation](TAILSCALE_ACTIVATION_PREP.md). Keep real
+identities, device tags, hostnames, policies, and recovery details in private
 operations notes.
 
 This is the supported Tailscale adapter for the generic
@@ -13,9 +12,8 @@ This is the supported Tailscale adapter for the generic
 the work still required for support are documented separately in
 [REMOTE_INGRESS_WIREGUARD.md](REMOTE_INGRESS_WIREGUARD.md).
 
-Operator status (2026-11-25): the phone dashboard works over cellular, and the
-operator has continued conversations across devices in regular use. Chat/Coding
-list switching shows the last fetched list immediately while refreshing it.
+The responsive dashboard works on phones, laptops, and desktop browsers.
+Chat/Coding list switching shows the last fetched list immediately while refreshing it.
 Opened conversations stay in a bounded in-memory phone cache; subsequent polls request
 only appended messages and events plus changed turn state. A full transcript is fetched
 when first opening a conversation, and the cache is discarded on page reload.
@@ -23,15 +21,14 @@ The mobile URL records the selected Status, Upload, Chat, or Coding tab and, whe
 open, its conversation ID. Refresh and direct links reopen the same view; browser
 Back returns to the conversation list after opening a conversation from that list.
 These are hash routes in one page, so they do not require separate server pages.
-Device revocation and a live restart during a pending Codex approval were not
-retested in this change.
+Every installation must independently test device revocation and recovery during
+an active approval before making the remote route its only administrative path.
 
-## Boundaries
+## Application boundaries
 
-- `pi-lan-dashboard-app.service` remains the home-network certificate route to
-  the full local dashboard.
-- `pi-mobile-dashboard.service` binds `127.0.0.1:8844`. Tailscale Serve may proxy
-  only this listener. It serves the shared dashboard at `/mobile/` with exact
+- The local recovery route remains independent of remote ingress.
+- The remote-dashboard process binds a dedicated loopback port. Tailscale Serve
+  may proxy only this listener. It serves the shared dashboard at `/mobile/` with exact
   `/mobile/api/...` operations; it never proxies a browser-supplied gateway path.
 - The shared frontend reads its API base, page base and permissions from the
   authenticated front door. Responsive CSS controls phone, laptop and desktop
@@ -91,7 +88,7 @@ retested in this change.
   settings, so continuing the same conversation does not introduce phone-only
   approval prompts. The trusted-operator default admits the mode-appropriate
   research, workspace, Git, local-agent and host-control tools. A local model's
-  Local access can command the Pi, rig and named CPU workers; Full additionally
+  Local access can command configured local runtime and worker targets; Full additionally
   admits configured private-network targets. `MOBILE_TOOL_SERVERS` can reduce
   that set for another installation. Gateway reset is not exposed remotely.
 - The mobile UI treats the live agent status as authoritative. If a saved turn
@@ -111,7 +108,14 @@ stale prompt, and the saved turn follows the existing interrupted-turn recovery 
 The exact live pending-approval restart scenario still needs a dedicated acceptance
 run if the phone becomes the sole approval device.
 
-## New tailnet, first stage
+## Reference site rollout
+
+The remaining steps record one deployment using `deploy/pi-*` service units,
+an isolated compute network, and particular interface names. They are evidence,
+not portable defaults. For a new installation, adapt the generic settings and
+acceptance gates above and use [the Tailscale adapter](REMOTE_INGRESS_TAILSCALE.md).
+
+### Tailnet enrollment
 
 1. Create a dedicated tailnet and enable device approval. Keep the operator's
    phone enrolled as a user device. Give only the Pi the `tag:pi-mobile`
@@ -134,7 +138,7 @@ run if the phone becomes the sole approval device.
    TCP 22, 443, 8080, or 2049 ports. Recheck LAN SSH, dashboard, rig SSH/NFS,
    and the firewall's forward-drop policy.
 
-## Mobile listener, second stage
+### Reference remote listener
 
 1. Deploy the tested gateway code and install `deploy/pi-mobile-dashboard.service`.
    Create `/etc/llm-gateway/mobile/environment` owned by root and the gateway

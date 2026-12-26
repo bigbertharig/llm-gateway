@@ -9,8 +9,8 @@ OpenAI-compatible API front door. It supports three common deployments:
 
 Gateway can run on a desktop, laptop, server or small controller. Each
 installation owns its credentials, storage and private URL, so two independent
-Gateways can coexist in one tailnet without sharing databases. Open the same
-Gateway from another device to continue its saved conversations.
+Gateways can coexist on one private network without sharing databases. Open the
+same Gateway from another device to continue its saved conversations.
 
 Gateway owns the interface, conversations, cloud accounts, authenticated remote
 access, approvals and optional tool connections. Orchestration decides how local
@@ -34,6 +34,12 @@ accounts in the dashboard. For a portable per-user installation, use
 separate private keys without overwriting existing files. A non-loopback bind
 requires configured Gateway bearer keys. See [cloud connectors](docs/CLOUD_CONNECTORS.md)
 and [remote access](docs/REMOTE_ACCESS_SECURITY.md).
+
+Gateway deployment roles are independent of inference mode. A `manager`
+provides the operator workspace and can enroll recipients. A `recipient`
+connects outbound to an approved manager and offers only configured device
+capabilities. A `hybrid` provides both surfaces with separate grants. See
+[device roles](docs/DEVICE_ROLES.md).
 
 For local models, configure `ORCHESTRATION_URL` and `ORCHESTRATION_CONTROL_TOKEN` in the
 protected service environment. The owner must support `orchestration-control/1` and use the
@@ -65,14 +71,16 @@ not retry uncertain writes or take over controller ownership when a connection f
 ## Documentation
 
 - [Getting started and deployment choices](docs/GETTING_STARTED.md)
-- [Standalone desktop and second-Gateway setup](docs/DESKTOP_ACCESS.md)
+- [Portable profile and second-Gateway setup](docs/DESKTOP_ACCESS.md)
 - [Device roles and passive-recipient boundary](docs/DEVICE_ROLES.md)
-- [Remote laptop recipient acceptance](docs/LAPTOP_RECIPIENT.md)
+- [Remote recipient acceptance](docs/RECIPIENT_ACCEPTANCE.md)
 - [Sync one Codex conversation between trusted LAN Gateways](docs/CHAT_ANCHORS.md)
 - [Standalone setup and validation](docs/STANDALONE.md)
 - [Architecture](ARCHITECTURE.md)
 - [Local runtime request facade](docs/MANAGER.md)
-- [Dashboard](docs/DASHBOARD.md), [LAN access](docs/LOCAL_DASHBOARD_ACCESS.md), [private Tailscale access](docs/MOBILE_DASHBOARD.md)
+- [Dashboard](docs/DASHBOARD.md), [LAN access](docs/LOCAL_DASHBOARD_ACCESS.md),
+  [remote ingress](docs/REMOTE_INGRESS.md), and the
+  [supported Tailscale adapter](docs/MOBILE_DASHBOARD.md)
 - [Cloud connectors](docs/CLOUD_CONNECTORS.md)
 - [Optional model evidence display](docs/MODEL_LIBRARY_HANDOFF.md)
 - [External runtime dependencies](EXTERNAL_REPOS.md)

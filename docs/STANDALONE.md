@@ -5,7 +5,7 @@ and use [a local user profile](DESKTOP_ACCESS.md). `cloud` mode provides the
 standalone cloud workspace. `integrated` mode can be local-model-only when no
 cloud account is configured, or combined local and cloud when accounts are
 configured.
-The Pi service units and rollout scripts describe an existing deployment
+The `deploy/pi-*` service units and rollout scripts describe one reference deployment
 with site-specific account, storage and networking assumptions. Keep those
 out of a fresh install. For managed routing set a unique local node ID and
 explicit trusted origins. [The example](../deploy/site.environment.example)
@@ -50,7 +50,7 @@ loopback, plus `GATEWAY_RESTART_ENABLED=1`. The owner verifies the saved provide
 writes the durable receipt before launching the external recovery worker. Duplicate IDs with
 changed arguments are refused; an interrupted scheduling attempt remains `dispatching` and
 is not falsely reported as scheduled. Configure `GATEWAY_SERVICE_UNIT` and `GATEWAY_LOCAL_URL`
-for the local service; the existing Pi default remains for compatibility. Harness only calls
+for the local service; a deployment-specific service-unit default remains for compatibility. Harness only calls
 this API and knows neither the conversation database nor the service-control implementation.
 
 When local Coding uses Harness, Gateway links each completed turn to the previous
@@ -136,13 +136,13 @@ Live Qwen 35B acceptance on November 28 used a 16K main-chat context. At the
 fourth completed turn it held 6,679 tokens; the fifth turn checkpointed and
 continued at 3,303 tokens. The next answer recalled owner Nila, codeword
 `amber-birch-17`, and the obsolete owner Mara. A separate attached-chat reset
-kept the same GPU 1 reservation and recalled `blue-copper-29`. Receipts are
-`/home/bryan/.local/state/llm-gateway/shared_compaction_live_20261128.json`,
+kept the same GPU 1 reservation and recalled `blue-copper-29`. Private
+acceptance receipts were recorded as `shared_compaction_live_20261128.json`,
 `shared_attached_reset_live_20261128.json`, and
-`shared_compaction_repeat_live_20261128.json` on the Pi. A second
+`shared_compaction_repeat_live_20261128.json`. A second
 near-limit checkpoint on the same main chat also succeeded and retained the
 correct owner/codeword. A live external turn raced the reset on the same chat.
 Turn-first returned 409 for the stale reset at 485 used tokens; reset-first
-allowed the subsequent turn, and the reservation stayed in place. The rig was
-restored to Gemma E4B. Receipt:
-`/home/bryan/.local/state/llm-gateway/shared_reset_race_live_20261128.json`.
+allowed the subsequent turn, and the reservation stayed in place. The runtime
+was restored to Gemma E4B. The private race receipt was recorded as
+`shared_reset_race_live_20261128.json`.

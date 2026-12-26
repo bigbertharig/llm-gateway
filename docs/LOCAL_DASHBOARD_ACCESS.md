@@ -1,4 +1,14 @@
-# Direct local dashboard access
+# Reference mTLS LAN dashboard deployment
+
+This document records one Nginx and client-certificate deployment. It is
+evidence and an adapter example, not the portable Gateway setup path. For a new
+network, keep Gateway on loopback and provide an authenticated HTTPS proxy with
+equivalent route allowlisting, origin checks, credential isolation, and denial
+tests. Use [Getting started](GETTING_STARTED.md) for product setup and
+[remote ingress](REMOTE_INGRESS.md) for the generic proxy contract.
+
+The hostnames, interfaces, paths, certificates, and machine roles below belong
+to the recorded reference site and must not be copied as network defaults.
 
 The browser entry point is `https://<pi-mdns-name>.local/gpurig` on the home Wi-Fi. Each desktop view also has a bookmarkable URL: `/gpurig/rig`, `/gpurig/models`, `/gpurig/benchmarks`, `/gpurig/upload`, `/gpurig/cloud`, `/gpurig/chat`, and `/gpurig/coding`. Switching tabs updates browser history, so refresh and Back/Forward preserve the view; all routes use the same dashboard app. The desktop already resolves that mDNS name. This phase does not expose the rig or make the dashboard reachable from outside the home network.
 
@@ -34,4 +44,4 @@ The operator's Windows registry denied the agent's write to `HKCU\Software\Polic
 
 ## Chat and Coding access
 
-The LAN proxy permits explicit Chat, Coding, and Upload routes, including bounded workspace browsing, search, versioned saves, sanitized transfer admission, authenticated download, and deletion. All mutation routes use the same same-origin and JSON checks as rig controls. Uploads receive generated names under `/home/bryan/Desktop/Transfer`; the browser cannot choose a server path. A chat refers to an admitted transfer ID, and Codex originals are copied under a generated private directory inside the selected Codex workspace. Chat history stays on the Pi's 4 TB volume; model inference remains behind the loopback gateway and rig manager. The LAN proxy and Nginx read timeouts are long enough for a cold profile load plus generation. The client certificate admits the trusted operator to the whole administrative dashboard; the tabs are tool profiles, not distinct browser identities.
+The LAN proxy permits explicit Chat, Coding, and Upload routes, including bounded workspace browsing, search, versioned saves, sanitized transfer admission, authenticated download, and deletion. All mutation routes use the same same-origin and JSON checks as runtime controls. Uploads receive generated names under the configured transfer root; the browser cannot choose a server path. A chat refers to an admitted transfer ID, and Codex originals are copied under a generated private directory inside the selected Codex workspace. In the recorded site, chat history used a dedicated local data volume and model inference remained behind the loopback Gateway and Orchestration owner. The LAN proxy and Nginx read timeouts allowed a cold profile load plus generation. The client certificate admitted the trusted operator to the whole administrative dashboard; the tabs were tool profiles, not distinct browser identities.

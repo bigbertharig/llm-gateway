@@ -24,7 +24,7 @@ outbound-only process. It does not start Uvicorn, an operator dashboard,
 Orchestration integration, or model routes.
 
 The first capability name is `status`. It represents a bounded health and
-version report. New profiles offer no capabilities. A passive laptop fixture
+version report. New profiles offer no capabilities. A passive recipient fixture
 uses:
 
 ```toml
@@ -33,7 +33,7 @@ role = "recipient"
 offered_capabilities = ["status"]
 identity_file = "device-identity.json"
 gateway_instance_id = "gateway_ID_CREATED_BY_PROFILE_INIT"
-manager_url = "https://manager.example.ts.net/mobile/api"
+manager_url = "https://manager.example.invalid/mobile/api"
 credential_file = "recipient.credential"
 ```
 

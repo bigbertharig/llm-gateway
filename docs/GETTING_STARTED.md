@@ -19,97 +19,111 @@ GPU placement or model processes: [Orchestration](https://github.com/bigberthari
 owns those decisions. Gateway owns the user interface, saved conversations,
 provider connections, approvals and authenticated ingress.
 
-Two Gateways can coexist in one tailnet. Give each one a different profile,
-storage directory, backend/mobile ports, credentials, machine name and
-`*.ts.net` URL. Conversations continue across devices that open the same
-Gateway; separate Gateways intentionally keep separate histories.
+Two Gateways can coexist on one private network. Give each one a different
+profile, storage directory, backend and proxy ports, credentials, machine
+identity and private HTTPS URL. Conversations continue across clients that open
+the same Gateway; separate Gateways intentionally keep separate histories.
 
-## Install a standalone desktop Gateway
+## Choose the device role
 
-The following is the shortest supported source setup on Windows PowerShell.
-Python 3.11 or newer and Git are required.
+Device role is independent of cloud or integrated inference mode:
 
-```powershell
+| Role | Process boundary |
+|---|---|
+| `manager` | Runs the operator workspace and can enroll approved recipients. This is the default. |
+| `recipient` | Connects outbound to one configured manager and offers only declared device capabilities. It needs no dashboard, models or Orchestration connection. |
+| `hybrid` | Runs both surfaces with independent incoming and outgoing grants. |
+
+Discovery never grants access. A manager pairs a stable recipient identity.
+The recipient's local authority store controls capability-specific grants and
+remains the final authority for local capabilities. Start with [device roles](DEVICE_ROLES.md); use the
+[remote recipient acceptance runbook](RECIPIENT_ACCEPTANCE.md) for the first
+recipient.
+
+## Install a standalone manager Gateway
+
+Python 3.11 or newer and Git are required. The following is the shortest source
+setup on a POSIX shell:
+
+```bash
 git clone https://github.com/bigbertharig/llm-gateway.git
 cd llm-gateway
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m llm_gateway.profile init
-.\.venv\Scripts\python.exe -m llm_gateway.profile check
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e .
+.venv/bin/python -m llm_gateway.profile init
+.venv/bin/python -m llm_gateway.profile check
 ```
 
-`init` creates three files without printing either secret:
+On Windows PowerShell, create the environment with `py -3.11 -m venv .venv`
+and replace `.venv/bin/python` with `.\.venv\Scripts\python.exe` in later
+commands.
 
-- `%LOCALAPPDATA%\llm-gateway\desktop.toml` — non-secret settings;
-- `desktop.keys` — the private key used between front doors and Gateway;
-- `mobile-proxy.key` — a distinct private token for the Tailscale front door.
+`init` creates the principal installation files without printing secret values:
+
+- `desktop.toml` — non-secret settings in the platform's per-user configuration
+  directory;
+- `desktop.keys` — the private key used between the authenticated proxy and
+  Gateway;
+- `mobile-proxy.key` — a distinct private token for the authenticated HTTPS proxy;
+- `device-identity.json` — stable machine and Gateway installation identities.
 
 Existing files are never overwritten. Relative paths in the TOML file resolve
 beside it. The default profile is cloud-only, stores its state under
 `desktop-data`, binds only to loopback and leaves remote access disabled.
 Use `--config PATH` after an action to create or operate another profile.
 
-On Linux or macOS, use `python3` to create the environment and replace
-`.\.venv\Scripts\python.exe` with `.venv/bin/python`. The profile and security
-boundaries are otherwise the same.
+The default directory is `%LOCALAPPDATA%\llm-gateway` on Windows and
+`$XDG_CONFIG_HOME/llm-gateway` or `~/.config/llm-gateway` on POSIX systems.
+The profile and security boundaries are the same.
 
 Start the backend and verify its public health endpoint:
 
-```powershell
-.\.venv\Scripts\python.exe -m llm_gateway.profile dashboard
-# In another PowerShell window:
-Invoke-RestMethod http://127.0.0.1:18080/health
+```bash
+.venv/bin/python -m llm_gateway.profile dashboard
+# In another terminal:
+curl http://127.0.0.1:18080/health
 ```
+
+On Windows, use the interpreter path above and
+`Invoke-RestMethod http://127.0.0.1:18080/health` for the health check.
 
 The backend dashboard requires its bearer key. Do not publish port 18080 or put
-that key in a URL. For normal browser use, put an authenticated front door in
-front of it. The private Tailscale front door below is the supported portable
-path; the Pi's certificate-authenticated LAN proxy is a separate site example.
+that key in a URL. Remote browser use requires an authenticated HTTPS proxy in
+front of the loopback listener. The proxy must verify the expected host and
+operator identity, apply route permissions and authenticate its upstream request
+to Gateway with a separate private token.
 
-## Add the private Tailscale dashboard
+## Add authenticated remote ingress
 
-Tailscale is the supported remote-ingress adapter. The application boundary is
-transport-neutral; see [Remote operator ingress](REMOTE_INGRESS.md) and the
-not-yet-developed [WireGuard adapter](REMOTE_INGRESS_WIREGUARD.md) before
-designing another deployment.
+Gateway's application boundary is transport-neutral. The active remote-ingress
+implementation uses Tailscale Serve as the authenticated HTTPS proxy. Other
+private-network transports require their own reviewed identity adapter; a
+private route alone does not authenticate an operator or recipient.
 
-Install Tailscale on the desktop, join the intended tailnet, approve the device
-and confirm its unique MagicDNS name. Keep Funnel, subnet routing, exit-node
-advertising and Tailscale SSH off unless a separate design explicitly needs
-them. In `desktop.toml`, change only this section first:
+Follow the [Tailscale ingress adapter](REMOTE_INGRESS_TAILSCALE.md) and
+[activation checklist](TAILSCALE_ACTIVATION_PREP.md) for the supported adapter.
+The resulting deployment keeps both Gateway processes on loopback and publishes
+only the authenticated operator listener. Keep Funnel and unrelated routing or
+remote-shell features disabled unless a separate design approves them.
 
-```toml
-[mobile]
-enabled = true
-port = 18844
-tailscale_host = "your-desktop.your-tailnet.ts.net"
-tailscale_user = "your-login@example.com"
-permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
+After configuring the adapter, run `check`, then start the core and operator
+front door as separate processes:
+
+```bash
+.venv/bin/python -m llm_gateway.profile dashboard
+.venv/bin/python -m llm_gateway.profile mobile
 ```
 
-The host has no scheme, port or path. The login must exactly match the identity
-Tailscale Serve supplies. Run `check` again. Then start the core and operator
-front door in separate PowerShell windows:
+Both bind to `127.0.0.1`. Publish only the operator listener through the
+configured HTTPS proxy. Test a denied identity, direct backend ports, removed
+network membership and proxy-token rotation before treating the route as
+durable. Apply the same identity, route, origin, credential-isolation and denial
+checks to every future private-network adapter.
 
-```powershell
-.\.venv\Scripts\python.exe -m llm_gateway.profile dashboard
-.\.venv\Scripts\python.exe -m llm_gateway.profile mobile
-```
-
-Both bind to `127.0.0.1`. Publish only the operator listener:
-
-```powershell
-tailscale serve --bg http://127.0.0.1:18844
-tailscale serve status
-```
-
-Open `https://your-desktop.your-tailnet.ts.net/mobile/` from an approved device.
-Never Serve the backend port. Keep Funnel off. Start with a narrowly scoped
-tailnet grant to this machine's TCP 443 and test a second identity, direct
-backend ports and device revocation. See [Tailscale activation](TAILSCALE_ACTIVATION_PREP.md)
-and [remote-access security](REMOTE_ACCESS_SECURITY.md) before treating the
-route as durable.
+The `mobile` command and configuration section retain their historical names;
+they implement the authenticated remote operator surface for phones, laptops
+and desktop browsers.
 
 Configure cloud providers from the dashboard. Provider credentials and chats
 are stored under this profile's `data_dir`, independently of another Gateway.
@@ -145,15 +159,16 @@ without taking cloud conversations offline.
 ## Before relying on the installation
 
 Verify the selected mode, saved-chat recovery after restart, unique data paths,
-loopback-only listeners, exact Tailscale identity, denied unapproved access,
+loopback-only listeners, exact proxy identity, denied unapproved access,
 device revocation and a local rollback path. Keep machine inventories, real
 hostnames, account names, tokens and recovery details outside the repository.
 
-For deeper configuration, continue with [desktop profiles](DESKTOP_ACCESS.md),
+For deeper configuration, continue with
+[portable profiles and a second Gateway](DESKTOP_ACCESS.md),
 [standalone behavior](STANDALONE.md), [dashboard capabilities](DASHBOARD.md) and
 [installation boundaries](PORTABILITY.md).
 
-## Display model evidence without a rig
+## Display model evidence without a local runtime
 
 Copy Benchmarking’s `model_library_export.json` to the Gateway host. Set
 `GATEWAY_MODEL_LIBRARY` to its absolute path and restart Gateway. Models and

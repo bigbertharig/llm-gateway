@@ -35,6 +35,9 @@ After the old heartbeat expires, a restarted process can reconnect with a new
 session identity. Labels can change without changing machine or Gateway
 identity.
 
-The initial remote transport will send these calls outbound from the recipient
-to an operator-configured manager URL. LAN discovery remains an optional way to
-find a manager; it never performs pairing or grants authority.
+The initial remote transport sends these calls outbound from the recipient to
+an operator-configured HTTPS manager URL over a private network route. The
+recipient credential authenticates the application connection independently.
+Tailscale is one supported transport; the protocol does not derive authority
+from tailnet membership. LAN discovery remains an optional way to find a
+manager; it never performs pairing or grants authority.

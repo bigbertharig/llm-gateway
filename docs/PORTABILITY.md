@@ -10,11 +10,12 @@ and [architecture](../ARCHITECTURE.md). This guide describes Gateway installatio
 
 ## Active integrated deployment
 
-Gateway can run on the rig host or a separate controller. Big Bertha uses a Pi, SSH/loopback
-forwarding and distinct LAN/mobile authentication. Addresses, hosts, credentials and mounts
-are private site configuration; use `deploy/site.environment.example` as a field reference.
-The real service environment remains outside Git. Some deployment scripts still contain
-site assumptions and must be reviewed before use on another host/network.
+Gateway can run on the runtime host or a separate controller. Keep addresses,
+hostnames, credentials, mounts, and ingress policy in private site configuration;
+use `deploy/site.environment.example` as a field reference. The service
+environment remains outside Git. Files under `deploy/pi-*` are one reference
+deployment rather than portable defaults. Review their account, filesystem,
+interface, and service-manager assumptions before adapting them to another host.
 
 For local models, configure the supported Orchestration client and import reviewed model
 evidence according to [the producer's artifact contract](https://github.com/bigbertharig/benchmarking/blob/master/MODEL_LIBRARY_CONTRACT.md).
@@ -49,4 +50,4 @@ use. Follow [Getting started](GETTING_STARTED.md).
 Installed-package acceptance uses a fake cloud provider and declared tool
 installation to exercise authenticated coding, streaming, cancellation,
 restart, packaged assets and unavailable optional integrations. Live provider
-login and each host's Tailscale rollout remain separate deployment acceptance.
+login and each host's remote-ingress rollout remain separate deployment acceptance.

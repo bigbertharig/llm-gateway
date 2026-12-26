@@ -51,8 +51,8 @@ It does not grant the other Gateway a login. No dashboard token is exchanged.
        {
          "links": ["<link-id>"],
          "paths": [
-           {"host": "pi", "address": "10.0.0.2", "network": "10.0.0.0/24"},
-           {"host": "pi-wifi", "address": "192.168.50.32", "network": "192.168.50.0/24"}
+           {"host": "gateway-primary", "address": "192.168.50.32", "network": "192.168.50.0/24"},
+           {"host": "gateway-secondary", "address": "192.168.60.32", "network": "192.168.60.0/24"}
          ]
        }
 
@@ -95,7 +95,7 @@ machines before a check can intentionally produce a fork.
 
 On the SSH initiating Gateway, add a `preview_roots` array to the existing
 `anchor-peer.json` to share selected result directories from its Linux peer.
-For example, use `"preview_roots": ["/home/bryan/benchmarking/results"]`.
+For example, use `"preview_roots": ["/srv/benchmarking/results"]`.
 Omit the field to disable this feature. The peer needs Python 3 and no new service.
 
 Every dashboard operator with workspace read access can preview known paths in
