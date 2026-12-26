@@ -18,6 +18,12 @@ Existing profiles load as `manager`. New profiles declare that default
 explicitly. A manager cannot offer capabilities; use `hybrid` when one Gateway
 needs both directions.
 
+`profile dashboard` and `profile mobile` require `manager` or `hybrid`.
+`profile recipient` requires `recipient` or `hybrid` and starts a lightweight
+outbound-only process. It does not start Uvicorn, an operator dashboard,
+Orchestration integration, or model routes. The recipient protocol supplies its
+outbound manager connection in the next milestone.
+
 The first capability name is `status`. It represents a bounded health and
 version report. New profiles offer no capabilities. A passive laptop fixture
 uses:

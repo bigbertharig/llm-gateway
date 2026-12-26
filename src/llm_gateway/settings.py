@@ -9,6 +9,24 @@ from pathlib import Path
 DEFAULT_API_KEYS_FILE = Path("/etc/llm-gateway/api_keys")
 DEVICE_ROLES = frozenset({"manager", "recipient", "hybrid"})
 DEVICE_CAPABILITIES = frozenset({"status"})
+DEVICE_DIRECTIONS = {
+    "manager": frozenset({"manage"}),
+    "recipient": frozenset({"receive"}),
+    "hybrid": frozenset({"manage", "receive"}),
+}
+
+
+def device_role_directions(role: str) -> frozenset[str]:
+    """Return enabled relationship directions for a validated deployment role."""
+    try:
+        return DEVICE_DIRECTIONS[role]
+    except KeyError as exc:
+        raise RuntimeError("device role must be manager, recipient, or hybrid") from exc
+
+
+def lost_device_directions(previous: str, current: str) -> frozenset[str]:
+    """Directions whose grants and leases must be reconciled after a role change."""
+    return device_role_directions(previous) - device_role_directions(current)
 
 
 def read_api_keys(path: Path) -> tuple[str, ...]:

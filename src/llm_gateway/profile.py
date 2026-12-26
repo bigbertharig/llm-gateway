@@ -88,16 +88,19 @@ def load_profile(path):
     return cfg
 
 
-def configure(cfg):
+def configure(cfg, *, surface="manager"):
+    if surface not in ("manager", "recipient"):
+        raise ValueError("Unknown Gateway process surface")
     m = cfg["mobile"]
     device = cfg["device"]
     root = cfg["data_dir"]
-    if cfg["mode"] == "cloud":
+    mode = "cloud" if surface == "recipient" else cfg["mode"]
+    if mode == "cloud":
         for key in ("ORCHESTRATION_URL", "ORCHESTRATION_CONTROL_TOKEN",
                     "ORCHESTRATION_NODE_ID", "GATEWAY_RUNTIME_NODES"):
             os.environ.pop(key, None)
     os.environ.update(
-        GATEWAY_MODE=cfg["mode"], GATEWAY_BIND="127.0.0.1",
+        GATEWAY_MODE=mode, GATEWAY_BIND="127.0.0.1",
         GATEWAY_PORT=str(cfg["gateway_port"]), GATEWAY_API_KEYS_FILE=str(cfg["api_keys_file"]),
         CHAT_DATA_ROOT=str(root / "chat"), CLOUD_SETTINGS_ROOT=str(root / "cloud"),
         DASHBOARD_TRANSFER_ROOT=str(root / ("transfers/inbox" if os.name == "nt" else "transfers")), GATEWAY_FLEET_DB="",
@@ -115,7 +118,8 @@ def configure(cfg):
         REMOTE_TOOL_SERVERS=("github_public,google_workspace,local_agents,local_control,"
                              "private_control,rig_info,rig_search,workspace_git,workspace_read"),
     )
-    if not m["enabled"]:
+    mobile_active = surface == "manager" and m["enabled"]
+    if not mobile_active:
         os.environ.pop("MOBILE_PROXY_TOKEN", None)
         os.environ.pop("REMOTE_PROXY_TOKEN", None)
     else:
@@ -125,20 +129,21 @@ def configure(cfg):
             os.environ["REMOTE_PROXY_TOKEN"] = token
         except OSError as exc:
             raise ValueError("Cannot read mobile_proxy_token_file") from exc
-    if m["enabled"] and not re.fullmatch(r"[!-~]{32,}", os.getenv("REMOTE_PROXY_TOKEN", "")):
+    if mobile_active and not re.fullmatch(r"[!-~]{32,}", os.getenv("REMOTE_PROXY_TOKEN", "")):
         raise ValueError("Provide a random mobile proxy token of at least 32 ASCII characters")
     settings = Settings.from_env()
     settings.validate()
-    if not settings.api_keys or any(not re.fullmatch(r"[!-~]{32,}", k) for k in settings.api_keys):
+    if surface == "manager" and (not settings.api_keys or any(
+            not re.fullmatch(r"[!-~]{32,}", k) for k in settings.api_keys)):
         raise ValueError("Provide a private API key file with random keys of at least 32 ASCII characters")
-    if os.getenv("REMOTE_PROXY_TOKEN") in settings.api_keys:
+    if surface == "manager" and os.getenv("REMOTE_PROXY_TOKEN") in settings.api_keys:
         raise ValueError("Use distinct API and mobile credentials")
     return settings
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "check", "dashboard", "mobile"])
+    parser.add_argument("action", choices=["init", "check", "dashboard", "mobile", "recipient"])
     parser.add_argument("--config", type=Path, default=default_path())
     args = parser.parse_args(argv)
     path = args.config.expanduser().absolute()
@@ -165,9 +170,16 @@ def main(argv=None):
             return
         cfg = load_profile(path)
         m = cfg["mobile"]
+        role = cfg["device"]["role"]
+        if args.action in ("dashboard", "mobile") and role not in ("manager", "hybrid"):
+            raise ValueError(f"The {role} role does not provide the manager dashboard")
+        if args.action == "recipient" and role not in ("recipient", "hybrid"):
+            raise ValueError(f"The {role} role does not provide the recipient service")
         if args.action == "mobile" and not m["enabled"]:
             raise ValueError("Mobile is disabled in this profile")
-        settings = configure(cfg)
+        surface = "recipient" if args.action == "recipient" or (
+            args.action == "check" and role == "recipient") else "manager"
+        settings = configure(cfg, surface=surface)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     if args.action == "check":
@@ -175,6 +187,11 @@ def main(argv=None):
         offers = ",".join(settings.offered_device_capabilities) or "none"
         print(f"{path} | {cfg['mode']} | {settings.device_role} offers {offers} | "
               f"loopback {settings.port} | mobile {mobile}")
+        return
+    if args.action == "recipient":
+        from .recipient_service import run
+        import asyncio
+        asyncio.run(run(settings))
         return
     import uvicorn
     if args.action == "mobile":

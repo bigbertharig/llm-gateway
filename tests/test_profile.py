@@ -1,4 +1,5 @@
 import os
+import asyncio
 
 import httpx
 import pytest
@@ -7,6 +8,8 @@ from fastapi.testclient import TestClient
 from llm_gateway import profile
 from llm_gateway.app import create_app
 from llm_gateway.mobile_dashboard import create_app as mobile_app
+from llm_gateway.recipient_service import run as run_recipient
+from llm_gateway.settings import lost_device_directions
 
 
 @pytest.fixture
@@ -50,6 +53,43 @@ def test_profile_created_before_device_roles_remains_manager(config):
         '[device]\nrole = "manager"\noffered_capabilities = []\n\n', ""))
     cfg = profile.load_profile(config)
     assert cfg["device"] == {"role": "manager", "offered_capabilities": []}
+
+
+def test_role_directions_define_cleanup_boundary():
+    assert lost_device_directions("hybrid", "manager") == {"receive"}
+    assert lost_device_directions("hybrid", "recipient") == {"manage"}
+    assert lost_device_directions("manager", "recipient") == {"manage"}
+    assert not lost_device_directions("recipient", "hybrid")
+
+
+def test_recipient_process_needs_no_backend_key_or_orchestration(config, monkeypatch):
+    config.write_text(profile.TEMPLATE.replace(
+        'role = "manager"', 'role = "recipient"').replace(
+        'mode = "cloud"', 'mode = "integrated"').replace(
+        'enabled = false', 'enabled = true').replace(
+        'tailscale_host = ""', 'tailscale_host = "laptop.example.ts.net"').replace(
+        'tailscale_user = ""', 'tailscale_user = "owner@example.invalid"'))
+    (config.parent / "desktop.keys").unlink()
+    (config.parent / "mobile-proxy.key").unlink()
+    monkeypatch.setenv("ORCHESTRATION_URL", "http://unavailable.invalid")
+    monkeypatch.setenv("ORCHESTRATION_CONTROL_TOKEN", "must-be-cleared")
+    cfg = profile.load_profile(config)
+    settings = profile.configure(cfg, surface="recipient")
+    assert not settings.runtime_enabled
+    assert settings.api_keys == ()
+    assert "ORCHESTRATION_URL" not in os.environ
+    stop = asyncio.Event()
+    stop.set()
+    asyncio.run(run_recipient(settings, stop_event=stop))
+
+
+def test_role_rejects_wrong_process_surface(config, monkeypatch):
+    config.write_text(profile.TEMPLATE.replace('role = "manager"', 'role = "recipient"'))
+    with pytest.raises(SystemExit):
+        profile.main(["dashboard", "--config", str(config)])
+    config.write_text(profile.TEMPLATE)
+    with pytest.raises(SystemExit):
+        profile.main(["recipient", "--config", str(config)])
 
 
 @pytest.mark.parametrize("old,new", [
