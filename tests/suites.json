@@ -12,6 +12,7 @@
       "tests/test_compatibility_manifest.py",
       "tests/test_rigctl_transport.py",
       "tests/test_model_capabilities.py",
+      "tests/test_device_identity.py",
       "tests/test_fleet.py",
       "tests/test_runtime_nodes.py",
       "tests/test_runtime_node_rollout.py"
