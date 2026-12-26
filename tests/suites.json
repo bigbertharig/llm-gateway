@@ -13,6 +13,7 @@
       "tests/test_rigctl_transport.py",
       "tests/test_model_capabilities.py",
       "tests/test_device_identity.py",
+      "tests/test_device_authority.py",
       "tests/test_recipient_registry.py",
       "tests/test_fleet.py",
       "tests/test_runtime_nodes.py",
