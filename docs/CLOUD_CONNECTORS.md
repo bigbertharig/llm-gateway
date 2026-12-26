@@ -7,7 +7,7 @@ Follow the [local tool priorities](LOCAL_AGENT_DELEGATION.md#local-tool-prioriti
 | Dashboard path | What the current adapter controls |
 |---|---|
 | Codex app server | Gateway adds configured MCP servers and explicitly disables native web search on start and resume. Search activity here cannot establish a preference between native and local search. |
-| Claude Code | Gateway launches a safe session with explicit MCP configuration. Workspace-bound access confines files to one project; Local adds registered projects while retaining restricted mode; Full enables native host tools. |
+| Claude Code | Workspace bound confines file access to one project. Host operators can enable native CLI access for Local and Full as described below. |
 | Claude API and OpenRouter | Gateway sends reviewed function definitions on each request. A subscription client’s built-in tools do not automatically accompany an API model. |
 
 When comparing workflows, identify the client, mode, available tools and restrictions. A missing event cannot establish whether a provider used a hidden capability. Retain existing permissions and avoid repeating a write through another adapter when the first outcome is uncertain.
@@ -67,11 +67,31 @@ and API products have different credentials:
 - **Claude Code (subscription)** uses the gateway host's Claude Code login and a persistent CLI
   session. The Settings tab relays Claude Code's browser authorization URL and one-time-code prompt,
   so sign-in and sign-out are managed without moving back to the Chat sidebar or an SSH terminal.
-  Dashboard sessions always start Claude Code in safe mode. **Workspace bound** confines its file
+  Dashboard sessions start Claude Code in safe mode by default. **Workspace bound** confines its file
   tools to the selected project. **Local**, the default, retains restricted mode (no native shell or
   WebFetch) while adding every registered Gateway project to the file boundary. **Full** removes
   restricted mode and enables Claude Code's native host command and web tools. The access selector
   belongs to each conversation and can be changed only while its turn is idle.
+
+On a trusted operator desktop, setting `GATEWAY_CLAUDE_NATIVE=1` gives **Local** and **Full**
+Claude Code sessions host access without approval prompts on both dashboard surfaces. This applies
+to existing conversations on their next turn. Local loads Gateway servers and the user's
+`~/.claude.json` MCP servers, disables hooks and skips settings discovery. Full also permits
+automatic settings, hook and MCP discovery, including project configuration. Use Full only with
+trusted projects. Both modes can run commands, modify host files and make changes through connected
+accounts. Gateway keeps its own sessions and checks the desktop Claude login before using the CLI
+credential store. Workspace bound stays restricted. Native mode supersedes the scoped grants below.
+
+For narrower access, leave native mode off and select specific CLI tools for Local and Full sessions.
+Set `GATEWAY_CLAUDE_MCP_LOCAL` or `GATEWAY_CLAUDE_MCP_MOBILE` independently to JSON such as
+`{"wpcom-mcp":["wpcom-user-profile"]}`. Limit access with `GATEWAY_CLAUDE_MCP_SESSIONS`,
+a space-separated list of Claude session IDs. An empty list covers all eligible sessions.
+Only named user-level HTTPS entries in `~/.claude.json` with just type and URL are imported.
+Both Claude logins must match. These turns use native credentials with Gateway session storage.
+Safe mode suppresses explicit MCP servers, so these turns instead disable hooks, slash commands
+and settings discovery, enforce strict MCP configuration and use `dontAsk`. Tools requiring
+approval outside the grants, including some file edits or commands, may be denied.
+Workspace-bound sessions never import desktop servers.
 
 Existing deployments using `CLAUDE_API_KEY_FILE` and `CLAUDE_API_MODEL` continue to work as a
 migration fallback until the Settings tab stores a replacement. Neither Claude path consumes rig GPUs.

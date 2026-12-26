@@ -1695,6 +1695,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         return {
             "claude_api_available": claude.available(),
             "claude_code_available": claude_code_account.get("connected") is True,
+            "claude_code_native": os.getenv("GATEWAY_CLAUDE_NATIVE") == "1",
             "codex_subscription_available": codex_subscription_account.get("connected") is True,
             "codex_api_available": codex_api_account.get("connected") is True,
             "cloud_models": [{"id": "openrouter/" + model, "model": model,
