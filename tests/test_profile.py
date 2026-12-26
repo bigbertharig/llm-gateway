@@ -25,6 +25,8 @@ def test_init_and_checks(config, capsys):
     assert len(generated_key) >= 32 and not any(c.isspace() for c in generated_key)
     assert len(generated_mobile_key) >= 32 and generated_mobile_key != generated_key
     profile.main(["check"])
+    cfg = profile.load_profile(config)
+    assert cfg["device"] == {"role": "manager", "offered_capabilities": []}
     with pytest.raises(SystemExit):
         profile.main(["init"])
     os.environ.update(MOBILE_PROXY_TOKEN="x" * 48, ORCHESTRATION_URL="invalid")
@@ -43,10 +45,22 @@ def test_profile_created_before_mobile_token_file_remains_readable(config):
     assert cfg["mobile_proxy_token_file"] == config.parent / "mobile-proxy.key"
 
 
+def test_profile_created_before_device_roles_remains_manager(config):
+    config.write_text(profile.TEMPLATE.replace(
+        '[device]\nrole = "manager"\noffered_capabilities = []\n\n', ""))
+    cfg = profile.load_profile(config)
+    assert cfg["device"] == {"role": "manager", "offered_capabilities": []}
+
+
 @pytest.mark.parametrize("old,new", [
     ("18080", "18844"), ("18080", "65536"), ("18844", "false"),
     ("observe", "admin"), ("false", "true"), ('host = ""', 'host = "https://wrong"'),
     ("[mobile]", 'token = "secret"\\n[mobile]'),
+    ('role = "manager"', 'role = "admin"'),
+    ('role = "manager"', 'role = ["manager"]'),
+    ('offered_capabilities = []', 'offered_capabilities = ["shell"]'),
+    ('offered_capabilities = []', 'offered_capabilities = [["status"]]'),
+    ('offered_capabilities = []', 'offered_capabilities = ["status"]'),
 ])
 def test_invalid(config, old, new):
     config.write_text(profile.TEMPLATE.replace(old, new))
@@ -58,6 +72,8 @@ def test_second_gateway(config):
     host = "desktop.example.ts.net"
     user = "reader@example.invalid"
     config.write_text(profile.TEMPLATE.replace("18080", "19081").replace("false", "true")
+                      .replace('role = "manager"', 'role = "recipient"')
+                      .replace('offered_capabilities = []', 'offered_capabilities = ["status"]')
                       .replace('host = ""', f'host = "{host}"')
                       .replace('user = ""', f'user = "{user}"'))
     (config.parent / "desktop.keys").write_text("k" * 48)
@@ -71,11 +87,17 @@ def test_second_gateway(config):
     assert os.environ["REMOTE_IDENTITY_HEADER"] == "Tailscale-User-Login"
     assert settings.port == 19081 and settings.bind == "127.0.0.1"
     assert not settings.runtime_enabled
+    assert settings.device_role == "recipient"
+    assert settings.offered_device_capabilities == ("status",)
     assert cfg["data_dir"] == config.parent / "desktop-data"
     core = create_app(settings)
     identity = {"host": host, "tailscale-user-login": user}
     with TestClient(core) as local:
         assert local.get("/dashboard/api/chat/conversations").status_code == 401
+        capabilities = local.get("/v1/capabilities", headers={
+            "Authorization": "Bearer " + "k" * 48}).json()
+        assert capabilities["device"] == {
+            "role": "recipient", "offered_capabilities": ["status"]}
         app = mobile_app(httpx.ASGITransport(app=core), gateway_key=settings.api_keys[0])
         with TestClient(app) as phone:
             assert app.state.client.base_url.port == 19081

@@ -66,6 +66,7 @@ not retry uncertain writes or take over controller ownership when a connection f
 
 - [Getting started and deployment choices](docs/GETTING_STARTED.md)
 - [Standalone desktop and second-Gateway setup](docs/DESKTOP_ACCESS.md)
+- [Device roles and passive-recipient boundary](docs/DEVICE_ROLES.md)
 - [Sync one Codex conversation between trusted LAN Gateways](docs/CHAT_ANCHORS.md)
 - [Standalone setup and validation](docs/STANDALONE.md)
 - [Architecture](ARCHITECTURE.md)

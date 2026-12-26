@@ -66,6 +66,10 @@ data_dir = "desktop-data"
 api_keys_file = "desktop.keys"
 mobile_proxy_token_file = "mobile-proxy.key"
 
+[device]
+role = "manager"
+offered_capabilities = []
+
 [mobile]
 enabled = false
 port = 18844
@@ -73,6 +77,11 @@ tailscale_host = ""
 tailscale_user = ""
 permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
 ```
+
+Device roles describe relationship direction rather than human access levels.
+See [Gateway device roles](DEVICE_ROLES.md). Existing independent Gateways use
+`manager`; a passive laptop fixture can use `recipient` with only the `status`
+capability.
 
 Choose ports not used by another service. `data_dir` owns this installation's
 chat database, transfers and cloud settings. Restart both processes after an

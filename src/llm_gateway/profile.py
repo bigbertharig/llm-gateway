@@ -6,7 +6,7 @@ import secrets
 import tomllib
 from pathlib import Path
 
-from .settings import Settings
+from .settings import DEVICE_CAPABILITIES, DEVICE_ROLES, Settings
 
 TEMPLATE = """# Relative paths start in this file's directory. Store secrets separately.
 mode = "cloud"
@@ -14,6 +14,10 @@ gateway_port = 18080
 data_dir = "desktop-data"
 api_keys_file = "desktop.keys"
 mobile_proxy_token_file = "mobile-proxy.key"
+
+[device]
+role = "manager"
+offered_capabilities = []
 
 [mobile]
 enabled = false
@@ -41,15 +45,29 @@ def load_profile(path):
     # Profiles created before the private token file was added remain readable.
     cfg.setdefault("mobile_proxy_token_file", "mobile-proxy.key")
     defaults = tomllib.loads(TEMPLATE)
+    # Existing independent Gateways retain their manager-only behavior.
+    cfg.setdefault("device", defaults["device"].copy())
     mobile = cfg.get("mobile")
+    device = cfg.get("device")
     if (cfg.keys() != defaults.keys() or not isinstance(mobile, dict)
-            or mobile.keys() != defaults["mobile"].keys()):
+            or mobile.keys() != defaults["mobile"].keys()
+            or not isinstance(device, dict) or device.keys() != defaults["device"].keys()):
         raise ValueError("Missing or unknown profile fields. Compare with init template.")
     ports = cfg["gateway_port"], mobile["port"]
     if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or ports[0] == ports[1]:
         raise ValueError("Choose distinct ports from 1 through 65535")
     if cfg["mode"] not in ("cloud", "integrated") or type(mobile["enabled"]) is not bool:
         raise ValueError("Expected cloud or integrated mode and boolean mobile.enabled")
+    capabilities = device["offered_capabilities"]
+    if not isinstance(device["role"], str) or device["role"] not in DEVICE_ROLES:
+        raise ValueError("Device role must be manager, recipient, or hybrid")
+    if (not isinstance(capabilities, list)
+            or any(not isinstance(value, str) or value not in DEVICE_CAPABILITIES
+                   for value in capabilities)
+            or len(set(capabilities)) != len(capabilities)):
+        raise ValueError("Invalid offered device capabilities")
+    if capabilities and device["role"] == "manager":
+        raise ValueError("A manager cannot offer device capabilities; use hybrid or recipient")
     for field in ("data_dir", "api_keys_file", "mobile_proxy_token_file"):
         value = cfg[field]
         if not isinstance(value, str) or not value.strip():
@@ -72,6 +90,7 @@ def load_profile(path):
 
 def configure(cfg):
     m = cfg["mobile"]
+    device = cfg["device"]
     root = cfg["data_dir"]
     if cfg["mode"] == "cloud":
         for key in ("ORCHESTRATION_URL", "ORCHESTRATION_CONTROL_TOKEN",
@@ -83,6 +102,8 @@ def configure(cfg):
         CHAT_DATA_ROOT=str(root / "chat"), CLOUD_SETTINGS_ROOT=str(root / "cloud"),
         DASHBOARD_TRANSFER_ROOT=str(root / ("transfers/inbox" if os.name == "nt" else "transfers")), GATEWAY_FLEET_DB="",
         GATEWAY_RESTART_ENABLED="0", MOBILE_GATEWAY_PORT=str(cfg["gateway_port"]),
+        GATEWAY_DEVICE_ROLE=device["role"],
+        GATEWAY_OFFERED_DEVICE_CAPABILITIES=",".join(device["offered_capabilities"]),
         MOBILE_TAILSCALE_HOST=m["tailscale_host"], MOBILE_TAILSCALE_USER=m["tailscale_user"],
         MOBILE_PERMISSIONS=",".join(m["permissions"]),
         REMOTE_GATEWAY_PORT=str(cfg["gateway_port"]),
@@ -151,7 +172,9 @@ def main(argv=None):
         parser.error(str(exc))
     if args.action == "check":
         mobile = m["port"] if m["enabled"] else "disabled"
-        print(f"{path} | {cfg['mode']} | loopback {settings.port} | mobile {mobile}")
+        offers = ",".join(settings.offered_device_capabilities) or "none"
+        print(f"{path} | {cfg['mode']} | {settings.device_role} offers {offers} | "
+              f"loopback {settings.port} | mobile {mobile}")
         return
     import uvicorn
     if args.action == "mobile":

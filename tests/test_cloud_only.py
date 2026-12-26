@@ -15,7 +15,9 @@ def test_cloud_dashboard_without_runtime_profiles_or_commands(tmp_path, monkeypa
         page = client.get('/dashboard')
         assert page.status_code == 200
         assert 'data-runtime-enabled="false"' in page.text
-        assert client.get('/v1/capabilities').json()['runtime'] is False
+        capabilities = client.get('/v1/capabilities').json()
+        assert capabilities['runtime'] is False
+        assert capabilities['device'] == {'role': 'manager', 'offered_capabilities': []}
         assert client.get('/v1/models').json()['data'] == []
         options = client.get('/dashboard/api/chat/options')
         assert options.status_code == 200, options.text

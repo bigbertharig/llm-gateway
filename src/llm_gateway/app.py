@@ -354,7 +354,9 @@ def create_app(
     @app.get('/v1/capabilities')
     async def capabilities():
         return {'schema': 'gateway-capabilities/1', 'cloud': True,
-                'runtime': manager is not None, 'manager': manager is not None}
+                'runtime': manager is not None, 'manager': manager is not None,
+                'device': {'role': settings.device_role,
+                           'offered_capabilities': list(settings.offered_device_capabilities)}}
 
     @app.api_route('/v1/harness/{path:path}', methods=['GET', 'POST'])
     async def harness_proxy(path: str, request: Request):
