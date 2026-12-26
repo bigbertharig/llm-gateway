@@ -42,6 +42,34 @@ def test_transport_neutral_trusted_proxy_settings(monkeypatch):
     assert seen == [("/dashboard/api/rig", "r" * 48)]
 
 
+def test_recipient_pairing_and_heartbeat_use_separate_device_credential(monkeypatch):
+    seen = []
+
+    def upstream(request):
+        seen.append((request.url.path,
+                     request.headers.get("x-gateway-recipient-credential"),
+                     request.headers.get("x-remote-proxy-token")))
+        return httpx.Response(200, json={"ok": True})
+
+    _identity, post = remote_env(monkeypatch, "device-connect,settings")
+    instance = "gateway_" + "a" * 32
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        enrolled = client.post("/mobile/api/recipients/enroll", headers=post, json={})
+        assert enrolled.status_code == 200
+        heartbeat = client.post(
+            f"/mobile/api/recipients/{instance}/heartbeat",
+            headers={**post, "X-Gateway-Recipient-Credential": "d" * 48}, json={})
+        assert heartbeat.status_code == 200
+        invitation = client.post(
+            "/mobile/api/manager/recipients/invitations", headers=post, json={})
+        assert invitation.status_code == 200
+    assert seen == [
+        ("/v1/recipients/enroll", None, "a" * 48),
+        (f"/v1/recipients/{instance}/heartbeat", "d" * 48, "a" * 48),
+        ("/v1/manager/recipients/invitations", None, "a" * 48),
+    ]
+
+
 def test_transport_neutral_identity_header_rejects_security_headers(monkeypatch):
     monkeypatch.setenv("REMOTE_ALLOWED_USER", "operator")
     monkeypatch.setenv("REMOTE_ALLOWED_HOST", "gateway.private.example")

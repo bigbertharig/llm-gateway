@@ -339,3 +339,29 @@ def test_fleet_rejects_monitor_identity_mismatch():
 
     result = asyncio.run(FleetInventory(None, None).observe("rig-a", Controller()))
     assert result["state"] == "identity mismatch"
+
+
+def test_fleet_presents_recipients_separately_from_compute_and_peers(monkeypatch):
+    from llm_gateway.dashboard.fleet import FleetInventory
+
+    class Recipients:
+        def inventory(self):
+            return [{"machine_id": "machine_" + "a" * 32,
+                     "instance_id": "gateway_" + "b" * 32,
+                     "label": "Travel laptop", "role": "recipient",
+                     "capabilities": ["status"], "state": "available",
+                     "last_seen": 100.0}]
+
+    monkeypatch.setenv("GATEWAY_FLEET_DISCOVERY", "0")
+    monkeypatch.delenv("GATEWAY_FLEET_TOPOLOGY", raising=False)
+    fleet = FleetInventory(None, None, Recipients())
+    result = asyncio.run(fleet.snapshot(None))
+    assert result["recipients"] == [{
+        "machine_id": "machine_" + "a" * 32,
+        "instance_id": "gateway_" + "b" * 32,
+        "label": "Travel laptop", "role": "recipient",
+        "capabilities": ["status"], "state": "available",
+        "last_seen": "1970-01-01T00:01:40+00:00"}]
+    assert result["peers"] == []
+    assert result["rigs"] == []
+    assert result["workers"] == {"enabled": False, "nodes": [], "swarms": []}

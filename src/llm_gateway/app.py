@@ -151,6 +151,14 @@ def create_app(
         from .fleet_api import router as fleet_router
         fleet = FleetScheduler(fleet_db)
         app.include_router(fleet_router(fleet))
+    recipient_registry = None
+    recipient_db = os.getenv("GATEWAY_RECIPIENT_DB", "")
+    if recipient_db and s.device_role in ("manager", "hybrid"):
+        from .recipient_api import operator_router, recipient_router
+        from .recipient_registry import RecipientRegistry
+        recipient_registry = RecipientRegistry(recipient_db)
+        app.include_router(operator_router(recipient_registry))
+        app.include_router(recipient_router(recipient_registry))
     @app.api_route('/v1/manager/{path:path}', methods=['GET', 'POST'])
     async def manager_request(path: str, request: Request):
         if manager is None:
@@ -180,7 +188,7 @@ def create_app(
                 profiles.chat_offers = {}
                 profiles.summary = {'models': [], 'key_tests': [], 'error': 'Orchestration unavailable'}
         return await call_next(request)
-    fleet_inventory = FleetInventory(manager, fleet)
+    fleet_inventory = FleetInventory(manager, fleet, recipient_registry)
     orchestration_install = OrchestrationInstall()
     app.include_router(dashboard_router(manager, fleet_inventory, orchestration_install, s.model_library_path))
     # The optional connector requires POSIX file modes and advisory locks.
@@ -221,9 +229,18 @@ def create_app(
             mobile_manager_paths = {
                 "/v1/manager/local-agent-capabilities",
                 "/v1/manager/agent-routes/release",
+                "/v1/manager/recipients",
+                "/v1/manager/recipients/invitations",
             }
+            recipient_manager_path = re.fullmatch(
+                r"/v1/manager/recipients/gateway_[a-f0-9]{32}", request.url.path)
+            recipient_path = (request.url.path == "/v1/recipients/enroll"
+                              or re.fullmatch(
+                                  r"/v1/recipients/gateway_[a-f0-9]{32}/heartbeat",
+                                  request.url.path))
             if (not request.url.path.startswith("/dashboard/api/") and
-                    request.url.path not in mobile_manager_paths):
+                    request.url.path not in mobile_manager_paths
+                    and not recipient_manager_path and not recipient_path):
                 return error_response(403, "mobile proxy cannot use this API", "forbidden")
             request.state.surface = "mobile"
         else:

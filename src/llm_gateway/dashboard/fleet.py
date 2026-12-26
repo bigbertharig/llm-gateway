@@ -14,9 +14,10 @@ from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery, gpu_metrics
 
 
 class FleetInventory:
-    def __init__(self, primary, scheduler):
+    def __init__(self, primary, scheduler, recipients=None):
         self.primary = primary
         self.scheduler = scheduler
+        self.recipient_registry = recipients
         self.title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Gateway"
         self.discovery = FleetDiscovery(self.title)
         self.controllers = {}
@@ -86,9 +87,24 @@ class FleetInventory:
             return {"enabled": False, "nodes": [], "swarms": []}
         return self.scheduler.inventory()
 
+    def recipients(self):
+        if self.recipient_registry is None:
+            return []
+        rows = self.recipient_registry.inventory()
+        result = []
+        for row in rows:
+            last_seen = row.get("last_seen")
+            if type(last_seen) in (int, float):
+                last_seen = datetime.fromtimestamp(last_seen, timezone.utc).isoformat()
+            result.append({key: row.get(key) for key in (
+                "machine_id", "instance_id", "label", "role", "capabilities", "state")})
+            result[-1]["last_seen"] = last_seen
+        return result
+
     async def snapshot(self, primary_status):
-        workers, announced, *monitors = await asyncio.gather(
+        workers, recipients, announced, *monitors = await asyncio.gather(
             asyncio.to_thread(self.workers),
+            asyncio.to_thread(self.recipients),
             asyncio.to_thread(self.scheduler.rig_inventory) if self.scheduler else asyncio.sleep(0, result=[]),
             *(self.observe(node_id, controller) for node_id, controller in self.controllers.items()),
         )
@@ -110,5 +126,5 @@ class FleetInventory:
         workers["nodes"].extend(node for node_id, node in sorted(discovered_workers.items()) if node_id not in node_ids)
         peers = {peer["name"]: peer["url"] for peer in self.discovery.inventory(GATEWAY)}
         peers.update(self.peers)
-        return {"gateway": self.title, "rigs": monitors, "workers": workers,
+        return {"gateway": self.title, "recipients": recipients, "rigs": monitors, "workers": workers,
                 "peers": [{"name": name, "url": url} for name, url in sorted(peers.items())]}

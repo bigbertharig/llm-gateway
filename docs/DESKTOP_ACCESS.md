@@ -50,6 +50,7 @@ On Windows the default directory is `%LOCALAPPDATA%\llm-gateway`; on Linux it is
 - `desktop.toml`, containing non-secret mode, path, port and policy settings;
 - `desktop.keys`, containing a generated backend bearer key;
 - `mobile-proxy.key`, containing a distinct generated front-door token.
+- `device-identity.json`, containing stable public machine and Gateway identities.
 
 The directory and secret files are restricted where the operating system
 supports POSIX modes. Apply an appropriate user-only ACL on Windows and ensure
@@ -69,13 +70,17 @@ mobile_proxy_token_file = "mobile-proxy.key"
 [device]
 role = "manager"
 offered_capabilities = []
+identity_file = "device-identity.json"
+gateway_instance_id = "gateway_ID_CREATED_BY_PROFILE_INIT"
+manager_url = ""
+credential_file = "recipient.credential"
 
 [mobile]
 enabled = false
 port = 18844
 tailscale_host = ""
 tailscale_user = ""
-permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
+permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control", "device-connect"]
 ```
 
 Device roles describe relationship direction rather than human access levels.
@@ -91,7 +96,8 @@ Remote HTTP permissions are explicit even though the generated profile enables
 the routine trusted-operator set. Available values are `observe`, `create`,
 `continue`, `interrupt`, `approve`, `workspace-read`, `workspace-write`,
 `transfer-read`, `transfer-write`, `transfer-delete`, `conversation-delete`,
-`settings`, `agent-command`, `model-control`, and `rig-control`. An installation
+`settings`, `agent-command`, `model-control`, `rig-control`, and `device-connect`.
+An installation
 with a different threat model can remove entries without changing the LAN surface.
 
 ## Process and ingress boundaries

@@ -15,6 +15,8 @@
       "tests/test_device_identity.py",
       "tests/test_device_authority.py",
       "tests/test_recipient_registry.py",
+      "tests/test_recipient_api.py",
+      "tests/test_recipient_service.py",
       "tests/test_fleet.py",
       "tests/test_runtime_nodes.py",
       "tests/test_runtime_node_rollout.py"

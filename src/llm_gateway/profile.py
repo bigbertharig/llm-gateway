@@ -1,11 +1,15 @@
 """Opt-in per-installation launcher. Existing service entry points are unchanged."""
 import argparse
+import getpass
 import os
 import re
 import secrets
+import socket
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from .device_identity import DeviceIdentityDirectory
 from .settings import DEVICE_CAPABILITIES, DEVICE_ROLES, Settings
 
 TEMPLATE = """# Relative paths start in this file's directory. Store secrets separately.
@@ -18,18 +22,22 @@ mobile_proxy_token_file = "mobile-proxy.key"
 [device]
 role = "manager"
 offered_capabilities = []
+identity_file = "device-identity.json"
+gateway_instance_id = ""
+manager_url = ""
+credential_file = "recipient.credential"
 
 [mobile]
 enabled = false
 port = 18844
 tailscale_host = ""
 tailscale_user = ""
-permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control"]
+permissions = ["observe", "create", "continue", "interrupt", "approve", "workspace-read", "workspace-write", "transfer-read", "transfer-write", "transfer-delete", "conversation-delete", "settings", "agent-command", "model-control", "rig-control", "device-connect"]
 """
 GRANTS = {"observe", "create", "continue", "interrupt", "approve",
           "workspace-read", "workspace-write", "transfer-read", "transfer-write",
           "transfer-delete", "conversation-delete", "settings", "agent-command",
-          "model-control", "rig-control"}
+          "model-control", "rig-control", "device-connect"}
 
 
 def default_path():
@@ -49,6 +57,9 @@ def load_profile(path):
     cfg.setdefault("device", defaults["device"].copy())
     mobile = cfg.get("mobile")
     device = cfg.get("device")
+    if isinstance(device, dict):
+        for key, value in defaults["device"].items():
+            device.setdefault(key, value)
     if (cfg.keys() != defaults.keys() or not isinstance(mobile, dict)
             or mobile.keys() != defaults["mobile"].keys()
             or not isinstance(device, dict) or device.keys() != defaults["device"].keys()):
@@ -73,6 +84,32 @@ def load_profile(path):
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Expected a path for " + field)
         cfg[field] = (path.parent / Path(value).expanduser()).resolve()
+    for field in ("identity_file", "credential_file"):
+        value = device[field]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Expected a path for device." + field)
+        device[field] = (path.parent / Path(value).expanduser()).resolve()
+    instance_id = device["gateway_instance_id"]
+    if not isinstance(instance_id, str) or (instance_id and not re.fullmatch(
+            r"gateway_[0-9a-f]{32}", instance_id)):
+        raise ValueError("Invalid device.gateway_instance_id")
+    manager_url = device["manager_url"]
+    if not isinstance(manager_url, str):
+        raise ValueError("Expected a string for device.manager_url")
+    if manager_url:
+        parsed = urlsplit(manager_url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment
+                or parsed.path.rstrip("/") not in ("/mobile/api", "/v1")):
+            raise ValueError("Device manager URL must be an HTTPS /mobile/api or /v1 endpoint")
+        device["manager_url"] = manager_url.rstrip("/")
+    if device["role"] in ("recipient", "hybrid"):
+        if not instance_id or not manager_url:
+            raise ValueError("Recipient and hybrid roles require a device identity and manager URL")
+        try:
+            DeviceIdentityDirectory(device["identity_file"]).claim(instance_id)
+        except (OSError, ValueError) as exc:
+            raise ValueError("Cannot load the configured recipient identity") from exc
     grants = mobile["permissions"]
     if not isinstance(grants, list) or not grants or any(
             not isinstance(g, str) or g not in GRANTS for g in grants):
@@ -107,6 +144,9 @@ def configure(cfg, *, surface="manager"):
         GATEWAY_RESTART_ENABLED="0", MOBILE_GATEWAY_PORT=str(cfg["gateway_port"]),
         GATEWAY_DEVICE_ROLE=device["role"],
         GATEWAY_OFFERED_DEVICE_CAPABILITIES=",".join(device["offered_capabilities"]),
+        GATEWAY_RECIPIENT_DB=(str(root / "device" / "recipients.sqlite3")
+                              if surface == "manager" and device["role"] in ("manager", "hybrid")
+                              else ""),
         MOBILE_TAILSCALE_HOST=m["tailscale_host"], MOBILE_TAILSCALE_USER=m["tailscale_user"],
         MOBILE_PERMISSIONS=",".join(m["permissions"]),
         REMOTE_GATEWAY_PORT=str(cfg["gateway_port"]),
@@ -145,6 +185,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "check", "dashboard", "mobile", "recipient"])
     parser.add_argument("--config", type=Path, default=default_path())
+    parser.add_argument("--pairing-id")
     args = parser.parse_args(argv)
     path = args.config.expanduser().absolute()
     try:
@@ -152,10 +193,19 @@ def main(argv=None):
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             key_path = path.parent / "desktop.keys"
             mobile_key_path = path.parent / "mobile-proxy.key"
+            identity_path = path.parent / "device-identity.json"
             created = []
             try:
+                for target in (path, key_path, mobile_key_path, identity_path):
+                    if target.exists():
+                        raise FileExistsError(target)
+                identity, gateway_id = DeviceIdentityDirectory.create(
+                    identity_path, machine_label=socket.gethostname(), gateway_label="Gateway")
+                created.extend((identity_path, identity_path.with_name(identity_path.name + ".lock")))
+                rendered = TEMPLATE.replace(
+                    'gateway_instance_id = ""', f'gateway_instance_id = "{gateway_id}"', 1)
                 for target, value in (
-                        (path, TEMPLATE),
+                        (path, rendered),
                         (key_path, secrets.token_urlsafe(36) + "\n"),
                         (mobile_key_path, secrets.token_urlsafe(36) + "\n")):
                     with target.open("x", encoding="utf-8") as stream:
@@ -175,6 +225,8 @@ def main(argv=None):
             raise ValueError(f"The {role} role does not provide the manager dashboard")
         if args.action == "recipient" and role not in ("recipient", "hybrid"):
             raise ValueError(f"The {role} role does not provide the recipient service")
+        if args.pairing_id and args.action != "recipient":
+            raise ValueError("--pairing-id is valid only for the recipient action")
         if args.action == "mobile" and not m["enabled"]:
             raise ValueError("Mobile is disabled in this profile")
         surface = "recipient" if args.action == "recipient" or (
@@ -189,9 +241,20 @@ def main(argv=None):
               f"loopback {settings.port} | mobile {mobile}")
         return
     if args.action == "recipient":
-        from .recipient_service import run
+        from .recipient_service import RecipientConfig, run
         import asyncio
-        asyncio.run(run(settings))
+        device = cfg["device"]
+        secret = None
+        if not device["credential_file"].exists():
+            if not args.pairing_id:
+                parser.error("The first recipient start requires --pairing-id")
+            secret = getpass.getpass("One-time pairing secret: ")
+        asyncio.run(run(settings, RecipientConfig(
+            identity_file=device["identity_file"],
+            gateway_instance_id=device["gateway_instance_id"],
+            manager_url=device["manager_url"],
+            credential_file=device["credential_file"]),
+            pairing_id=args.pairing_id, pairing_secret=secret))
         return
     import uvicorn
     if args.action == "mobile":

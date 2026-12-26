@@ -43,6 +43,9 @@ def test_page_and_rig_status(menv):  # noqa: F811
     assert 'window.addEventListener("popstate"' in source
     assert 'history[navigation === "replace" ? "replaceState" : "pushState"]' in source
     assert 'id="dashboard-refresh"' in source
+    assert 'id="fleet-recipients"' in source
+    assert 'No recipients enrolled.' in source
+    assert 'data-recipient=' in source
     assert 'data-tab="cloud"' in source and 'id="tab-cloud"' in source
     assert 'id="cloud-openrouter-form"' in source and 'id="cloud-claude-form"' in source
     assert 'id="cloud-openrouter-select-visible"' in source

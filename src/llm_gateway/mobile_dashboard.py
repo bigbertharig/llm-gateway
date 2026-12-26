@@ -56,7 +56,7 @@ MAX_TRANSFER_BODY = 12 * 1024 * 1024
 DEFAULT_PERMISSIONS = (
     "observe,create,continue,interrupt,approve,workspace-read,workspace-write,"
     "transfer-read,transfer-write,transfer-delete,conversation-delete,settings,"
-    "agent-command,model-control,rig-control"
+    "agent-command,model-control,rig-control,device-connect"
 )
 HEADERS = {
     "Cache-Control": "no-store",
@@ -78,6 +78,20 @@ def mobile_permissions() -> set[str]:
 
 def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
+    if path == "/mobile/api/manager/recipients" and method == "GET":
+        return "settings", "/v1/manager/recipients"
+    if path == "/mobile/api/manager/recipients/invitations" and method == "POST":
+        return "settings", "/v1/manager/recipients/invitations"
+    revoke = re.fullmatch(
+        r"/mobile/api/manager/recipients/(gateway_[a-f0-9]{32})", path)
+    if method == "DELETE" and revoke:
+        return "settings", f"/v1/manager/recipients/{revoke.group(1)}"
+    if method == "POST" and path == "/mobile/api/recipients/enroll":
+        return "device-connect", "/v1/recipients/enroll"
+    heartbeat = re.fullmatch(
+        r"/mobile/api/recipients/(gateway_[a-f0-9]{32})/heartbeat", path)
+    if method == "POST" and heartbeat:
+        return "device-connect", f"/v1/recipients/{heartbeat.group(1)}/heartbeat"
     if path == "/mobile/api/connections" and method in ("GET", "POST"):
         return ("observe" if method == "GET" else "mcp-manage"), "/dashboard/api/connections"
     if method == "POST" and path in ("/mobile/api/fleet/swarms", "/mobile/api/fleet/swarms/dissolve"):
@@ -260,10 +274,13 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
                 return StreamingResponse(relay(), status_code=response.status_code,
                                          media_type=response.headers.get("content-type", "text/event-stream"),
                                          headers=headers)
+            device_credential = request.headers.get("x-gateway-recipient-credential", "")
             response = await request.app.state.client.request(
                 request.method, upstream, params=request.url.query, content=body,
                 headers={"X-Remote-Proxy-Token": proxy_token,
                          "X-Mobile-Proxy-Token": proxy_token,
+                         **({"X-Gateway-Recipient-Credential": device_credential}
+                            if permission == "device-connect" and device_credential else {}),
                          **({"content-type": "application/json"} if body else {})},
                 timeout=3600 if upstream.endswith("/turn") else 35)
         except httpx.RequestError:

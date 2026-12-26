@@ -1,6 +1,4 @@
 import os
-import asyncio
-
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +6,7 @@ from fastapi.testclient import TestClient
 from llm_gateway import profile
 from llm_gateway.app import create_app
 from llm_gateway.mobile_dashboard import create_app as mobile_app
-from llm_gateway.recipient_service import run as run_recipient
+from llm_gateway.device_identity import DeviceIdentityDirectory
 from llm_gateway.settings import lost_device_directions
 
 
@@ -29,7 +27,11 @@ def test_init_and_checks(config, capsys):
     assert len(generated_mobile_key) >= 32 and generated_mobile_key != generated_key
     profile.main(["check"])
     cfg = profile.load_profile(config)
-    assert cfg["device"] == {"role": "manager", "offered_capabilities": []}
+    assert cfg["device"]["role"] == "manager"
+    assert cfg["device"]["offered_capabilities"] == []
+    identity = DeviceIdentityDirectory(cfg["device"]["identity_file"])
+    assert identity.claim(cfg["device"]["gateway_instance_id"])["machine_id"].startswith(
+        "machine_")
     with pytest.raises(SystemExit):
         profile.main(["init"])
     os.environ.update(MOBILE_PROXY_TOKEN="x" * 48, ORCHESTRATION_URL="invalid")
@@ -49,10 +51,12 @@ def test_profile_created_before_mobile_token_file_remains_readable(config):
 
 
 def test_profile_created_before_device_roles_remains_manager(config):
-    config.write_text(profile.TEMPLATE.replace(
-        '[device]\nrole = "manager"\noffered_capabilities = []\n\n', ""))
+    before, after = profile.TEMPLATE.split("[device]", 1)
+    config.write_text(before + "[mobile]" + after.split("[mobile]", 1)[1])
     cfg = profile.load_profile(config)
-    assert cfg["device"] == {"role": "manager", "offered_capabilities": []}
+    assert cfg["device"]["role"] == "manager"
+    assert cfg["device"]["offered_capabilities"] == []
+    assert cfg["device"]["gateway_instance_id"] == ""
 
 
 def test_role_directions_define_cleanup_boundary():
@@ -63,8 +67,9 @@ def test_role_directions_define_cleanup_boundary():
 
 
 def test_recipient_process_needs_no_backend_key_or_orchestration(config, monkeypatch):
-    config.write_text(profile.TEMPLATE.replace(
+    config.write_text(config.read_text().replace(
         'role = "manager"', 'role = "recipient"').replace(
+        'manager_url = ""', 'manager_url = "https://manager.example.ts.net/mobile/api"').replace(
         'mode = "cloud"', 'mode = "integrated"').replace(
         'enabled = false', 'enabled = true').replace(
         'tailscale_host = ""', 'tailscale_host = "laptop.example.ts.net"').replace(
@@ -78,13 +83,12 @@ def test_recipient_process_needs_no_backend_key_or_orchestration(config, monkeyp
     assert not settings.runtime_enabled
     assert settings.api_keys == ()
     assert "ORCHESTRATION_URL" not in os.environ
-    stop = asyncio.Event()
-    stop.set()
-    asyncio.run(run_recipient(settings, stop_event=stop))
 
 
 def test_role_rejects_wrong_process_surface(config, monkeypatch):
-    config.write_text(profile.TEMPLATE.replace('role = "manager"', 'role = "recipient"'))
+    config.write_text(config.read_text().replace(
+        'role = "manager"', 'role = "recipient"').replace(
+        'manager_url = ""', 'manager_url = "https://manager.example.ts.net/mobile/api"'))
     with pytest.raises(SystemExit):
         profile.main(["dashboard", "--config", str(config)])
     config.write_text(profile.TEMPLATE)
@@ -111,9 +115,11 @@ def test_invalid(config, old, new):
 def test_second_gateway(config):
     host = "desktop.example.ts.net"
     user = "reader@example.invalid"
-    config.write_text(profile.TEMPLATE.replace("18080", "19081").replace("false", "true")
-                      .replace('role = "manager"', 'role = "recipient"')
+    config.write_text(config.read_text().replace("18080", "19081").replace("false", "true")
+                      .replace('role = "manager"', 'role = "hybrid"')
                       .replace('offered_capabilities = []', 'offered_capabilities = ["status"]')
+                      .replace('manager_url = ""',
+                               'manager_url = "https://manager.example.ts.net/mobile/api"')
                       .replace('host = ""', f'host = "{host}"')
                       .replace('user = ""', f'user = "{user}"'))
     (config.parent / "desktop.keys").write_text("k" * 48)
@@ -127,7 +133,7 @@ def test_second_gateway(config):
     assert os.environ["REMOTE_IDENTITY_HEADER"] == "Tailscale-User-Login"
     assert settings.port == 19081 and settings.bind == "127.0.0.1"
     assert not settings.runtime_enabled
-    assert settings.device_role == "recipient"
+    assert settings.device_role == "hybrid"
     assert settings.offered_device_capabilities == ("status",)
     assert cfg["data_dir"] == config.parent / "desktop-data"
     core = create_app(settings)
@@ -137,7 +143,7 @@ def test_second_gateway(config):
         capabilities = local.get("/v1/capabilities", headers={
             "Authorization": "Bearer " + "k" * 48}).json()
         assert capabilities["device"] == {
-            "role": "recipient", "offered_capabilities": ["status"]}
+            "role": "hybrid", "offered_capabilities": ["status"]}
         app = mobile_app(httpx.ASGITransport(app=core), gateway_key=settings.api_keys[0])
         with TestClient(app) as phone:
             assert app.state.client.base_url.port == 19081

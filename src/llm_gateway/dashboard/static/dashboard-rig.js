@@ -155,6 +155,27 @@ function renderFleet(fleet) {
     fleet.peers.map((peer) => gatewayCard("peer:" + peer.name, peer.name, "Peer Gateway",
       peer.url ? `<a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">Open dashboard</a>`
         : "Discovered on this network. No dashboard link configured.")).join("");
+  const recipients = $("#fleet-recipients");
+  const openRecipients = new Set(Array.from(
+    recipients.querySelectorAll("details[open]"), (card) => card.dataset.recipient));
+  recipients.innerHTML = (fleet.recipients || []).map((recipient) => {
+    const capabilities = (recipient.capabilities || []).map((capability) =>
+      `<span class="tag">${esc(capability)}</span>`).join(" ") || "None advertised";
+    const seen = recipient.last_seen ? lastSeen(recipient.last_seen) : "No authenticated check-in";
+    return `<details class="fleet-device" data-recipient="${esc(recipient.instance_id)}"
+      ${openRecipients.has(recipient.instance_id) ? "open" : ""}>
+      <summary><strong>${esc(recipient.label)}</strong> <span class="tag">${esc(recipient.role)}</span>
+        <span class="fleet-device-status">${esc(recipient.state)}</span></summary>
+      <div class="fleet-device-body">
+        <dl class="fleet-metrics">
+          <div><dt>Machine identity</dt><dd class="mono">${esc(recipient.machine_id)}</dd></div>
+          <div><dt>Gateway identity</dt><dd class="mono">${esc(recipient.instance_id)}</dd></div>
+          <div><dt>Capabilities</dt><dd>${capabilities}</dd></div>
+          <div><dt>Last seen</dt><dd>${esc(seen)}</dd></div>
+        </dl>
+      </div>
+    </details>`;
+  }).join("") || '<p class="line">No recipients enrolled.</p>';
   function rigSummary(rig) {
     return `<strong>${esc(rig.id)}</strong> <span class="tag">${rig.role === "primary" ? "Primary controller" : "Monitoring"}</span>
       <span class="fleet-device-status">${esc(rig.state)}${rig.gpus == null ? "" : ` ? ${rig.free_gpus == null ? `${rig.gpus} GPUs detected` : `${rig.free_gpus} / ${rig.gpus} GPUs free`}`}</span>`;
