@@ -34,24 +34,18 @@ MODELS = [
 
 
 STREAM_LINE_LIMIT = 32 * 1024 * 1024  # One stream-json line can carry a whole tool result.
+STREAM_TOTAL_LIMIT = 64 * 1024 * 1024
 TURN_TIMEOUT = 4 * 3600  # Long agentic turns are normal now that progress is visible.
-_TOOL_FIELDS = ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt")
 
 
 def _tool_detail(name: str, arguments) -> str:
-    if isinstance(arguments, dict):
-        for field in _TOOL_FIELDS:
-            if isinstance(arguments.get(field), str) and arguments[field].strip():
-                return name + " · " + arguments[field].strip()
-        return name + (" · " + json.dumps(arguments, ensure_ascii=False)[:300] if arguments else "")
+    """Keep live activity useful without persisting private command arguments."""
     return name
 
 
 def _result_text(content) -> str:
-    if isinstance(content, list):
-        content = "\n".join(part.get("text", "") for part in content
-                            if isinstance(part, dict) and part.get("type") == "text")
-    return content[:4000] if isinstance(content, str) else ""
+    """Tool output stays in the owning tool/session, not the dashboard activity log."""
+    return ""
 
 
 def progress_events(event: dict, started: dict) -> list[dict]:
@@ -66,11 +60,9 @@ def progress_events(event: dict, started: dict) -> list[dict]:
         if not isinstance(block, dict):
             continue
         kind = block.get("type")
-        if event.get("type") == "assistant" and kind == "thinking" and str(block.get("thinking", "")).strip():
-            items.append({"method": "item/completed", "item": {
-                "id": str(message.get("id", "")) + ":" + str(index), "type": "thinking",
-                "text": block["thinking"].strip()[:4000]}})
-        elif event.get("type") == "assistant" and kind == "text" and str(block.get("text", "")).strip():
+        # Never persist or relay private model reasoning. Interim user-facing text,
+        # tool identity and status are sufficient for live activity.
+        if event.get("type") == "assistant" and kind == "text" and str(block.get("text", "")).strip():
             items.append({"method": "item/completed", "item": {
                 "id": str(message.get("id", "")) + ":" + str(index), "type": "agentMessage",
                 "text": block["text"].strip()}})
@@ -180,8 +172,12 @@ class ClaudeCodeBridge:
             process.stdin.close()
         errors = asyncio.ensure_future(process.stderr.read())
         lines = []
+        total = 0
         try:
             while line := await process.stdout.readline():
+                total += len(line)
+                if total > STREAM_TOTAL_LIMIT:
+                    raise ClaudeCodeError("Claude Code exceeded the streamed output limit")
                 lines.append(line)
                 try:
                     await on_line(line.decode(errors="replace"))

@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+import pytest
+
 from llm_gateway.dashboard.claude_code import ClaudeCodeBridge, ClaudeCodeError
 
 
@@ -261,12 +263,12 @@ def test_stream_events_become_live_codex_shaped_progress(tmp_path, monkeypatch):
     result = asyncio.run(bridge.turn(None, "Status?", workspace=tmp_path, on_progress=progress))
     assert result["answer"] == "All clean."
     assert [(e["method"], e["item"]["type"], e["item"].get("status")) for e in seen] == [
-        ("item/completed", "thinking", None), ("item/completed", "agentMessage", None),
+        ("item/completed", "agentMessage", None),
         ("item/started", "toolCall", "running"), ("item/started", "mcpToolCall", "running"),
         ("item/completed", "toolCall", "completed"), ("item/completed", "mcpToolCall", "failed")]
-    assert seen[2]["item"]["command"] == "Bash · git status" and seen[4]["item"]["output"] == "clean"
-    assert (seen[3]["item"]["server"], seen[3]["item"]["tool"]) == ("wpcom", "pages_list")
-    assert seen[2]["item"]["id"] == seen[4]["item"]["id"] == "t1"
+    assert seen[1]["item"]["command"] == "Bash" and seen[3]["item"]["output"] == ""
+    assert (seen[2]["item"]["server"], seen[2]["item"]["tool"]) == ("wpcom", "pages_list")
+    assert seen[1]["item"]["id"] == seen[3]["item"]["id"] == "t1"
     assert all(e["source"] == "claude" and e["received_at"] for e in seen)
 
 
@@ -285,3 +287,16 @@ def test_stream_reader_delivers_lines_before_exit_and_survives_bad_progress():
         input_data=b"b\n", on_line=on_line, timeout=30))
     assert code == 0 and [line.strip() for line in seen] == ["a", "b"] and stdout.split() == ["a", "b"] and stderr.strip() == "err"
     assert claude_code.TURN_TIMEOUT > 900
+
+
+def test_stream_reader_bounds_total_output(monkeypatch):
+    import sys
+    from llm_gateway.dashboard import claude_code
+    monkeypatch.setattr(claude_code, "STREAM_TOTAL_LIMIT", 4)
+    bridge = ClaudeCodeBridge(command=sys.executable)
+
+    async def on_line(_line):
+        pass
+
+    with pytest.raises(ClaudeCodeError, match="streamed output limit"):
+        asyncio.run(bridge._run("-c", "print('12345')", on_line=on_line, timeout=30))

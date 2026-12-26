@@ -56,6 +56,7 @@ FILE_DATA_URL = re.compile(r"^data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$"
 MAX_DASHBOARD_TOOL_STEPS = 64  # Emergency ceiling; normal turns stop on failed progress.
 MAX_CONSECUTIVE_TOOL_FAILURES = 3
 MAX_READS_PER_FILE = 8
+MAX_CLAUDE_ACTIVITY = 512
 AUTO_CONTINUE_GRACE_SECONDS = 60
 log = logging.getLogger(__name__)
 _RESET_AT = re.compile(r"\btry again at\s+(.+?)[.]?$", re.IGNORECASE)
@@ -2508,6 +2509,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                     activity[index] = event
                     break
             else:
+                if len(activity) >= MAX_CLAUDE_ACTIVITY:
+                    return
                 activity.append(event)
             await asyncio.to_thread(store.set_turn_progress, turn_id, activity)
             if on_progress is not None:
