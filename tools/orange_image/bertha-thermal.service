@@ -1,0 +1,23 @@
+[Unit]
+Description=Orange Pi Prime adaptive CPU thermal limits
+After=local-fs.target armbian-hardware-optimize.service
+Before=bertha-deps.service bertha-fleet-observer.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=bertha-thermal
+ExecStartPre=/usr/bin/python3 -I /usr/local/sbin/bertha-thermal verify
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/bertha-thermal serve
+ExecStopPost=/usr/bin/python3 -I /usr/local/sbin/bertha-thermal safe
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

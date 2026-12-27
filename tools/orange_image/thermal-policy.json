@@ -1,0 +1,13 @@
+{
+  "recover_c": 65,
+  "watch_c": 70,
+  "slow_c": 80,
+  "cutoff_c": 85,
+  "step_seconds": 5,
+  "hot_seconds": 5,
+  "idle_mhz": 816,
+  "watch_mhz": 1008,
+  "warm_mhz": 816,
+  "slow_mhz": 648,
+  "max_mhz": 1368
+}

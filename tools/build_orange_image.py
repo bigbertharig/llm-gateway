@@ -86,6 +86,11 @@ def modify(root, key, site):
         (FILES.parent / "fleet_cpu_probe.py").read_text(), "0755", 0)
     payload["/etc/systemd/system/bertha-fleet-observer.service"] = (
         (FILES / "bertha-fleet-observer.service").read_text(), "0644", 0)
+    payload["/etc/bertha-thermal.json"] = ((FILES / "thermal-policy.json").read_text(), "0644", 0)
+    payload["/usr/local/sbin/bertha-thermal"] = (
+        (FILES.parent / "orange_thermal.py").read_text(), "0755", 0)
+    payload["/etc/systemd/system/bertha-thermal.service"] = (
+        (FILES / "bertha-thermal.service").read_text(), "0644", 0)
     if site.get("passwordless_sudo", False):
         payload["/etc/sudoers.d/90-bertha"] = (site["account"] + " ALL=(ALL:ALL) NOPASSWD: ALL\n", "0440", 0)
     for name in ("bertha-bootstrap", "bertha-deps"):
@@ -109,6 +114,8 @@ def modify(root, key, site):
     link = "/etc/systemd/system/multi-user.target.wants/bertha-deps.service"
     cmds.append("symlink " + link + " ../bertha-deps.service")
     cmds.append("symlink /etc/systemd/system/multi-user.target.wants/bertha-fleet-observer.service ../bertha-fleet-observer.service")
+    thermal_link = "/etc/systemd/system/multi-user.target.wants/bertha-thermal.service"
+    cmds.append("symlink " + thermal_link + " ../bertha-thermal.service")
     proc = subprocess.run(["/usr/sbin/debugfs", "-w", "-f", "-", root],
                           text=True, input="\n".join(cmds) + "\n", capture_output=True, check=True)
     if proc.stderr.splitlines()[1:]:
@@ -124,6 +131,8 @@ def modify(root, key, site):
     for path in DROP:
         if debug(root, "stat " + path):
             raise ValueError("unexpected remaining file " + path)
+    if "../bertha-thermal.service" not in debug(root, "stat " + thermal_link):
+        raise ValueError("missing thermal service link")
     if read("/etc/machine-id") or "../bertha-deps.service" not in debug(root, "stat " + link):
         raise ValueError("image identity or unit mismatch")
     subprocess.run(["/usr/sbin/e2fsck", "-fn", root], check=True)

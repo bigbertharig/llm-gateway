@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(realpath "$1")
 test -x "$root/usr/local/sbin/bertha-bootstrap"
-systemd-analyze verify --root="$root" ssh.service bertha-deps.service
+systemd-analyze verify --root="$root" ssh.service bertha-deps.service bertha-thermal.service
 for i in $(seq 1 "${2:-1}"); do
   bwrap --unshare-all --die-with-parent --uid 0 --gid 0 --ro-bind "$root" / \
     --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs /home --tmpfs /var/lib \

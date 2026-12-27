@@ -89,6 +89,11 @@ def main():
     print("ED25519 host fingerprint", host)
     print("Machine identity SHA-256", output("sha256sum", "/etc/machine-id").split()[0])
     print("Planned actions", actions, "packages", PACKAGES)
+    tools = Path(__file__).resolve().parent
+    thermal = tools / "orange_thermal.py"
+    unit = tools / "orange_image" / "bertha-thermal.service"
+    policy = unit.with_name("thermal-policy.json")
+    print("Thermal controller and 32-second four-core commissioning test planned")
     if not args.apply:
         return
     try:
@@ -103,6 +108,9 @@ def main():
         parser.error("missing machine identity")
     if input("Confirm new board by typing its worker name: ") != args.name:
         parser.error("name mismatch")
+    if not unit.is_file() or not thermal.is_file():
+        parser.error("copy the complete tools directory, including orange_image")
+    run("/usr/bin/python3", "-I", str(thermal), "verify", str(policy))
     run("apt-get", "update")
     run("apt-get", "install", "-y", "--no-install-recommends", *PACKAGES)
     if actions["rename"]:
@@ -118,11 +126,20 @@ def main():
             stream.write("\n" + site["entry"] + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+    run("install", "-m", "0644", str(policy), "/etc/bertha-thermal.json")
+    run("install", "-m", "0755", str(thermal), "/usr/local/sbin/bertha-thermal")
+    run("install", "-m", "0644", str(unit), "/etc/systemd/system/bertha-thermal.service")
     run("systemctl", "daemon-reload")
     run("systemctl", "start", site["unit"])
     run("systemctl", "enable", "--now", "ssh.service")
     probe = Path(site["mount"]) / site["probe"]
     run("timeout", "20", "runuser", "-u", site["account"], "--", "test", "-r", str(probe))
+    run("systemctl", "enable", "bertha-thermal.service")
+    run("systemctl", "restart", "bertha-thermal.service")
+    report = output("timeout", "90", "runuser", "-u", site["account"], "--",
+                    "/usr/bin/python3", "-I", "/usr/local/sbin/bertha-thermal", "check")
+    Path("/var/lib/bertha-thermal-check.json").write_text(report + "\n")
+    print(report)
     print("Shared worker code is readable. Check identity and controller access before admission.")
 
 

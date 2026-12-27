@@ -7,4 +7,6 @@ apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends nfs-common
 systemctl daemon-reload
 systemctl start @UNIT@
 timeout 25 runuser -u @ACCOUNT@ -- test -r @PROBE@
+systemctl enable --now bertha-thermal.service
+timeout 90 runuser -u @ACCOUNT@ -- /usr/bin/python3 -I /usr/local/sbin/bertha-thermal check > /var/lib/bertha-thermal-check.json
 touch /var/lib/bertha-ready
