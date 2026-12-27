@@ -71,6 +71,7 @@ not retry uncertain writes or take over controller ownership when a connection f
 ## Documentation
 
 - [Getting started and deployment choices](docs/GETTING_STARTED.md)
+- [Optional private deployment note](docs/DEPLOYMENT_NOTES.md)
 - [Portable profile and second-Gateway setup](docs/DESKTOP_ACCESS.md)
 - [Device roles and passive-recipient boundary](docs/DEVICE_ROLES.md)
 - [Remote recipient acceptance](docs/RECIPIENT_ACCEPTANCE.md)

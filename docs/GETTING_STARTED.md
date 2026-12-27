@@ -156,6 +156,13 @@ With no cloud accounts, this is a local-model Gateway. With cloud accounts, it
 is the combined deployment. Losing Orchestration makes local routes unavailable
 without taking cloud conversations offline.
 
+## Keep a private deployment note (optional)
+
+Once the health check passes, record where this installation runs, what starts
+it and how to verify recovery. Start with [one Markdown file](DEPLOYMENT_NOTES.md)
+outside the product checkout. For a single machine, a few lines are enough.
+If you already have an operations guide, update it in place.
+
 ## Before relying on the installation
 
 Verify the selected mode, saved-chat recovery after restart, unique data paths,
