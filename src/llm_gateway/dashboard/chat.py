@@ -1056,7 +1056,7 @@ class ChatStore:
                 "ORDER BY due_at DESC LIMIT 1", (cid,)).fetchone()
             watches = [dict(watch) for watch in db.execute(
                 """SELECT w.id,w.producer,w.task_group,w.run,w.expires,w.state,w.outcome,
-                          source.created_at AS registered_at
+                          COALESCE(w.registered_at,source.created_at) AS registered_at,w.local_started
                    FROM task_watches w
                    JOIN turns source ON source.id=w.source
                    LEFT JOIN turns delivery ON delivery.id=w.delivery_turn

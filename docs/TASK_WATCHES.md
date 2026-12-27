@@ -1,8 +1,54 @@
 # Wake a Codex coding chat when a task ends
 
-The Pi Gateway can start a fresh turn after the launching turn finishes. It saves
+Gateway can start a fresh turn after the launching turn finishes. It saves
 the watch in the main conversation database. The job must run independently
 of the chat, for example as a managed rig run. Closing a browser is safe.
+
+## Local processing on Windows
+
+For a long authorized job, use the command supplied with the current coding
+turn. From the working directory of the project, append the normal foreground
+command after the separator. Use a private log outside the repository.
+
+    & $python $watcher --root $chatRoot run --log $logPath TURN_ID UNIQUE_RUN_ID -- python -m my_pipeline
+
+The CLI starts a hidden supervisor and returns a watch ID. End the chat turn.
+The supervisor captures stdout and stderr to the log, waits for process exit
+and records the outcome. Cancellation silences a watch and leaves work running.
+A duplicate ID in the same conversation is refused. A reboot needs job recovery.
+For a job that already detached, supervise its own receipt waiter instead.
+Use --hours before TURN_ID for a custom deadline.
+
+A producer can return one task-completion/1 object with status and exit_code.
+Only the direct child's result can supply a warning or cancellation. An optional
+TASK_COMPLETION_FILE is scoped to one job. TASK_COMPLETION_PARENT_PID names the
+supervisor. A Windows virtual environment redirector can append .launcher-PID
+to the filename, with PID equal to the redirector process ID. Use atomic writes.
+The parent ignores extra fields, oversized messages, and conflicting exit codes.
+Without a valid message it uses the actual exit status. No log or local receipt
+is read into the model. To disable the Windows hint set GATEWAY_TASK_WATCHES=0.
+
+## Restart behavior
+
+A normal Gateway service restart leaves the detached local supervisor and
+its child running. The supervisor writes the result to the chat database
+even while the dashboard is offline. It retries a busy or locked database
+up to three times after the first write attempt. Only the result write is
+retried. A restarted dashboard reads pending watches from the same chat
+root and delivers queued results when the conversation is idle. Starting
+the notification turn claims the result in the same database transaction.
+An interrupted notification turn uses normal chat recovery.
+
+A host reboot, forced process-tree termination, prolonged database outage
+or expired watch can leave the outcome unknown. Check the job log, active
+workers and validated checkpoints before resuming with a new run ID.
+The dashboard does not restart commands automatically. A running banner
+indicates a recorded start with no result yet, not a live process probe.
+
+Both chat panes show elapsed time from the recorded process start for supervised
+jobs or from registration for other watches. The timer stops on delivery or
+completion. Generic callbacks carry only completed or failed, so prefer the
+supervised command for jobs that can return warnings.
 
 ## Optional status interface
 
