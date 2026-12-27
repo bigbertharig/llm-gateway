@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -15,7 +16,7 @@ from run_analyzer_swarm import KINDS, discover_worker, parse_node, shared_path
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser()
     result.add_argument("--deployment", required=True, type=Path)
-    result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
+    result.add_argument("--shared-root", type=Path, default=Path(os.getenv("GATEWAY_SHARED_ROOT") or f"/media/{Path.home().name}/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
     result.add_argument("--kind", choices=sorted(KINDS), default="repo_language_facts_shard")
     result.add_argument("--timeout", type=int, default=10)

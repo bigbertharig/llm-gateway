@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manage Orange Pi Prime workers over pinned SSH. Use status, policy, install, check or bench."""
 import argparse
+import os
 import concurrent.futures
 import json
 from pathlib import Path
@@ -53,7 +54,7 @@ def main():
     parser.add_argument("workers",nargs="+",type=int,help="Worker numbers or a space-separated list")
     parser.add_argument("--output",type=Path,help="New JSONL path for bench samples")
     parser.add_argument("--seconds",type=int,default=60,help="CoreMark duration for bench (20-900 seconds)")
-    parser.add_argument("--prefix",default="10.0.0")
+    parser.add_argument("--prefix",default=os.getenv("CPU_WORKER_PREFIX", "10.0.0"))
     args=parser.parse_args()
     import ipaddress
     ipaddress.IPv4Address(args.prefix+".1")
@@ -62,8 +63,8 @@ def main():
     cfg=load_policy(POLICY)
     if args.action!="bench" and args.output:parser.error("--output requires bench")
     if args.action=="bench":
-        if args.prefix!="10.0.0" or min(args.workers)<10 or not 20<=args.seconds<=900:
-            parser.error("CoreMark uses the lab 10.0.0.10-254 worker range and 20-900 seconds")
+        if min(args.workers)<10 or not 20<=args.seconds<=900:
+            parser.error("CoreMark uses worker numbers 10-254 and 20-900 seconds")
         script=Path.home()/"benchmarking/scripts/integration/linpack/thermal_ramp.py"
         if not script.is_file():
             parser.error("Install the companion Benchmarking checkout on the controller")
@@ -73,7 +74,7 @@ def main():
         cmd=[sys.executable,str(script),str(args.seconds),*map(str,args.workers)]
         with output.open("x") as log:
             print(f"Samples: {output}",flush=True)
-            proc=subprocess.run(cmd,stdout=log)
+            proc=subprocess.run(cmd,stdout=log,env=dict(os.environ, CPU_WORKER_PREFIX=args.prefix))
         passed=set()
         for line in output.read_text().splitlines():
             row=json.loads(line)

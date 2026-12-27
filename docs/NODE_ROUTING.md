@@ -1,6 +1,6 @@
 # Routing and platform portability
 
-**Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
+**Owner** `llm-gateway`. Historical paths identify site-local experiments. Store new runs in a fresh directory on verified storage.
 
 ## Project 2 ? Current decision
 

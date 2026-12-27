@@ -276,13 +276,13 @@ assert.deepEqual(linkedProjectFile("D:/data/plot.png", projects,
 assert.equal(linkedProjectFile("C:/Work-private/README.md", projects), null);
 assert.equal(linkedProjectFile("C:/Work/../secret", projects), null);
 assert.equal(linkedProjectFile("relative.txt", projects), null);
-assert.equal(relativeChatWorkspacePath("results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
-assert.equal(relativeChatWorkspacePath("/home/bryan/benchmarking/results/plot.png", "/home/bryan/benchmarking"), "results/plot.png");
-assert.equal(relativeChatWorkspacePath("file:///C:/Users/Bryan/Work/notes.txt", "C:\\\\Users\\\\Bryan\\\\Work"), "notes.txt");
-assert.equal(relativeChatWorkspacePath("C:\\\\Users\\\\Bryan\\\\Work\\\\results\\\\plot.png", "C:\\\\Users\\\\Bryan\\\\Work"), "results/plot.png");
-assert.equal(relativeChatWorkspacePath("/home/bryan/private.txt", "/home/bryan/benchmarking"), null);
-assert.equal(relativeChatWorkspacePath("../private.txt", "/home/bryan/benchmarking"), null);
-assert.equal(relativeChatWorkspacePath("https://example.test/plot.png", "/home/bryan/benchmarking"), null);
+assert.equal(relativeChatWorkspacePath("results/plot.png", "/home/example/benchmarking"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("/home/example/benchmarking/results/plot.png", "/home/example/benchmarking"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("file:///C:/Users/Example/Work/notes.txt", "C:\\\\Users\\\\Example\\\\Work"), "notes.txt");
+assert.equal(relativeChatWorkspacePath("C:\\\\Users\\\\Example\\\\Work\\\\results\\\\plot.png", "C:\\\\Users\\\\Example\\\\Work"), "results/plot.png");
+assert.equal(relativeChatWorkspacePath("/home/example/private.txt", "/home/example/benchmarking"), null);
+assert.equal(relativeChatWorkspacePath("../private.txt", "/home/example/benchmarking"), null);
+assert.equal(relativeChatWorkspacePath("https://example.test/plot.png", "/home/example/benchmarking"), null);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
@@ -762,9 +762,9 @@ def test_explorer_copies_native_absolute_paths():
     helper = code[code.index("function explorerAbsolutePath"):code.index("async function copyExplorerPath")]
     assertions = r"""
 const assert = require("node:assert/strict");
-assert.equal(explorerAbsolutePath("C:\\Users\\Bryan\\Desktop\\global map-main", "county-map/docs/index.md"),
-             "C:\\Users\\Bryan\\Desktop\\global map-main\\county-map\\docs\\index.md");
-assert.equal(explorerAbsolutePath("/home/bryan/repo", "county-map-data"), "/home/bryan/repo/county-map-data");
+assert.equal(explorerAbsolutePath("C:\\Users\\Example\\Desktop\\global map-main", "county-map/docs/index.md"),
+             "C:\\Users\\Example\\Desktop\\global map-main\\county-map\\docs\\index.md");
+assert.equal(explorerAbsolutePath("/home/example/repo", "county-map-data"), "/home/example/repo/county-map-data");
 assert.equal(explorerAbsolutePath("D:\\", "."), "D:\\");
 """
     subprocess.run(["node","-e",helper+assertions],check=True,capture_output=True,text=True)

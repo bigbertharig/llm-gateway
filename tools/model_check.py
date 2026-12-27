@@ -137,7 +137,7 @@ def main() -> int:
     ap.add_argument("--profiles", nargs="*", help="profile ids (default: all published)")
     ap.add_argument("--exclusive", action="store_true",
                     help="before each profile, unload every other loaded profile (needs --rig-command)")
-    ap.add_argument("--rig-command", default="ssh -o BatchMode=yes 10.0.0.3 /usr/local/bin/rig")
+    ap.add_argument("--rig-command", default="ssh -o BatchMode=yes gpu /usr/local/bin/rig")
     ap.add_argument("--timeout", type=float, default=900)
     ap.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "results"))
     args = ap.parse_args()

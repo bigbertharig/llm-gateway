@@ -45,3 +45,15 @@ The operator's Windows registry denied the agent's write to `HKCU\Software\Polic
 ## Chat and Coding access
 
 The LAN proxy permits explicit Chat, Coding, and Upload routes, including bounded workspace browsing, search, versioned saves, sanitized transfer admission, authenticated download, and deletion. All mutation routes use the same same-origin and JSON checks as runtime controls. Uploads receive generated names under the configured transfer root; the browser cannot choose a server path. A chat refers to an admitted transfer ID, and Codex originals are copied under a generated private directory inside the selected Codex workspace. In the recorded site, chat history used a dedicated local data volume and model inference remained behind the loopback Gateway and Orchestration owner. The LAN proxy and Nginx read timeouts allowed a cold profile load plus generation. The client certificate admitted the trusted operator to the whole administrative dashboard; the tabs were tool profiles, not distinct browser identities.
+
+## Rendering service files
+
+Run deployment as the unprivileged service account, with the checkouts in
+its home directory. deploy_pi.sh and rollout_runtime_nodes.sh render units
+before installing them. Export GATEWAY_SHARED_ROOT for a custom mount in both
+workflows. The default is /media/<account>/shared. For manual installs run
+`python3 deploy/render_unit.py pi-mobile-dashboard.service` and install the
+reviewed output. Use the same command for pi-task-status.conf and
+pi-task-launchers.json. Never install the unrendered templates.
+Use the service account through sudo for certificate enrollment or specify
+GATEWAY_ACCOUNT explicitly. Keep enrollment bundles outside version control.

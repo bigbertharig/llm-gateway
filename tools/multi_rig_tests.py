@@ -13,6 +13,7 @@ name); the desktop needs that model's GGUF under ~/models/ (setup prints the cop
 Output: ~/rig_stress/multi_rig_<test>_<time>/ (events.log, requests.csv, probes.csv, summary.json).
 See docs/multi_rig_tests.md.
 """
+import os
 import argparse, base64, csv, json, re, statistics, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 
@@ -21,9 +22,9 @@ sys.path.insert(0, str(HERE))
 import role_model  # noqa: E402
 
 RIGCTL = [sys.executable, str(HERE / "rigctl.py")]
-RIG_GPU, RIG_PORT, RIG_HOST = "1", 11435, "10.0.0.3"
-DESK_SSH, DESK_HOST, DESK_REMOTE_PORT, DESK_PORT = "desktop-rig", "10.0.0.4", 11434, 11450
-DESK_MODELS = "/home/bryan/models"
+RIG_GPU, RIG_PORT, RIG_HOST = "1", 11435, os.getenv("RIG_PROBE_HOST", "gpu")
+DESK_SSH, DESK_HOST, DESK_REMOTE_PORT, DESK_PORT = "desktop-rig", os.getenv("DESKTOP_PROBE_HOST", "desktop-rig"), 11434, 11450
+DESK_MODELS = os.getenv("DESKTOP_MODELS", str(Path.home() / "models"))
 LANES = {"rig": RIG_PORT, "desktop": DESK_PORT}
 # Set by pick_model() from --role / --model.
 MODEL = DESK_GGUF = DESK_CONTAINER = None
@@ -183,7 +184,7 @@ def setup(_args):
         rel = DESK_GGUF[len(DESK_MODELS) + 1:]
         sys.exit(f"desktop: {DESK_GGUF} is missing. Copy it from the Pi share, e.g. on the Pi:\n"
                  f"  ssh desktop-rig 'mkdir -p {Path(DESK_GGUF).parent}' && "
-                 f"cat /media/bryan/shared/models/{rel} | ssh desktop-rig 'cat > {DESK_GGUF}'")
+                 f"cat $GATEWAY_SHARED_ROOT/models/{rel} | ssh desktop-rig 'cat > {DESK_GGUF}'")
     rc, out = ssh(DESK_SSH, f"docker ps --filter name=^{DESK_CONTAINER}$ -q | grep -q . && "
                             f"curl -sf http://127.0.0.1:{DESK_REMOTE_PORT}/health >/dev/null && echo serving")
     if "serving" not in out:

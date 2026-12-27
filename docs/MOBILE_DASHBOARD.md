@@ -140,7 +140,7 @@ acceptance gates above and use [the Tailscale adapter](REMOTE_INGRESS_TAILSCALE.
 
 ### Reference remote listener
 
-1. Deploy the tested gateway code and install `deploy/pi-mobile-dashboard.service`.
+1. Deploy the tested gateway code and install the output of `python3 deploy/render_unit.py pi-mobile-dashboard.service` as the service account using sudo for installation.
    Create `/etc/llm-gateway/mobile/environment` owned by root and the gateway
    service group, mode `0640`.
    New installations should contain `REMOTE_ALLOWED_USER`, `REMOTE_ALLOWED_HOST`

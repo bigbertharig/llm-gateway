@@ -29,7 +29,7 @@ for row in packages.splitlines():
     if state=="installed":
         versions[name]=version
 assert versions
-path=Path("/media/bryan/shared/tool-deployments/github-analyzer/b5813a2/src/repo_analyzer/swarm_worker.py")
+path=Path(mount)/probe
 enabled=run("systemctl","list-unit-files","--state=enabled","--no-legend","--no-pager")
 print(json.dumps(dict(
     hostname=socket.gethostname(),board=a.get("BOARD"),image=a.get("VERSION"),
@@ -41,14 +41,15 @@ print(json.dumps(dict(
     failed=sorted(row.split()[0] for row in run("systemctl","--failed","--no-legend","--plain","--no-pager").splitlines() if row.strip()),
     network="dhcp" if "proto dhcp" in run("ip","route","show","default") else "other",
     shared=[line.split()[:4] for line in Path("/etc/fstab").read_text().splitlines()
-            if len(line.split())>=4 and line.split()[1]=="/media/bryan/shared" and not line.lstrip().startswith("#")],
+            if len(line.split())>=4 and line.split()[1]==mount and not line.lstrip().startswith("#")],
     worker_sha256=digest(path) if path.is_file() else None,
     root_free_mib=os.statvfs("/").f_bavail*os.statvfs("/").f_frsize//1048576,
 )))
 """
 
-def collect(host):
-    command = ssh_command(host, shlex.join(["python3", "-B", "-c", PROBE]))
+def collect(host, site):
+    source = f"mount={site['mount']!r}\nprobe={site['probe']!r}\n" + PROBE
+    command = ssh_command(host, shlex.join(["python3", "-B", "-c", source]))
     result = subprocess.run(command, capture_output=True, text=True, timeout=35)
     if result.returncode:
         raise RuntimeError(f"SSH or probe exit {result.returncode}")
@@ -83,12 +84,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--node", action="append", type=parse_node, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    from setup_orange_worker import load_site
+    parser.add_argument("--site", type=Path, help="private worker-site.json")
     args = parser.parse_args()
+    site = load_site(args.site)
     if len(dict(args.node)) != len(args.node):
         parser.error("duplicate node")
     observations,errors={},{}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for node, future in [(node,pool.submit(collect,host)) for node,host in args.node]:
+        for node, future in [(node,pool.submit(collect,host,site)) for node,host in args.node]:
             try:
                 observations[node]=future.result()
             except Exception as exc:

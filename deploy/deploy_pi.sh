@@ -14,12 +14,17 @@ cd "$REPO"
   echo "Pi .venv is missing gateway deps: .venv/bin/pip install -e '.[dev]'" >&2; exit 1; }
 units=(pi-gateway.service)
 if [[ "${GATEWAY_LOCAL_TUNNEL:-0}" == 1 ]]; then units+=(pi-rig-tunnel.service); fi
+stage=$(mktemp -d)
+trap 'rm -f "$stage/"*.service && rmdir "$stage"' EXIT
+export GATEWAY_SHARED_ROOT
 for unit in "${units[@]}"; do
-  sudo -n install -m 644 "deploy/$unit" /etc/systemd/system/
+  python3 deploy/render_unit.py "$unit" > "$stage/$unit"
+  sudo -n install -m 644 "$stage/$unit" /etc/systemd/system/
 done
 if sudo -n test -s /etc/llm-gateway/lan/server.key && sudo -n test -s /etc/llm-gateway/lan/environment; then
   command -v nginx >/dev/null || { echo "Install nginx before LAN dashboard deployment" >&2; exit 1; }
-  sudo -n install -m 644 deploy/pi-lan-dashboard-app.service /etc/systemd/system/
+  python3 deploy/render_unit.py pi-lan-dashboard-app.service > "$stage/pi-lan-dashboard-app.service"
+  sudo -n install -m 644 "$stage/pi-lan-dashboard-app.service" /etc/systemd/system/
   sudo -n bash deploy/configure_lan_dashboard_nginx.sh
 fi
 sudo -n systemctl daemon-reload

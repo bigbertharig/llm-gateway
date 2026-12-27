@@ -2,9 +2,9 @@
 
 See [CPU worker setup and thermal control](CPU_WORKER_SETUP.md) for current bring-up, clock limits, tests and recovery. Thermal results alone do not clear a storage hold.
 
-**December 14 fleet update.** Leave 15 out pending sensor checks and 16 out pending storage checks. A fresh 14B chat stopped before inference on a local shard read error on 16. Its kernel logged repeated MMC read failures. Earlier scores below include 16 and describe historical runs. Do not reuse the default seven-worker roster while 16 is under investigation. The replacement four-board order is 10, 12, 14, 11. Verify identity, storage, temperatures and reservations before use.
+**Worker eligibility.** Check identity, reservations, storage errors and thermal behavior before scheduling. Use the site inventory for current holds. Historical worker lists describe a particular experiment.
 
-**Owner** `llm-gateway`. Historical evidence paths below are relative to `~/benchmarking/results/local/20261213/` on the Pi. For new runs use a new dated folder under `~/benchmarking/results/local/` after verifying the external drive is mounted.
+**Owner** `llm-gateway`. Historical paths identify site-local experiments. Store new runs in a fresh directory on verified storage.
 
 ## Project 4 ? Two distinct CPU workloads
 
@@ -56,7 +56,7 @@ Start with **28 shards and one slot per healthy board** for the 6,374-file langu
 
 The matched comparison (`project/results/fleet/20261213-continuous/comparison.json`) uses workers 11, 12, 13, 14, 16 and 17. The 28-shard phase delivered 8.6% higher throughput including cooldown, merge and verification. It ran first. Repeat in reverse order to assess order effects. All 33 merges matched the 346,796-fact serial reference. The controller audited 22,285 samples with a maximum recorded intersample gap of 0.506 s.
 
-Use the continuous harness (`project/results/fleet/20261213-continuous/matrix.py`) and its pinned controller modules for this comparison. Copy to a fresh uniquely named run folder so it cannot overwrite completed trials. It imports the campaign helpers and board sampler from `~/benchmarking/results/local/20261213/campaigns/cpu-swarm-20261213/overnight/`. The earlier 28-shard trial (`project/results/fleet/20261213-sustained-28/README.md`) is excluded. Worker 17's first preflight sample reached 90.568 °C before batch 14. The controller had only checked the latest sample. The revised reader retains the first fault through cleanup. All six streams stay open across preflight, dispatch, merge and cooldown.
+Use the continuous harness (`project/results/fleet/20261213-continuous/matrix.py`) and its pinned controller modules for this comparison. Copy to a fresh uniquely named run folder so it cannot overwrite completed trials. It imports the campaign helpers and board sampler from `campaigns/cpu-swarm-20261213/overnight/`. The earlier 28-shard trial (`project/results/fleet/20261213-sustained-28/README.md`) is excluded. Worker 17's first preflight sample reached 90.568 °C before batch 14. The controller had only checked the latest sample. The revised reader retains the first fault through cleanup. All six streams stay open across preflight, dispatch, merge and cooldown.
 
 ### Which execution path to use
 
@@ -150,10 +150,8 @@ The initial pilot (`project/results/fleet/20261213-runtime/README.md`), strict c
 
 Gateway owns scheduling in `~/llm-gateway`. Inspect `tools/run_analyzer_swarm.py`, `tools/diagnose_cpu_fleet.py`, `src/llm_gateway/fleet.py` and `docs/FLEET_SCHEDULER_BRINGUP_20261202.md`. Use Git history for current changes. The tested recovery kit (`project/results/fleet/20261213-restore/README.md`) covers the code through `12d028e`. The initial cumulative patch (`project/results/fleet/20261213-resume/gateway-fleet.patch`) captures the fleet changes committed as `52230d6` against the recorded base (`project/results/fleet/20261213-resume/gateway-base.txt`). Compare tested source hashes (`project/results/fleet/20261213-resume/tested.sha256`) before replaying. The delivery manifest (`project/results/fleet/20261213-resume/SHA256SUMS`) covers the patch and receipts.
 
-Harness owns workload fixtures. The extractor deployment was `~/github-analyzer` at `b5813a2`. Shared runs live under `/media/bryan/shared/analyzer-runs`. Inspect `~/benchmarking/results/local/20261213/campaigns/cpu-swarm-20261213/overnight/campaign.py` for monitoring and checkpoint recovery. After interruption, check active jobs and scratch state before resuming.
+Harness owns workload fixtures. Use the configured shared root for analyzer runs. Check active jobs and scratch state before resuming.
 
 ## Workload backlog
 
 Prioritize independent tasks with small inputs or reusable local data. Candidates include document deduplication, research fetches under shared quotas, ARM builds and tests, infrastructure checks, geospatial jobs, parameter sweeps, sensors, private AI services and distributed computing lessons.
-
-Applications (`project/sources/06_CPU_CLUSTER_APPLICATIONS.md`) · Home infrastructure (`project/sources/05_HOME_CLOUD_INFRASTRUCTURE.md`) · Architecture (`project/sources/01_ARCHITECTURE_DIRECTION.md`)

@@ -333,7 +333,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--results-dir", required=True, type=Path)
     result.add_argument("--receipts", required=True, type=Path)
     result.add_argument("--db", required=True, type=Path)
-    result.add_argument("--shared-root", type=Path, default=Path("/media/bryan/shared"))
+    result.add_argument("--shared-root", type=Path, default=Path(os.getenv("GATEWAY_SHARED_ROOT") or f"/media/{Path.home().name}/shared"))
     result.add_argument("--node", action="append", required=True, type=parse_node)
     transport = result.add_mutually_exclusive_group()
     transport.add_argument("--reuse-ssh", action="store_true",

@@ -162,7 +162,7 @@ async def _document_attachments(value: object) -> list[dict]:
         elif os.name == "nt":
             script = str(Path(__file__).resolve().parents[4] / "llm-harness/tools/attachment_converter.py")
         else:
-            script = "/home/bryan/llm-harness/tools/attachment_converter.py"
+            script = str(Path.home() / "llm-harness/tools/attachment_converter.py")
     result = []
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("data_url"), str):

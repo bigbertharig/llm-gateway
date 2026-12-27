@@ -43,7 +43,7 @@ flags were removed. Existing saved campaign watches migrate on startup.
 
 ## Pi deployment example
 
-deploy/pi-task-status.conf is a site-specific systemd drop-in for pi-gateway.service.
+Render with `python3 deploy/render_unit.py pi-task-status.conf` to create a site-specific systemd drop-in for pi-gateway.service.
 The default installer does not apply it. On this Pi it maps the local socket and
 masks both mounts of raw benchmark logs in the service namespace, exposing only
 the submission workspace. This applies to service children as well. Adapt the
@@ -101,7 +101,7 @@ runs in Gateway's application lifespan. Test histories are excluded.
 ## Launch and register with one command
 
 Set GATEWAY_TASK_LAUNCHERS to the path of an operator-managed JSON map of
-producer IDs to argument arrays. deploy/pi-task-launchers.json is the Pi example.
+producer IDs to argument arrays. Render the Pi example with `python3 deploy/render_unit.py pi-task-launchers.json`.
 The producer command receives GROUP and RUN_ID as its final two arguments.
 On success it returns a task-status-request/1 JSON object matching the watch.
 Only configure launchers for producers with a working status endpoint.

@@ -21,8 +21,8 @@ done
 [ -n "$NODE_ID" ] && [ -n "$RUNTIME_ORIGIN" ] || { usage; exit 64; }
 
 GATEWAY_REPO="$(cd "$(dirname "$0")/.." && pwd)"
-ORCHESTRATION_REPO="${ORCHESTRATION_REPO:-/home/bryan/llm_orchestration}"
-CONNECTION_ENV="${ORCHESTRATION_CONNECTION_ENV:-/home/bryan/.config/llm-orchestration/gateway-connection.env}"
+ORCHESTRATION_REPO="${ORCHESTRATION_REPO:-$HOME/llm_orchestration}"
+CONNECTION_ENV="${ORCHESTRATION_CONNECTION_ENV:-$HOME/.config/llm-orchestration/gateway-connection.env}"
 GATEWAY_UNIT="${GATEWAY_UNIT:-pi-gateway.service}"
 ORCHESTRATION_UNIT="${ORCHESTRATION_UNIT:-orchestration-control.service}"
 GATEWAY_DROPIN="/etc/systemd/system/${GATEWAY_UNIT}.d/runtime-node.conf"
@@ -152,7 +152,8 @@ install_dropins() {
     "$GATEWAY_REPO/deploy/pi-gateway-runtime-node.conf.template" \
     > "$temp_dir/gateway.conf"
   sudo -n install -d -m 755 "$(dirname "$ORCHESTRATION_DROPIN")" "$(dirname "$GATEWAY_DROPIN")"
-  sudo -n install -m 644 "$GATEWAY_REPO/deploy/pi-gateway.service" "/etc/systemd/system/$GATEWAY_UNIT"
+  python3 "$GATEWAY_REPO/deploy/render_unit.py" pi-gateway.service > "$temp_dir/pi-gateway.service"
+  sudo -n install -m 644 "$temp_dir/pi-gateway.service" "/etc/systemd/system/$GATEWAY_UNIT"
   sudo -n install -m 644 "$temp_dir/orchestration.conf" "$ORCHESTRATION_DROPIN"
   sudo -n install -m 644 "$temp_dir/gateway.conf" "$GATEWAY_DROPIN"
   rm -rf "$temp_dir"

@@ -126,7 +126,7 @@ class CodexBridge:
         self._closing = False
         default_workspaces = (
             "" if os.name == "nt" else
-            "/home/bryan/llm-gateway:/home/bryan/llm_orchestration:/home/bryan/llm-harness"
+            os.pathsep.join(str(Path.home() / repo) for repo in ("llm-gateway", "llm_orchestration", "llm-harness"))
         )
         self.workspaces = [Path(p).resolve() for p in
                            os.getenv("CODEX_CHAT_WORKSPACES", default_workspaces).split(os.pathsep) if p]
