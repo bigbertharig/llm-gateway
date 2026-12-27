@@ -2240,6 +2240,10 @@ function showChatSnapshot(c, preserveSelection = false) {
 function taskWatchLabel(watch) {
   return [watch.producer, watch.task_group, watch.run].filter(Boolean).join("/") || "background task";
 }
+function updateTaskTimer(timer) {
+  const seconds = Math.floor((Date.now() - Number(timer.dataset.taskStart)) / 1000);
+  timer.textContent = " · " + loadDuration(seconds) + " elapsed";
+}
 function appendTaskWatchNotices(box, conversation) {
   for (const watch of conversation.task_watches || []) {
     const notice = document.createElement("div");
@@ -2250,9 +2254,20 @@ function appendTaskWatchNotices(box, conversation) {
       notice.textContent = "Background task finished: " + label + ". Waiting to deliver its update here.";
     else if (watch.state === "dispatched")
       notice.textContent = "Background task finished: " + label + ". Gateway is preparing the update.";
-    else
-      notice.textContent = "Background task registered: " + label +
-        ". This chat will update when the task reports completion.";
+    else {
+      const running = Number.isFinite(watch.local_started);
+      const start = running ? watch.local_started * 1000 : Date.parse(watch.registered_at);
+      notice.textContent = (running ? "Background task running: " : "Background task registered: ") + label;
+      if (Number.isFinite(start)) {
+        const timer = document.createElement("span");
+        timer.dataset.taskStart = String(start);
+        timer.title = (running ? "Started " : "Registered ") + new Date(start).toLocaleString();
+        timer.setAttribute("aria-live", "off");
+        updateTaskTimer(timer);
+        notice.append(timer);
+      }
+      notice.append(". This chat will update when the task reports completion.");
+    }
     notice.title = "Watch " + watch.id;
     box.append(notice);
   }
@@ -3943,7 +3958,10 @@ async function refreshSideChat(opening = false) {
     if (sideRequest === request) sideRequest = null;
   }
 }
-setInterval(() => { if (sideId && Date.now() >= sideRefreshAt) refreshSideChat(); }, 1000);
+setInterval(() => {
+  if (!document.hidden) document.querySelectorAll("[data-task-start]").forEach(updateTaskTimer);
+  if (sideId && Date.now() >= sideRefreshAt) refreshSideChat();
+}, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSideChat(); });
 $("#side-chat-expand").onclick = () => movePaneTab("chat:" + sideId, false);
 $("#side-input").oninput = (event) => {

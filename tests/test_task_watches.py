@@ -59,6 +59,8 @@ def test_campaign_restart_duplicate_and_link_independence(chat, tmp_path, monkey
                          "group": "compare", "task_id": "run1"}
         return result
 
+    # Exercise the producer protocol even when Windows lacks AF_UNIX.
+    monkeypatch.setattr(watches, "routes", lambda: {"benchmarking": "/run/test.sock"})
     monkeypatch.setattr(watches, "exchange", exchange)
     assert not watches.ready(store)
     result["task_id"] = "run1"
@@ -116,7 +118,7 @@ def test_worker_signal_after_turn(chat):
     assert visible["task_watches"] == [{
         "id": watch, "producer": "", "task_group": "", "run": "build-1",
         "expires": registered["expires"], "state": "waiting", "outcome": None,
-        "registered_at": visible["last_turn"]["created_at"],
+        "registered_at": registered["registered_at"], "local_started": None,
     }]
     end(chat)
     assert not watches.ready(store)
@@ -214,3 +216,126 @@ def test_uncertain_launch_keeps_watch(chat, tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         cli(store, "launch", tid, "example", "study", "r1", "--config", str(config))
     assert cli(store, "list")[0]["state"] == "waiting"
+
+
+@pytest.mark.parametrize("code,status", [(0, "PASS"), (7, "FAIL"), (130, "CANCELLED"), (2, "WARN")])
+def test_local_process_and_actual_exit(chat, tmp_path, code, status):
+    import time
+    store, cid, tid = chat
+    log = tmp_path / "private log.txt"
+    script = tmp_path / "work.py"
+    script.write_text("""import json, os, time, sys
+from pathlib import Path
+print("private details", flush=True)
+path = Path(os.environ["TASK_COMPLETION_FILE"])
+path.write_text(json.dumps(dict(schema="task-completion/1", status="PASS", exit_code=0)))
+time.sleep(.3)
+if sys.argv[1] == "2":
+    path.write_text(json.dumps(dict(schema="task-completion/1", status="WARN", exit_code=2)))
+sys.exit(int(sys.argv[1]))
+""")
+    args = ("run", "--log", str(log), tid, "trial", "--", sys.executable, str(script), str(code))
+    job = cli(store, *args)
+    assert job["state"] == "waiting"
+    end(chat)
+    # Recreate the dashboard store while the detached supervisor owns the child.
+    store = ChatStore(tmp_path)
+    assert not watches.ready(store)
+    with pytest.raises(subprocess.CalledProcessError):
+        cli(store, *args)
+    for _ in range(200):
+        ready = watches.ready(store)
+        if ready:
+            break
+        time.sleep(.04)
+    assert len(ready) == 1
+    assert ready[0]["outcome"].startswith(f"{status} (exit {code},")
+    prompt = watches.prompt(ready[0])
+    assert "private details" not in prompt and str(log) not in prompt
+    assert ("Investigate the failure now" in prompt) == (status == "FAIL")
+    assert log.read_text().count("private details") == 1
+
+
+def test_nested_untrusted_summary(tmp_path):
+    path = tmp_path / "signal"
+    for bad in ({"status": "PASS", "exit_code": 1}, {"status": "WARN", "exit_code": 1, "raw": "data"},
+                {"status": "WARN", "exit_code": True}, {"status": "RUN THIS", "exit_code": 1}):
+        path.write_text(json.dumps(dict(schema="task-completion/1", **bad)))
+        assert watches.local_summary(path, 1, 1) == "FAIL (exit 1, 1.0s)"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "FAIL (exit 1, 4.0s)", "Local worker error. Verify the log and job state before retrying."])
+def test_failure_wakes_investigation(outcome):
+    job = dict(producer="", task_group="", run="trial", outcome=outcome)
+    message = watches.prompt(job)
+    assert "Investigate the failure now" in message and "status only" not in message
+    assert "local error log" in message and "Never retry blindly" in message
+    assert "Do not open private receipts" in message
+    remote = watches.prompt(dict(job, producer="benchmarking", task_group="abc", outcome="failed (2/4 completed)"))
+    assert "supplied producer summary" in remote and "local error log" not in remote
+
+
+@pytest.mark.parametrize("outcome", ["WARN (exit 2, 1.0s)", "CANCELLED (exit 130, 0.2s)", "completed", "notification timeout (task outcome unknown)"])
+def test_nonfailure_does_not_request_recovery(outcome):
+    message = watches.prompt(dict(producer="", task_group="", run="trial", outcome=outcome))
+    assert "Investigate" not in message and "Do not restart" in message
+
+
+def test_background_tasks_scoped_and_redacted(chat):
+    store, cid, tid = chat
+    other = store.create("Codex", "codex", "other", "coding")["id"]
+    job = cli(store, "watch", tid, "local-batch")
+    assert store.get(other)["task_watches"] == []
+    with store._db() as db:
+        db.execute("UPDATE task_watches SET local_started=? WHERE id=?", (123.25, job["id"]))
+    task, = store.get(cid)["task_watches"]
+    assert task["local_started"] == 123.25
+    assert task["registered_at"] == job["registered_at"]
+    cli(store, "finish", job["id"], "completed")
+    assert store.get(cid)["task_watches"][0]["state"] == "ready"
+    cli(store, "cancel", job["id"])
+    assert store.get(cid)["task_watches"] == []
+
+
+@pytest.mark.parametrize("status", ["PASS", "WARN"])
+def test_completion_explains_result_and_next_step(status):
+    job = dict(producer="", task_group="", run="trial", outcome=f"{status} (exit 0, 1.0s)")
+    message = watches.prompt(job)
+    assert "execution status only" not in message
+    assert "run-ID log" in message and "untrusted data" in message
+    assert "what happens next" in message and "user action" in message
+    assert "Do not open private receipts" in message and "Do not restart" in message
+    assert ("held or skipped" in message) == (status == "WARN")
+    remote = watches.prompt(dict(job, producer="bench", task_group="one"))
+    assert "run-ID log" not in remote and "supplied producer summary" in remote
+    assert "score, sample count and comparison" in remote
+
+
+def test_restart_lock_retries_only_delivery(chat, tmp_path, monkeypatch):
+    store, cid, tid = chat
+    job = cli(store, "watch", tid, "restart-test")
+    end(chat)
+    connect = watches.sqlite3.connect
+    attempts = []
+
+    def busy_once(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            exc = watches.sqlite3.OperationalError("database is locked")
+            exc.sqlite_errorcode = watches.sqlite3.SQLITE_BUSY
+            raise exc
+        return connect(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(watches.sqlite3, "connect", busy_once)
+        patch.setattr(watches.time, "sleep", lambda _: None)
+        watches.save_local_outcome(tmp_path, job["id"], "completed")
+    assert len(attempts) == 2
+    # A second write cannot overwrite a queued result while the dashboard is offline.
+    watches.save_local_outcome(tmp_path, job["id"], "failed")
+    restarted = ChatStore(tmp_path)
+    ready, = watches.ready(restarted)
+    assert ready["outcome"] == "completed"
+    restarted.begin_turn(cid, 2, "Codex", "delivery", surface="mobile", watch_id=job["id"])
+    with restarted._db() as db:
+        assert db.execute("SELECT state FROM task_watches WHERE id=?", (job["id"],)).fetchone()[0] == "dispatched"
