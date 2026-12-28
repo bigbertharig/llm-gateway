@@ -300,3 +300,27 @@ def test_stream_reader_bounds_total_output(monkeypatch):
 
     with pytest.raises(ClaudeCodeError, match="streamed output limit"):
         asyncio.run(bridge._run("-c", "print('12345')", on_line=on_line, timeout=30))
+
+
+def test_catalog_resolves_cli_aliases_without_a_turn(monkeypatch):
+    import asyncio
+    import json
+    bridge = ClaudeCodeBridge()
+    calls = []
+
+    async def run(*args, input_data, timeout):
+        request = json.loads(input_data)
+        assert request["request"] == {"subtype": "initialize"}
+        assert "--safe-mode" in args and "--no-session-persistence" in args
+        calls.append(request)
+        rows = [{"value": "default", "resolvedModel": "claude-opus-5-6"},
+                {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"},
+                {"value": "unlisted", "displayName": "Other"}]
+        return 0, json.dumps({"response": {"request_id": request["request_id"], "subtype": "success",
+                                           "response": {"models": rows}}}), ""
+
+    monkeypatch.setattr(bridge, "_run", run)
+    models = asyncio.run(bridge.model_catalog())
+    assert [(m["model"], m["displayName"]) for m in models if m["isDefault"]] == [("opus", "Opus 5.6")]
+    assert all(m["model"] != "unlisted" for m in models)
+    assert asyncio.run(bridge.model_catalog()) == models and len(calls) == 1

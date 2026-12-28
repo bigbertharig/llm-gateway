@@ -387,3 +387,20 @@ def test_remote_chat_uploads_use_sanitized_transfer_ids(tmp_path, monkeypatch):
         assert b"trailing data" not in clean
         assert 5 * 1024 * 1024 < len(clean) <= 8 * 1024 * 1024
         assert Image.open(io.BytesIO(clean)).size == (2048, 1024)
+
+
+def test_remote_claude_model_and_effort_are_chat_controls(monkeypatch):
+    path = "/mobile/api/chat/conversations/" + "a" * 32
+    def upstream(request):
+        assert request.url.path.endswith("/claude/settings")
+        assert json.loads(request.content) == {"model": "sonnet", "effort": "high"}
+        return httpx.Response(200, json={"saved": True})
+
+    for permissions in ("observe", "observe,continue", "settings"):
+        _, post = remote_env(monkeypatch, permissions)
+        with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+            result = client.post(path + "/claude/settings", headers=post,
+                                 json={"model": "sonnet", "effort": "high"})
+            assert result.status_code == (403 if permissions == "observe" else 200)
+            if permissions != "settings":
+                assert client.post(path + "/local/access", headers=post, json={"access": "full"}).status_code == 403

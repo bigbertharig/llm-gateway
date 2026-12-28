@@ -136,11 +136,11 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         if method in ("GET", "HEAD") and suffix in (
                 "workspace/tree", "workspace/file", "workspace/image", "workspace/search"):
             return "workspace-read", base + "/" + suffix
-        if method == "POST" and suffix in ("turn", "agent/steer", "display-name", "anchor-refresh"):
+        if method == "POST" and suffix in ("turn", "agent/steer", "display-name", "anchor-refresh", "claude/settings"):
             return "continue", base + "/" + suffix
         if method == "POST" and suffix in ("prepare", "park", "model"):
             return "model-control", base + "/" + suffix
-        if method == "POST" and suffix in ("local/access", "codex/settings", "claude/settings"):
+        if method == "POST" and suffix in ("local/access", "codex/settings"):
             return "settings", base + "/" + suffix
         if method == "POST" and suffix == "agent/interrupt":
             return "interrupt", base + "/" + suffix
@@ -223,6 +223,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
             return JSONResponse({"error": "not found"}, status_code=404, headers=HEADERS)
         permission, upstream = selected
         enabled = mobile_permissions()
+        if upstream.endswith("/claude/settings") and "settings" in enabled:
+            permission = "settings"
         if permission not in enabled:
             return JSONResponse({"error": "remote permission denied", "permission": permission},
                                 status_code=403, headers=HEADERS)

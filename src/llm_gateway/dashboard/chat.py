@@ -1888,7 +1888,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
 
     @r.get("/claude/models")
     async def claude_models():
-        return {"models": claude_code_models.MODELS}
+        return {"models": await claude_code.model_catalog()}
 
     @r.post("/codex/login")
     async def codex_login():

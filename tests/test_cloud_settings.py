@@ -232,6 +232,10 @@ def test_claude_code_settings_and_images_reach_the_bridge(tmp_path, monkeypatch)
     monkeypatch.setenv("CODEX_CHAT_RESEARCH_ROOT", str(tmp_path / "research"))
 
     class ClaudeCode:
+        async def model_catalog(self):
+            from llm_gateway.dashboard.claude_code import MODELS
+            return MODELS
+
         calls = []
         async def account(self): return {"connected": True, "auth_method": "claude.ai"}
         async def turn(self, session_id, prompt, *, workspace, **kwargs):

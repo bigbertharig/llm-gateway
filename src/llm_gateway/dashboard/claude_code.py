@@ -128,6 +128,8 @@ class ClaudeCodeBridge:
         self.login_lock = asyncio.Lock()
         self.account_lock = asyncio.Lock()
         self.account_cache: tuple[float, dict] | None = None
+        self.catalog_lock = asyncio.Lock()
+        self.catalog_cache = None
         self.usage_lock = asyncio.Lock()
         self.usage_cache: tuple[float, dict] | None = None
 
@@ -213,6 +215,48 @@ class ClaudeCodeBridge:
                 "email": value.get("email") if connected else None,
                 "organization": value.get("orgName") if connected else None,
                 "subscription": value.get("subscriptionType") if connected else None}
+
+    async def model_catalog(self) -> list[dict]:
+        """Resolve the allowed aliases without sending a prompt or starting a session."""
+        async with self.catalog_lock:
+            if self.catalog_cache and monotonic() < self.catalog_cache[0]:
+                return self.catalog_cache[1]
+            request = {"type": "control_request", "request_id": "catalog", "request": {"subtype": "initialize"}}
+            models = MODELS
+            try:
+                code, stdout, _ = await self._run(
+                    "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--safe-mode", "--restricted", "--no-session-persistence",
+                    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                    input_data=(json.dumps(request) + "\n").encode(), timeout=10)
+                for line in stdout.splitlines() if not code else ():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    reply = event.get("response") if isinstance(event, dict) else None
+                    if (not isinstance(reply, dict) or reply.get("request_id") != "catalog"
+                            or reply.get("subtype") != "success"):
+                        continue
+                    data = reply.get("response")
+                    rows = data.get("models") if isinstance(data, dict) else None
+                    if not isinstance(rows, list):
+                        continue
+                    aliases = {r["value"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("value"), str)}
+                    default = aliases.get("default", {}).get("resolvedModel")
+                    models = []
+                    for item in MODELS:
+                        row = aliases.get(item["model"], {})
+                        name = row.get("displayName")
+                        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+                            name = item["displayName"]
+                        models.append({**item, "displayName": name,
+                                       "isDefault": bool(default and row.get("resolvedModel") == default)})
+                    break
+            except ClaudeCodeError:
+                pass
+            self.catalog_cache = monotonic() + (30 if models is MODELS else 300), models
+            return models
 
     async def subscription_limits(self) -> dict:
         """Read Claude Code's structured /usage reply without starting a model turn."""

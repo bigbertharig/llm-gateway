@@ -654,11 +654,14 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
     // Access lives in the local picker; only model and effort apply. No choice keeps the CLI default.
     get("access-picker").hidden = get("permission-picker").hidden = true;
     const chosen = codexModels.find(item => item.model === codexModelChoice);
-    get("codex-model-summary").textContent = chosen?.displayName || "Claude default";
+    const accountDefault = codexModels.find(item => item.isDefault);
+    const defaultName = accountDefault ? accountDefault.displayName + " (default)" : "Claude CLI default";
+    get("codex-model-summary").textContent = chosen?.displayName || defaultName;
+    codexSettingSaving ||= !canSaveClaudeSettings();
     get("codex-effort-summary").textContent = codexEffortChoice
       ? codexEffortChoice[0].toUpperCase() + codexEffortChoice.slice(1) : "Default effort";
     const modelMenu = get("codex-model-menu"); modelMenu.replaceChildren();
-    pickerButton(modelMenu, "Claude default", "Account default model", !chosen, codexSettingSaving,
+    pickerButton(modelMenu, defaultName, "Follow the Claude account default", !chosen, codexSettingSaving,
       () => selectSetting("model", null));
     for (const item of codexModels) pickerButton(modelMenu, item.displayName, "Latest " + item.displayName + " release",
       item.model === chosen?.model, codexSettingSaving, () => selectSetting("model", item.model));
@@ -750,6 +753,9 @@ for (const button of sideForm.querySelectorAll("[data-local-access], [data-revie
   const kind = Object.keys(button.dataset)[0];
   button.onclick = () => selectSideSetting(kind, button.dataset[kind]);
 }
+function canSaveClaudeSettings() {
+  return hasDashboardPermission("continue") || hasDashboardPermission("settings");
+}
 function saveCodexSettings(id, model = chatBoundModel) {
   if (isClaudeCode(model)) return api("chat/conversations/" + encodeURIComponent(id) + "/claude/settings",
     {model: codexModelChoice, effort: codexEffortChoice});
@@ -771,7 +777,7 @@ async function selectCodexSetting(kind, value) {
   else codexReviewerChoice = value;
   document.querySelectorAll("#chat-codex-controls details").forEach((picker) => { picker.open = false; });
   renderCodexControls();
-  if (!chatId || !(isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel))) return;
+  if (!chatId || $("#chat-model").value !== chatBoundModel || !(isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel))) return;
   const name = isClaudeCode(chatBoundModel) ? "Claude" : "Codex";
   codexSettingSaving = true; renderCodexControls();
   try {
@@ -2117,7 +2123,7 @@ function showChatSnapshot(c, preserveSelection = false) {
   activeChatWorkspace = c.mode === "coding" ? c.cwd || null : null;
   if (c.provider === "local" || c.provider === "claude_code")
     localAccessChoice = c.local_access || "local";
-  if (c.provider === "codex" || c.provider === "claude_code") {
+  if ((!pendingModel || pendingModel === c.model) && (c.provider === "codex" || c.provider === "claude_code")) {
     codexModelChoice = c.codex_model || null;
     codexEffortChoice = c.codex_effort || null;
     codexReviewerChoice = c.codex_reviewer || "user";
@@ -2304,8 +2310,13 @@ function restoreChatView(mode) {
   else showChatModeLoading(mode, {keepList: chatListCached});
 }
 $("#chat-model").onchange = () => {
-  chatProviderChanged();
   const selected = $("#chat-model").value;
+  if (chatId && pickerFamily !== modelAuth(selected)) {
+    const saved = selected === chatBoundModel ? currentChatSnapshot : null;
+    codexModelChoice = saved?.codex_model || null;
+    codexEffortChoice = saved?.codex_effort || null;
+  }
+  chatProviderChanged();
   updateChatSwitchUI();
   loadChat().catch((error) => toast("Could not refresh chat capacity: " + error.message, "bad"));
   if (chatId && selected !== chatBoundModel) {
@@ -2395,13 +2406,14 @@ $("#chat-retry").onclick = () => prepareChat(chatId, chatBoundModel);
 $("#chat-new").onclick = async () => {
   try {
     const selected = $("#chat-model").value;
-    if (isCodexChoice(selected)) {
+    if (isCodexChoice(selected) || isClaudeCode(selected)) {
       if (selected === "Codex" && !codexConnected) { toast("Connect a ChatGPT account first.", "bad"); return; }
       const cwd = $("#chat-workspace").value;
       if (tab === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
       const c = await api("chat/conversations", {model: selected,
         cwd: tab === "coding" ? cwd : undefined, mode: tab === "coding" ? "coding" : "chat"});
-      if (dashboardSurface === "local") await saveCodexSettings(c.id);
+      if (isClaudeCode(selected) ? canSaveClaudeSettings() : dashboardSurface === "local")
+        await saveCodexSettings(c.id, selected);
       await openChat(c.id);
       if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
       $("#chat-input").focus(); return;
@@ -2646,7 +2658,8 @@ $("#chat-form").onsubmit = async (event) => {
     if (!chatId) {
       const c = await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
           cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
-      if (readsImages(model) && dashboardSurface === "local") await saveCodexSettings(c.id, model);
+      if (isClaudeCode(model) ? canSaveClaudeSettings() : isCodexChoice(model) && dashboardSurface === "local")
+        await saveCodexSettings(c.id, model);
       chatDrafts.delete("new:" + c.mode);
       chatImageDrafts.delete("new:" + c.mode);
       chatFileDrafts.delete("new:" + c.mode);
