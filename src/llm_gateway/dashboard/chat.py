@@ -3469,6 +3469,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 task.add_done_callback(local_tasks.discard)
                 try:
                     yield "data: " + json.dumps({"type": "accepted", "turn_id": request.state.local_turn_id}) + "\n\n"
+                    if conversation["provider"] == "claude_code" and body.get("ack_only") is True:
+                        # The dashboard follows durable progress through conversation deltas.
+                        return
                     while True:
                         item = await queue.get()
                         if item is None:

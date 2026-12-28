@@ -178,7 +178,11 @@ def test_openrouter_dashboard_conversation_uses_curated_model(tmp_path, monkeypa
     assert saved["messages"][-1]["content"] == "Hello from Qwen4"
 
 
-def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ack_only", [False, True])
+def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, monkeypatch, ack_only):
+    import threading
+    import time
+    release = threading.Event()
     monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
     monkeypatch.setenv("CODEX_CHAT_RESEARCH_ROOT", str(tmp_path / "research"))
 
@@ -187,6 +191,9 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
         async def account(self): return {"connected": True, "auth_method": "claude.ai"}
         async def turn(self, session_id, prompt, *, workspace, **kwargs):
             self.calls.append((session_id, prompt, workspace, kwargs))
+            if ack_only and prompt == "Hi":
+                await kwargs["on_progress"]({"type": "tool", "item": {"id": "step"}})
+                assert await asyncio.to_thread(release.wait, 5)
             return {"answer": "Subscription answer", "session_id": session_id or "session-1",
                     "usage": {"input_tokens": 6, "output_tokens": 2}, "model": "Claude Code"}
 
@@ -212,7 +219,28 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
         created = client.post("/dashboard/api/chat/conversations", json={
             "model": "Claude Code", "mode": "chat"}).json()
         first = client.post(f"/dashboard/api/chat/conversations/{created['id']}/turn", json={
-            "model": "Claude Code", "message": "Hi"})
+            "model": "Claude Code", "message": "Hi", "stream": ack_only, "ack_only": ack_only})
+        if ack_only:
+            path = f"/dashboard/api/chat/conversations/{created['id']}"
+            try:
+                ack = json.loads(first.text.removeprefix("data: "))
+                assert ack["type"] == "accepted"
+                deadline = time.monotonic() + 3
+                while True:
+                    live = client.get(path).json()["last_turn"]
+                    assert live["id"] == ack["turn_id"] and live["state"] == "running"
+                    if live["activity"]:
+                        break
+                    assert time.monotonic() < deadline
+                    time.sleep(.02)
+                assert client.post(path + "/turn", json={"model": "Claude Code", "message": "Hi"}).status_code == 409
+            finally:
+                release.set()
+            deadline = time.monotonic() + 3
+            while client.get(path).json()["last_turn"]["state"] == "running":
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            assert len(client.get(path).json()["messages"]) == 2 and len(bridge.calls) == 1
         changed = client.post(f"/dashboard/api/chat/conversations/{created['id']}/local/access",
                               json={"access": "full"})
         second = client.post(f"/dashboard/api/chat/conversations/{created['id']}/turn", json={

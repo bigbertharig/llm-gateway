@@ -2145,7 +2145,8 @@ function showChatSnapshot(c, preserveSelection = false) {
   else busyChats.delete(id);
   chatBusy = busyChats.has(id);
   $("#chat-progress").hidden = !chatBusy;
-  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
+  if (chatBusy && isClaudeCode(c.model)) updateClaudeProgress(c.last_turn);
+  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude" || c.provider === "claude_code") && chatBusy) ||
     (c.provider === "codex" && !codexConnected);
   $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
@@ -2181,7 +2182,7 @@ function showChatSnapshot(c, preserveSelection = false) {
       ? c.model + (c.last_turn.resumed ? " is resuming the interrupted request." :
           " is working. You can switch tabs and return to this chat.")
       : c.last_turn.stop_requested ? "Stopped by you. This request will not restart automatically."
-      : c.provider === "local" && c.last_turn.state === "failed"
+      : ["local", "claude_code"].includes(c.provider) && c.last_turn.state === "failed"
         ? "Reply failed: " + (c.last_turn.error || "The model did not return a reply") +
           ". Completed tool steps are saved below. Use Edit message or Retry below."
         : c.provider === "local" && c.last_turn.state === "interrupted"
@@ -2209,7 +2210,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     }
     if ((c.last_turn.attachments || []).length) { const attachments = document.createElement("div");
       attachments.className = "chat-attachments"; renderChatImages(attachments, c.last_turn.attachments); prompt.append(attachments); }
-    if (c.provider === "local" && ["failed", "interrupted"].includes(c.last_turn.state))
+    if (["local", "claude_code"].includes(c.provider) && ["failed", "interrupted"].includes(c.last_turn.state) && !c.last_turn.stop_requested)
       addFailedTurnActions(notice, c.last_turn.prompt, c.id, c.last_turn.attachments || []);
     else if (c.provider === "codex" && c.last_turn.state === "interrupted")
       addCodexRecoveryActions(notice, c.id);
@@ -2473,7 +2474,9 @@ async function streamChatTurn(id, body, onDelta, onProgress) {
     body: JSON.stringify({...body, stream: true})});
   if (!response.ok || !response.body) {
     let error = {}; try { error = await response.json(); } catch (e) {}
-    throw new Error(error.error?.message || error.error || "Streaming request failed: " + response.status);
+    const failure = new Error(error.error?.message || error.error || "Streaming request failed: " + response.status);
+    failure.status = response.status;
+    throw failure;
   }
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "", completed = null;
@@ -2489,6 +2492,11 @@ async function streamChatTurn(id, body, onDelta, onProgress) {
         .map((line) => line.slice(5).trimStart()).join("\n");
       if (!data) continue;
       const event = JSON.parse(data);
+      if (event.type === "accepted" && event.turn_id && body.ack_only) {
+        // Older Gateways keep streaming. The saved turn outlives this reader.
+        reader.cancel().catch(() => {});
+        return event;
+      }
       if (event.type === "accepted" && id === chatId && canStopAgent(chatBoundModel))
         $("#chat-stop").hidden = false;
       if (event.type === "delta") onDelta(event.text || "");
@@ -2499,6 +2507,25 @@ async function streamChatTurn(id, body, onDelta, onProgress) {
   }
   if (!completed) throw new Error("Model stream ended before the reply was saved");
   return completed;
+}
+async function startClaudeTurn(id, body, previous) {
+  try {
+    return await streamChatTurn(id, {...body, ack_only: true}, () => {}, () => {});
+  } catch (error) {
+    if (error.status && error.status < 500) throw error;
+    // The acknowledgement itself may have been lost. Only read, never replay the POST.
+    const prompt = body.message.trim() || "Please analyze the attached file.";
+    for (const delay of [0, 1000, 2500]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const snapshot = await fetchChatSnapshot(id).catch(() => null);
+      const turn = snapshot?.last_turn;
+      if (turn?.id && turn.id !== previous?.id && turn.prompt === prompt)
+        return {turn_id: turn.id};
+    }
+    const uncertain = new Error("Could not confirm delivery. Check the saved conversation before resending.");
+    uncertain.unconfirmed = true;
+    throw uncertain;
+  }
 }
 async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
   let steer = preferSteer;
@@ -2644,7 +2671,7 @@ $("#chat-form").onsubmit = async (event) => {
   const started = Date.now(), progress = $("#chat-progress");
   progress.hidden = false;
   syncChatLive();
-  const modelReady = !!chatLoadInfo.get(model)?.ready;
+  const modelReady = isClaudeCode(model) || !!chatLoadInfo.get(model)?.ready;
   progress.textContent = cloud ? "Starting Codex agent..." : modelReady ? "Generating with " + model + "..." : loadingText(model, started);
   requestAnimationFrame(() => {
     if (pending.isConnected) scrollChatToEnd();
@@ -2652,7 +2679,7 @@ $("#chat-form").onsubmit = async (event) => {
   let phase = cloud ? "Working" : modelReady ? "Generating" : "Loading";
   const timer = setInterval(async () => {
     try {
-      if (!cloud) { const opts = await api("chat/options");
+      if (!cloud && !isClaudeCode(model)) { const opts = await api("chat/options");
         if ((opts.models || []).some((m) => m.id === model && m.ready)) phase = "Generating"; }
     } catch (e) { /* The turn request reports the actual failure. */ }
     if (chatId === sendingId) progress.textContent = phase === "Loading" ? loadingText(model, started) :
@@ -2662,7 +2689,7 @@ $("#chat-form").onsubmit = async (event) => {
     "Codex is researching...") : modelReady ? "Model is loaded; generating a reply..." : "Preparing model and waiting for a reply...";
   let sendingId = chatId;
   const sendingMode = tab;
-  let codexAccepted = false;
+  let agentAccepted = false;
   let streamingAnswer = null;
   try {
     if (!chatId) {
@@ -2681,7 +2708,7 @@ $("#chat-form").onsubmit = async (event) => {
         selectedChats.set(c.mode, c.id);
       }
     }
-    if (cloud) await codexSettingsPending;
+    if (cloud || isClaudeCode(model)) await codexSettingsPending;
     busyChats.add(sendingId); chatBusy = busyChats.has(chatId);
     renderLoadedChatModels();
 
@@ -2690,7 +2717,10 @@ $("#chat-form").onsubmit = async (event) => {
       image_transfers: turnImages.filter((image) => image.transfer_id).map((image) => image.transfer_id),
       transfers: turnFiles.map((file) => file.id)};
     let out;
-    if (!cloud) {
+    if (isClaudeCode(model)) {
+      const previous = currentChatSnapshot?.id === sendingId ? currentChatSnapshot.last_turn : null;
+      out = await startClaudeTurn(sendingId, turnBody, previous);
+    } else if (!cloud) {
       streamingAnswer = document.createElement("div"); streamingAnswer.className = "chat-message assistant";
       const meta = document.createElement("div"); meta.className = "meta";
       setChatMeta(meta, "assistant · " + model, new Date());
@@ -2717,7 +2747,7 @@ $("#chat-form").onsubmit = async (event) => {
       out = delivered.result;
       if (delivered.delivery === "steer") toast("The turn was still active, so your message was added as guidance.");
     }
-    codexAccepted = cloud && !!(out.turn_id || out.codex_turn_id);
+    agentAccepted = (cloud || isClaudeCode(model)) && !!(out.turn_id || out.codex_turn_id);
     chatDrafts.delete(sendingId);
     chatImageDrafts.delete(sendingId);
     chatFileDrafts.delete(sendingId);
@@ -2731,20 +2761,20 @@ $("#chat-form").onsubmit = async (event) => {
       "Turn failed. Completed tool steps are shown below and saved for retry.";
     const failure = document.createElement("div"); failure.className = "line bad";
     failure.setAttribute("role", "alert");
-    failure.textContent = cloud && e.status === 409
+    failure.textContent = e.unconfirmed ? e.message : (cloud || isClaudeCode(model)) && e.status === 409
       ? "Message not sent. " + e.message
       : "Reply failed: " + e.message.replace(/[.]+$/, "") + ". No reply was saved. Use Edit message or Retry below.";
-    if (!cloud) addFailedTurnActions(failure, pendingPrompt, sendingId,
+    if (!cloud && !e.unconfirmed && e.status !== 409) addFailedTurnActions(failure, pendingPrompt, sendingId,
       turnFiles.map((file) => ({name: file.name})));
     pending.after(failure);
     if (chatId === sendingId) { $("#chat-status").textContent = e.message;
       if (!input.value) input.value = pendingPrompt; }
     else if (sendingId && !chatDrafts.get(sendingId)) chatDrafts.set(sendingId, pendingPrompt);
-    toast("Chat failed: " + e.message, "bad"); }
-  finally { clearInterval(timer); if (!codexAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
-    if (chatId === sendingId && !codexAccepted) { progress.hidden = true; syncChatLive();
+    toast(e.unconfirmed ? e.message : "Chat failed: " + e.message, "bad"); }
+  finally { clearInterval(timer); if (!agentAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
+    if (chatId === sendingId && !agentAccepted) { progress.hidden = true; syncChatLive();
       $("#chat-send").disabled = false; $("#chat-model").disabled = false; }
-    loadChat(); }
+    loadChat().catch(() => {}); }
 };
 
 async function stopActiveTurn(side = false) {
@@ -2899,19 +2929,29 @@ async function updateCodexAgent(id) {
     if (follow) scrollChatToEnd();
   } catch (e) { /* A turn request reports failures. */ }
 }
+function updateClaudeProgress(turn) {
+  const start = Date.parse(turn.created_at);
+  const elapsed = Number.isFinite(start) ? " - " + loadDuration((Date.now() - start) / 1000) + " elapsed" : "";
+  $("#chat-progress").textContent = "Claude Code is working" + elapsed;
+}
+const localTurnRefreshes = new Set();
 async function refreshActiveLocalTurn(id) {
   if (!id || chatId !== id || isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
+  if (localTurnRefreshes.has(id)) return;
+  localTurnRefreshes.add(id);
   try {
     const opening = chatOpening;
-    const [conversation, options] = await Promise.all([fetchChatSnapshot(id), api("chat/options")]);
+    const [conversation, options] = await Promise.all([fetchChatSnapshot(id),
+      isClaudeCode(chatBoundModel) ? null : api("chat/options")]);
     if (opening !== chatOpening || chatId !== id || !busyChats.has(id)) return;
-    chatPlacements = options.chat_placements || [];
+    if (options) chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
-      if (conversation.last_turn.activity?.length && chatSnapshotChanged(currentChatSnapshot, conversation)) {
+      if ((isClaudeCode(chatBoundModel) || conversation.last_turn.activity?.length) && chatSnapshotChanged(currentChatSnapshot, conversation)) {
         rememberChatSnapshot(conversation);
         showChatSnapshot(conversation, true);
       }
       if (chatId === id) {
+        if (isClaudeCode(chatBoundModel)) updateClaudeProgress(conversation.last_turn);
         const hasToolStep = (conversation.last_turn.activity || []).some((event) => event.type === "tool");
         $("#chat-status").textContent = chatContextStatus(conversation, null, hasToolStep);
       }
@@ -2921,7 +2961,10 @@ async function refreshActiveLocalTurn(id) {
     rememberChatSnapshot(conversation);
     showChatSnapshot(conversation, true);
     await loadChat();
-  } catch (e) { /* The saved turn remains available for the next refresh. */ }
+  } catch (e) {
+    if (id === chatId && busyChats.has(id) && isClaudeCode(chatBoundModel))
+      $("#chat-status").textContent = "Message accepted. Reconnecting to Claude Code...";
+  } finally { localTurnRefreshes.delete(id); }
 }
 function recoverChat(resume = false) {
   if (!chatId || (tab !== "chat" && tab !== "coding") || document.hidden) return;
@@ -2937,7 +2980,7 @@ function recoverChat(resume = false) {
 }
 let nextRecovery = 0;
 setInterval(() => {
-  if (Date.now() < nextRecovery && !(busyChats.has(chatId) && isCodexChoice(chatBoundModel))) return;
+  if (Date.now() < nextRecovery && !(busyChats.has(chatId) && (isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel)))) return;
   nextRecovery = Date.now() + 10000;
   recoverChat();
 }, 2500);
@@ -4071,6 +4114,7 @@ $("#side-form").onsubmit = async (event) => {
   renderSideChat(c);
   try {
     if (cloud) await deliverCodexAtNextBoundary(id, body, running);
+    else if (isClaudeCode(c.model)) await startClaudeTurn(id, body, c.last_turn);
     else await api("chat/conversations/" + encodeURIComponent(id) + "/turn", body);
     (id === chatComposerKey ? chatImages : chatImageDrafts.get(id))?.splice(0, imageCount);
     (id === chatComposerKey ? chatFiles : chatFileDrafts.get(id))?.splice(0, fileCount);
@@ -4079,7 +4123,7 @@ $("#side-form").onsubmit = async (event) => {
     if (!chatDrafts.get(id)) chatDrafts.set(id, prompt);
     if (sideId === id && !input.value) input.value = prompt;
     if (chatComposerKey === id && !$("#chat-input").value) $("#chat-input").value = prompt;
-    toast("Could not send: " + error.message, "bad");
+    toast(error.unconfirmed ? error.message : "Could not send: " + error.message, "bad");
   } finally {
     sidePending.delete(id);
     if (sideId === id) {
