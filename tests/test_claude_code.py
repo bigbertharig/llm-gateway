@@ -324,3 +324,33 @@ def test_catalog_resolves_cli_aliases_without_a_turn(monkeypatch):
     assert [(m["model"], m["displayName"]) for m in models if m["isDefault"]] == [("opus", "Opus 5.6")]
     assert all(m["model"] != "unlisted" for m in models)
     assert asyncio.run(bridge.model_catalog()) == models and len(calls) == 1
+
+
+def test_guidance_stream_drains_followups_and_closes_on_last_result():
+    from llm_gateway.dashboard.claude_code import ClaudeTurnInput
+
+    class Writer:
+        closed = False
+        frames = []
+        def is_closing(self): return self.closed
+        def close(self): self.closed = True
+        def write(self, frame): self.frames.append(json.loads(frame))
+
+    async def exercise():
+        channel, writer = ClaudeTurnInput("turn"), Writer()
+        channel.send("during startup")
+        channel.attach(writer)
+        channel.send("during work")
+        assert [frame["message"]["content"] for frame in writer.frames] == ["during startup", "during work"]
+        await channel.observe({"type": "result"})
+        assert not writer.closed
+        await channel.observe({"type": "command_lifecycle", "state": "started",
+                               "command_uuid": writer.frames[0]["uuid"]})
+        await channel.observe({"type": "user", "isReplay": True, "uuid": writer.frames[1]["uuid"]})
+        assert not channel.pending and not writer.closed
+        await channel.observe({"type": "result"})
+        assert writer.closed
+        with pytest.raises(ClaudeCodeError):
+            channel.send("too late")
+
+    asyncio.run(exercise())

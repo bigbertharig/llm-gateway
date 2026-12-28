@@ -121,6 +121,63 @@ def _cli_servers(access: str, surface: str, session_id: str) -> tuple[dict, list
     return servers, tools
 
 
+class ClaudeTurnInput:
+    """A single CLI process owns this input until its final result."""
+
+    def __init__(self, turn_id):
+        self.turn_id = turn_id
+        self.lock = asyncio.Lock()
+        self.writer = None
+        self.waiting = []
+        self.pending = set()
+        self.idle_close = None
+        self.closed = False
+
+    def attach(self, writer):
+        self.writer = writer
+        for frame in self.waiting:
+            writer.write(frame)
+        self.waiting.clear()
+
+    def send(self, text):
+        if self.closed or (self.writer and self.writer.is_closing()):
+            raise ClaudeCodeError("Claude Code has finished accepting guidance")
+        uid = str(uuid.uuid4())
+        frame = (json.dumps({"type": "user", "uuid": uid,
+                             "message": {"role": "user", "content": text}}) + "\n").encode()
+        if self.writer is None:
+            self.waiting.append(frame)
+        else:
+            self.writer.write(frame)
+        self.pending.add(uid)
+
+    async def observe(self, event):
+        if event.get("type") == "user" and event.get("isReplay"):
+            self.pending.discard(event.get("uuid"))
+        elif event.get("type") == "command_lifecycle" and event.get("state") == "started":
+            self.pending.discard(event.get("command_uuid"))
+        elif event.get("type") == "result":
+            # An intermediate result can arrive before queued guidance starts.
+            async with self.lock:
+                if not self.pending or event.get("is_error"):
+                    self.close()
+                elif self.idle_close is None:
+                    # Older CLIs may omit command acknowledgements. EOF drains their
+                    # queued input instead of leaving the process waiting forever.
+                    self.idle_close = asyncio.get_running_loop().call_later(10, self.close)
+        if not self.pending and self.idle_close:
+            self.idle_close.cancel()
+            self.idle_close = None
+
+    def close(self):
+        if self.idle_close:
+            self.idle_close.cancel()
+            self.idle_close = None
+        self.closed = True
+        if self.writer:
+            self.writer.close()
+
+
 class ClaudeCodeBridge:
     def __init__(self, command: str | None = None):
         self.command = command or os.getenv("CLAUDE_CODE_COMMAND", "claude")
@@ -135,7 +192,7 @@ class ClaudeCodeBridge:
 
     async def _run(self, *args: str, cwd: Path | None = None, timeout: float = 900,
                    input_data: bytes | None = None, on_started=None, env=None,
-                   on_line=None) -> tuple[int, str, str]:
+                   on_line=None, turn_input=None) -> tuple[int, str, str]:
         if not shutil.which(self.command):
             raise ClaudeCodeError("Claude Code is not installed on the gateway host")
         try:
@@ -150,7 +207,7 @@ class ClaudeCodeBridge:
                     stdout, stderr = await asyncio.wait_for(process.communicate(input_data), timeout)
                 else:
                     stdout, stderr = await asyncio.wait_for(
-                        self._stream(process, input_data, on_line), timeout)
+                        self._stream(process, input_data, on_line, turn_input), timeout)
             except BaseException:
                 if process.returncode is None:
                     try:
@@ -166,12 +223,15 @@ class ClaudeCodeBridge:
         return process.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
     @staticmethod
-    async def _stream(process, input_data: bytes | None, on_line) -> tuple[bytes, bytes]:
+    async def _stream(process, input_data: bytes | None, on_line, turn_input=None) -> tuple[bytes, bytes]:
         """Hand each stdout line to on_line as it arrives; progress never fails the turn."""
         if input_data is not None:
             process.stdin.write(input_data)
             await process.stdin.drain()
-            process.stdin.close()
+            if turn_input is None:
+                process.stdin.close()
+            else:
+                turn_input.attach(process.stdin)
         errors = asyncio.ensure_future(process.stderr.read())
         lines = []
         total = 0
@@ -188,6 +248,8 @@ class ClaudeCodeBridge:
             await process.wait()
             return b"".join(lines), await errors
         finally:
+            if turn_input is not None:
+                turn_input.close()
             errors.cancel()
 
     async def account(self) -> dict:
@@ -406,7 +468,7 @@ class ClaudeCodeBridge:
     async def turn(self, session_id: str | None, prompt: str, *, workspace: Path,
                    mode: str = "chat", surface: str = "local", access: str = "local",
                    additional_workspaces=(), on_started=None, model: str | None = None,
-                   effort: str | None = None, images=(), on_progress=None) -> dict:
+                   effort: str | None = None, images=(), on_progress=None, turn_input=None) -> dict:
         if not model_settings_valid(model, effort):
             raise ClaudeCodeError("Invalid Claude model or effort")
         existing_session = bool(session_id)
@@ -481,8 +543,10 @@ class ClaudeCodeBridge:
         if effort:
             args.extend(["--effort", effort])
         payload = None
-        if images:
-            # Images travel as content blocks on stdin.
+        if images or turn_input is not None:
+            if turn_input is not None:
+                args.append("--replay-user-messages")
+            # The initial request must precede guidance queued during startup.
             args.extend(["--input-format", "stream-json", *session])
             content = [{"type": "image", "source": {"type": "base64", "media_type": image["type"],
                                                     "data": image["data_url"].split(",", 1)[1]}}
@@ -494,12 +558,16 @@ class ClaudeCodeBridge:
         open_tools = {}
 
         async def follow(line: str) -> None:
-            event = json.loads(line) if on_progress and line.lstrip().startswith("{") else None
+            event = json.loads(line) if line.lstrip().startswith("{") else None
+            if turn_input is not None and isinstance(event, dict):
+                await turn_input.observe(event)
+            if not on_progress:
+                return
             for item in progress_events(event, open_tools) if isinstance(event, dict) else ():
                 await on_progress(item)
 
         code, stdout, stderr = await self._run(
-            *args, cwd=workspace, env=env, input_data=payload, timeout=TURN_TIMEOUT, on_line=follow,
+            *args, cwd=workspace, env=env, input_data=payload, timeout=TURN_TIMEOUT, on_line=follow, turn_input=turn_input,
             on_started=(lambda pid: on_started(session_id, pid)) if on_started else None)
         if code in (-9, -11, -6, 0xC0000005, 0xC0000409):
             raise ClaudeCodeExited("Claude Code exited unexpectedly")

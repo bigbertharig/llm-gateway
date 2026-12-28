@@ -1418,13 +1418,13 @@ class ChatStore:
                        "WHERE id=? AND state='running' AND activity<>?",
                        (_now(), payload, turn_id, payload))
 
-    def add_turn_steer(self, cid: str, prompt: str) -> dict:
+    def add_turn_steer(self, cid: str, prompt: str, expected_turn: str | None = None) -> dict:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             turn = db.execute(
-                "SELECT id,steers FROM turns WHERE conversation_id=? AND state='running' "
+                "SELECT id,steers FROM turns WHERE conversation_id=? AND state='running' AND stop_requested=0 "
                 "ORDER BY created_at DESC,rowid DESC LIMIT 1", (cid,)).fetchone()
-            if turn is None:
+            if turn is None or (expected_turn and turn["id"] != expected_turn):
                 raise ManagerError(409, "This conversation no longer has a running turn")
             steers = json.loads(turn["steers"] or "[]")
             steers.append({"content": prompt,
@@ -1605,6 +1605,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     codex_tasks: set[asyncio.Task] = set()
     local_tasks: set[asyncio.Task] = set()
     claude_tasks: dict[str, asyncio.Task] = {}
+    claude_inputs: dict[str, claude_code_models.ClaudeTurnInput] = {}
     shared_setup = asyncio.Lock()
     profiles = profiles or Profiles()
     SHARED_PROFILES = profiles.shared
@@ -2520,6 +2521,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         files = [item for item in files if not item.get("data_url")]
         started = time.monotonic()
         claude_tasks[cid] = asyncio.current_task()
+        channel = claude_inputs[cid] = claude_code_models.ClaudeTurnInput(turn_id)
 
         registered_workspaces = list(getattr(codex, "workspaces", ()))
         for root in tuple(registered_workspaces):
@@ -2554,7 +2556,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 workspace=Path(conversation["cwd"]), mode=conversation["mode"], surface=surface,
                 access=conversation.get("local_access") or "local",
                 additional_workspaces=registered_workspaces,
-                on_started=session_started, model=conversation.get("codex_model"),
+                on_started=session_started, model=conversation.get("codex_model"), turn_input=channel,
                 effort=conversation.get("codex_effort"), images=images, on_progress=record_progress)
             if not conversation.get("thread_id"):
                 await asyncio.to_thread(store.set_thread, cid, result["session_id"])
@@ -2580,6 +2582,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                                     recover=isinstance(exc, ClaudeCodeExited) and not recovery)
             raise
         finally:
+            channel.close()
+            claude_inputs.pop(cid, None)
             claude_tasks.pop(cid, None)
             if recovery:
                 active_local.discard(cid)
@@ -3553,12 +3557,31 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.post("/conversations/{cid}/agent/steer")
     async def agent_steer(cid: str, request: Request, recent: bool = False):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
-        if not is_codex(conversation) or not conversation["thread_id"]:
-            raise ManagerError(400, "Not an active Codex conversation")
         body = await _json_body(request)
         prompt = body.get("message")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_MESSAGE:
             raise ManagerError(400, f"provide guidance of up to {MAX_MESSAGE} characters")
+        if conversation["provider"] == "claude_code":
+            last = conversation["last_turn"]
+            channel = claude_inputs.get(cid)
+            if not last or last["state"] != "running":
+                raise ManagerError(409, "Claude Code has finished this turn")
+            if body.get("turn_id") != last["id"]:
+                raise ManagerError(409, "The active turn changed. Check the latest reply before sending.")
+            if not channel or channel.turn_id != last["id"]:
+                raise ManagerError(409, "Claude Code is starting. Try again shortly.")
+            async with channel.lock:
+                if channel.closed or channel is not claude_inputs.get(cid):
+                    raise ManagerError(409, "Claude Code is finishing. Try again shortly.")
+                saved = await asyncio.to_thread(get_store(cid).add_turn_steer, cid, prompt.strip(), last["id"])
+                try:
+                    channel.send(prompt.strip())
+                except (ClaudeCodeError, OSError) as exc:
+                    raise ManagerError(409, "Claude input closed. Check the saved turn before retrying.") from exc
+            return {"accepted": True, "turn_id": last["id"],
+                    "conversation": {"id": cid} if body.get("compact_response") is True else snapshot(saved, recent)}
+        if not is_codex(conversation) or not conversation["thread_id"]:
+            raise ManagerError(400, "Not an active Codex conversation")
         if cid not in active_codex or not conversation["last_turn"] or conversation["last_turn"]["state"] != "running":
             raise ManagerError(409, "This Codex conversation no longer has a running turn")
         async with codex_turn_locks.setdefault(cid, asyncio.Lock()):

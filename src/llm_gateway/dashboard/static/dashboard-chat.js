@@ -2187,9 +2187,9 @@ function showChatSnapshot(c, preserveSelection = false) {
   chatBusy = busyChats.has(id);
   $("#chat-progress").hidden = !chatBusy;
   if (chatBusy && isClaudeCode(c.model)) updateClaudeProgress(c.last_turn);
-  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude" || c.provider === "claude_code") && chatBusy) ||
+  $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
     (c.provider === "codex" && !codexConnected);
-  $("#chat-send").title = c.provider === "codex" && chatBusy ? "Steer active turn" : "Send message";
+  $("#chat-send").title = (c.provider === "codex" || isClaudeCode(c.model)) && chatBusy ? "Steer active turn" : "Send message";
   $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
   $("#chat-stop").hidden = !(canStopAgent(c.model) && (chatBusy || c.auto_continue));
   $("#chat-model").disabled = chatBusy;
@@ -2569,6 +2569,28 @@ async function startClaudeTurn(id, body, previous) {
     throw uncertain;
   }
 }
+async function steerClaude(id, turn, message) {
+  if (!turn?.id || turn.state !== "running") throw new Error("Refresh the conversation to check the active turn.");
+  try {
+    await api("chat/conversations/" + encodeURIComponent(id) + "/agent/steer",
+      {turn_id: turn.id, message, compact_response: true});
+    toast("Guidance sent to Claude. The current tool may finish first.");
+  } catch (error) {
+    if (error.message === "Not an active Codex conversation")
+      throw new Error("This Gateway needs the Claude steering update. Your draft is saved.");
+    if (!error.status || error.status >= 500) {
+      // A lost acknowledgement must never trigger a second send.
+      const current = await fetchChatSnapshot(id).catch(() => null);
+      const last = current?.last_turn;
+      if (last?.id === turn.id && last.steers?.slice(turn.steers?.length || 0)
+          .some(item => item.content === message)) return;
+      throw new Error("Could not confirm guidance. Check the conversation before resending.");
+    }
+    if (error.status !== 409 || error.message !== "Claude Code has finished this turn") throw error;
+    await startClaudeTurn(id, {model: "Claude Code", message, compact_response: true}, turn);
+    toast("Claude finished before the message arrived. Started the next turn.");
+  }
+}
 async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
   let steer = preferSteer;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -2633,7 +2655,7 @@ $("#chat-form").onsubmit = async (event) => {
     return;
   }
   const cloud = isCodexChoice($("#chat-model").value);
-  const steering = !!(cloud && chatId && busyChats.has(chatId));
+  const steering = !!((cloud || isClaudeCode($("#chat-model").value)) && chatId && busyChats.has(chatId));
   if (busyChats.has(chatId) && !steering) return;
   const model = $("#chat-model").value;
   if (!chatId && tab === "coding" && !$("#chat-workspace").value) {
@@ -2672,6 +2694,18 @@ $("#chat-form").onsubmit = async (event) => {
       return;
     }
     const id = chatId;
+    if (isClaudeCode(model)) {
+      const original = input.value;
+      clearSentText(id);
+      try {
+        await steerClaude(id, currentChatSnapshot?.last_turn, prompt);
+      } catch (error) {
+        restoreUnsentText(id, original, error);
+        toast(error.message, "bad");
+      }
+      await syncAcceptedChat(id);
+      return;
+    }
     input.value = "";
     const pending = document.createElement("div");
     pending.className = "chat-message user";
@@ -4027,9 +4061,9 @@ function renderSideChat(c, state = null) {
   if (state) updateCodexLimitAlert(state.rate_limits, $("#side-limit-alert"));
   const status = chatContextStatus(c, state?.context, state?.context_pending, $("#side-context-meter"));
   $("#side-status").textContent = pending ? "Sending…" : status;
-  $("#side-send").disabled = !!pending || (running && !cloud);
+  $("#side-send").disabled = !!pending || (running && !cloud && !isClaudeCode(c.model));
   $("#side-send").textContent = "↑";
-  $("#side-send").title = running && cloud ? "Steer active turn" : "Send message";
+  $("#side-send").title = running && (cloud || isClaudeCode(c.model)) ? "Steer active turn" : "Send message";
   $("#side-send").setAttribute("aria-label", $("#side-send").title);
   $("#side-stop").hidden = !((running || c.auto_continue) && canStopAgent(c.model));
   $("#side-attach-row").hidden = !hasDashboardPermission("transfer-write");
@@ -4138,7 +4172,9 @@ $("#side-form").onsubmit = async (event) => {
   const images = sideFiles(true), files = sideFiles(false);
   if (!prompt && !images.length && !files.length) return;
   const running = c.last_turn?.state === "running", cloud = isCodexChoice(c.model);
-  if (!cloud && (running || (images.length && !readsImages(c.model)))) return;
+  if (running && isClaudeCode(c.model) && (images.length || files.length))
+    return toast("Steering accepts text only. Send attachments after this turn finishes.", "bad");
+  if (!cloud && !isClaudeCode(c.model) && (running || images.length)) return;
   if (cloud && prompt.toLowerCase().startsWith("/local-agent")) {
     prompt = localAgentPrompt(prompt, showSideCommandOutput);
     if (!prompt || !checkChatLength(prompt, $("#side-length-warning"))) return;
@@ -4162,6 +4198,7 @@ $("#side-form").onsubmit = async (event) => {
   let delivered = false;
   try {
     if (cloud) await deliverCodexAtNextBoundary(id, body, running);
+    else if (isClaudeCode(c.model) && running) await steerClaude(id, c.last_turn, prompt);
     else if (isClaudeCode(c.model)) await startClaudeTurn(id, body, c.last_turn);
     else await api("chat/conversations/" + encodeURIComponent(id) + "/turn", body);
     delivered = true;

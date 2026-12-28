@@ -234,13 +234,23 @@ def test_claude_code_subscription_conversation_persists_cli_session(tmp_path, mo
                     assert time.monotonic() < deadline
                     time.sleep(.02)
                 assert client.post(path + "/turn", json={"model": "Claude Code", "message": "Hi"}).status_code == 409
+                steer = path + "/agent/steer"
+                assert client.post(steer, json={"turn_id": "stale", "message": "Ignore"}).status_code == 409
+                payload = {"turn_id": ack["turn_id"], "message": "Use the revised draft"}
+                assert client.post(steer, json=payload).json()["accepted"]
+                assert client.get(path).json()["last_turn"]["steers"][0]["content"] == payload["message"]
+                channel = bridge.calls[0][3]["turn_input"]
+                assert [json.loads(line)["message"]["content"] for line in channel.waiting] == [payload["message"]]
             finally:
                 release.set()
             deadline = time.monotonic() + 3
             while client.get(path).json()["last_turn"]["state"] == "running":
                 assert time.monotonic() < deadline
                 time.sleep(.02)
-            assert len(client.get(path).json()["messages"]) == 2 and len(bridge.calls) == 1
+            assert [m["content"] for m in client.get(path).json()["messages"]] == [
+                "Hi", payload["message"], "Subscription answer"]
+            assert len(bridge.calls) == 1 and channel.closed
+            assert client.post(steer, json=payload).status_code == 409
         changed = client.post(f"/dashboard/api/chat/conversations/{created['id']}/local/access",
                               json={"access": "full"})
         second = client.post(f"/dashboard/api/chat/conversations/{created['id']}/turn", json={
