@@ -138,7 +138,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
             return "workspace-read", base + "/" + suffix
         if method == "POST" and suffix in ("turn", "agent/steer", "display-name", "anchor-refresh", "claude/settings"):
             return "continue", base + "/" + suffix
-        if method == "POST" and suffix in ("prepare", "park", "model"):
+        if method == "POST" and suffix in ("prepare", "park", "model", "codex/model-effort"):
             return "model-control", base + "/" + suffix
         if method == "POST" and suffix in ("local/access", "codex/settings"):
             return "settings", base + "/" + suffix
@@ -290,6 +290,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
         headers = dict(HEADERS)
         if response.headers.get("content-type"):
             headers["Content-Type"] = response.headers["content-type"]
+        if permission == "transfer-read" and response.headers.get("content-disposition"):
+            headers["Content-Disposition"] = response.headers["content-disposition"]
         return Response(response.content if request.method != "HEAD" else b"",
                         status_code=response.status_code, headers=headers)
 

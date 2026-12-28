@@ -1294,6 +1294,14 @@ def test_codex_chat_uses_account_workspace_and_separate_threads(tmp_path, monkey
                                            json={"model": "test-codex", "effort": None,
                                                  "reviewer": "user", "access": "local"})
                     assert settings.status_code == 200
+                    narrow = f"/dashboard/api/chat/conversations/{cid}/codex/model-effort"
+                    for field, value in (("access", "workspace"), ("reviewer", "auto_review"), ("model", "unknown")):
+                        assert client.post(narrow, json={"model": "test-codex", "effort": None,
+                                                         field: value}).status_code == 400
+                    saved = client.post(narrow, json={"model": None, "effort": None})
+                    assert saved.status_code == 200
+                    assert saved.json()["codex_model"] is None
+                    assert saved.json()["codex_access"] == "local" and saved.json()["codex_reviewer"] == "user"
                     stopped = client.post(f"/dashboard/api/chat/conversations/{cid}/agent/interrupt", json={})
                     assert stopped.status_code == 200
                 finally:

@@ -1007,6 +1007,13 @@ class ChatStore:
                        "WHERE id=? AND provider IN ('codex','codex_api')", (model, effort, reviewer, access, _now(), cid))
         return self.get(cid)
 
+    def set_codex_model_effort(self, cid: str, model: str | None, effort: str | None) -> dict:
+        # Never write access or reviewer, even if a local operator changed them concurrently.
+        with self._db() as db:
+            db.execute("UPDATE conversations SET codex_model=?,codex_effort=?,updated_at=? "
+                       "WHERE id=? AND provider IN ('codex','codex_api')", (model, effort, _now(), cid))
+        return self.get(cid)
+
     def set_claude_settings(self, cid: str, model: str | None, effort: str | None) -> dict:
         # Claude Code reuses the Codex model and effort columns; None keeps the CLI default.
         with self._db() as db:
@@ -2204,13 +2211,23 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             raise ManagerError(400, "Choose Workspace bound, Local, or Full")
         return await asyncio.to_thread(get_store(cid).set_local_access, cid, access)
 
+    @r.post("/conversations/{cid}/codex/model-effort")
+    async def codex_model_effort(cid: str, request: Request):
+        return await update_codex_settings(cid, request, model_only=True)
+
     @r.post("/conversations/{cid}/codex/settings")
     async def codex_settings(cid: str, request: Request):
+        return await update_codex_settings(cid, request, model_only=False)
+
+    async def update_codex_settings(cid: str, request: Request, *, model_only: bool):
         conversation = await asyncio.to_thread(get_store(cid).get, cid)
         if not is_codex(conversation):
             raise ManagerError(400, "Settings are available only in Codex conversations")
         body = await _json_body(request)
-        model, effort, reviewer = body.get("model"), body.get("effort"), body.get("reviewer")
+        if model_only and set(body) != {"model", "effort"}:
+            raise ManagerError(400, "Supply only model and effort")
+        model, effort = body.get("model"), body.get("effort")
+        reviewer = conversation["codex_reviewer"] if model_only else body.get("reviewer")
         access = body.get("access", conversation["codex_access"])
         if access not in ("local", "workspace"):
             raise ManagerError(400, "Choose Local/Full or Workspace bound")
@@ -2231,6 +2248,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         supported = {option.get("reasoningEffort") for option in (selected or {}).get("supportedReasoningEfforts", [])}
         if effort and effort not in supported:
             raise ManagerError(400, "Reasoning effort is not available for this model")
+        if model_only:
+            return await asyncio.to_thread(get_store(cid).set_codex_model_effort, cid, model, effort)
         return await asyncio.to_thread(get_store(cid).set_codex_settings, cid, model, effort, reviewer, access)
 
     @r.post("/conversations/{cid}/claude/settings")

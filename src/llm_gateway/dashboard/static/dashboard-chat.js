@@ -676,6 +676,7 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
     return;
   }
   if (!cloud) return;
+  codexSettingSaving ||= !canSaveCodexModel();
   get("access-summary").textContent = codexAccessChoice === "workspace" ? "Workspace bound" : "Local + Full";
   get("access-menu").querySelectorAll("[data-access]").forEach((button) =>
     { button.setAttribute("aria-checked", button.dataset.access === codexAccessChoice ? "true" : "false");
@@ -733,8 +734,9 @@ async function selectSideSetting(kind, value) {
   sideSettingsSaving.add(c.id);
   renderSideControls(c);
   try {
-    await api("chat/conversations/" + encodeURIComponent(c.id) +
-      (local ? "/local/access" : claude ? "/claude/settings" : "/codex/settings"), body);
+    if (!local && !claude) await postCodexSettings(c.id, body);
+    else await api("chat/conversations/" + encodeURIComponent(c.id) +
+      (local ? "/local/access" : "/claude/settings"), body);
     if (sideId === c.id) {
       sideRequest = null;
       sideSnapshot = {...sideSnapshot, ...(local ? {local_access: value} : {
@@ -756,10 +758,18 @@ for (const button of sideForm.querySelectorAll("[data-local-access], [data-revie
 function canSaveClaudeSettings() {
   return hasDashboardPermission("continue") || hasDashboardPermission("settings");
 }
+function canSaveCodexModel() {
+  return hasDashboardPermission("model-control") || hasDashboardPermission("settings");
+}
+function postCodexSettings(id, body) {
+  const base = "chat/conversations/" + encodeURIComponent(id) + "/codex/";
+  if (hasDashboardPermission("settings")) return api(base + "settings", body);
+  return api(base + "model-effort", {model: body.model, effort: body.effort});
+}
 function saveCodexSettings(id, model = chatBoundModel) {
   if (isClaudeCode(model)) return api("chat/conversations/" + encodeURIComponent(id) + "/claude/settings",
     {model: codexModelChoice, effort: codexEffortChoice});
-  return api("chat/conversations/" + encodeURIComponent(id) + "/codex/settings",
+  return postCodexSettings(id,
     {model: codexModelChoice, effort: codexEffortChoice, reviewer: codexReviewerChoice,
      access: codexAccessChoice});
 }
@@ -2412,7 +2422,7 @@ $("#chat-new").onclick = async () => {
       if (tab === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
       const c = await api("chat/conversations", {model: selected,
         cwd: tab === "coding" ? cwd : undefined, mode: tab === "coding" ? "coding" : "chat"});
-      if (isClaudeCode(selected) ? canSaveClaudeSettings() : dashboardSurface === "local")
+      if (isClaudeCode(selected) ? canSaveClaudeSettings() : canSaveCodexModel())
         await saveCodexSettings(c.id, selected);
       await openChat(c.id);
       if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
@@ -2658,7 +2668,7 @@ $("#chat-form").onsubmit = async (event) => {
     if (!chatId) {
       const c = await api("chat/conversations", {model, mode: tab === "coding" ? "coding" : "chat",
           cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
-      if (isClaudeCode(model) ? canSaveClaudeSettings() : isCodexChoice(model) && dashboardSurface === "local")
+      if (isClaudeCode(model) ? canSaveClaudeSettings() : isCodexChoice(model) && canSaveCodexModel())
         await saveCodexSettings(c.id, model);
       chatDrafts.delete("new:" + c.mode);
       chatImageDrafts.delete("new:" + c.mode);

@@ -290,6 +290,8 @@ def test_shared_dashboard_routes_keep_remote_permissions_exact():
         "conversation-delete", f"/dashboard/api/chat/conversations/{cid}")
     assert operation("POST", f"/mobile/api/chat/conversations/{cid}/local/access") == (
         "settings", f"/dashboard/api/chat/conversations/{cid}/local/access")
+    assert operation("POST", f"/mobile/api/chat/conversations/{cid}/codex/model-effort") == (
+        "model-control", f"/dashboard/api/chat/conversations/{cid}/codex/model-effort")
     assert operation("POST", f"/mobile/api/chat/conversations/{cid}/codex/settings") == (
         "settings", f"/dashboard/api/chat/conversations/{cid}/codex/settings")
     assert operation("GET", "/mobile/api/manager/local-agent-capabilities") == (
@@ -404,3 +406,21 @@ def test_remote_claude_model_and_effort_are_chat_controls(monkeypatch):
             assert result.status_code == (403 if permissions == "observe" else 200)
             if permissions != "settings":
                 assert client.post(path + "/local/access", headers=post, json={"access": "full"}).status_code == 403
+
+
+def test_model_control_does_not_grant_reviewer_or_access(monkeypatch):
+    identity, post = remote_env(monkeypatch, "model-control,transfer-read")
+    path = "/mobile/api/chat/conversations/" + "a" * 32
+    def upstream(request):
+        if request.method == "GET":
+            return httpx.Response(200, content=b"note", headers={"Content-Disposition": "attachment; filename=note.txt"})
+        assert request.url.path.endswith("/codex/model-effort")
+        return httpx.Response(200, json={"saved": True})
+
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        body = {"model": "example", "effort": "high"}
+        assert client.post(path + "/codex/model-effort", headers=post, json=body).status_code == 200
+        for suffix in ("/codex/settings", "/local/access", "/agent/approval", "/agent/command"):
+            assert client.post(path + suffix, headers=post, json=body).status_code == 403
+        download = client.get("/mobile/api/transfers/" + "b" * 32, headers=identity)
+        assert download.headers["content-disposition"] == "attachment; filename=note.txt"
