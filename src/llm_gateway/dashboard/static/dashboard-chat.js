@@ -271,7 +271,18 @@ function recentTranscript(c) {
   return {...c, messages, message_count: c.messages.length,
     historical_turns: (c.historical_turns || []).filter(visible), events: (c.events || []).filter(visible)};
 }
+const unconfirmedClaudeDrafts = new Map();
+function reconcileClaudeDraft(conversation) {
+  const pending = unconfirmedClaudeDrafts.get(conversation.id);
+  const turn = conversation.last_turn;
+  if (!pending || !turn?.id || turn.id === pending.previousId) return;
+  unconfirmedClaudeDrafts.delete(conversation.id);
+  if (turn.prompt !== pending.prompt || !["running", "completed"].includes(turn.state)) return;
+  if (chatDrafts.get(conversation.id)?.trim() !== pending.prompt) return;
+  clearSentText(conversation.id);
+}
 function rememberChatSnapshot(conversation) {
+  reconcileClaudeDraft(conversation);
   chatSnapshots.delete(conversation.id);
   chatSnapshots.set(conversation.id, conversation);
   if (chatSnapshots.size > 6) {
@@ -1253,6 +1264,32 @@ async function addChatImages(files, owner = chatComposerKey, model = $("#chat-mo
 }
 function saveChatTabs() { try { localStorage.setItem("dash-chat-tabs", JSON.stringify(openChatTabs)); } catch (e) {} }
 let chatComposerKey = null;
+function clearSentText(key) {
+  chatDrafts.delete(key);
+  unconfirmedClaudeDrafts.delete(key);
+  if (chatComposerKey === key) {
+    $("#chat-input").value = "";
+    checkChatLength("");
+    renderCodexSlashMenu();
+  }
+  if (sideId && sideId === key && $("#side-input").dataset.owner === key) {
+    $("#side-input").value = "";
+    checkChatLength("", $("#side-length-warning"));
+    renderCodexSlashMenu(true);
+  }
+}
+function restoreUnsentText(key, text, error) {
+  if (chatDrafts.get(key) || (chatComposerKey === key && $("#chat-input").value) ||
+      (sideId === key && $("#side-input").value)) return;
+  chatDrafts.set(key, text);
+  if (chatComposerKey === key) $("#chat-input").value = text;
+  if (sideId === key) $("#side-input").value = text;
+  if (error.unconfirmed && text.trim()) {
+    unconfirmedClaudeDrafts.set(key, {previousId: error.previousId, prompt: text.trim()});
+    const latest = chatSnapshots.get(key);
+    if (latest) reconcileClaudeDraft(latest);
+  }
+}
 function saveChatComposer() {
   if (chatComposerKey === null) return;
   chatDrafts.set(chatComposerKey, $("#chat-input").value);
@@ -1706,7 +1743,10 @@ function checkChatLength(text, warning = $("#chat-length-warning")) {
     "Message exceeds the " + chatMessageLimit.toLocaleString() + " character limit. Shorten it or attach a file. Your draft is intact.";
   return warning.hidden;
 }
-$("#chat-input").addEventListener("input", event => checkChatLength(event.target.value.trim()));
+$("#chat-input").addEventListener("input", event => {
+  unconfirmedClaudeDrafts.delete(chatComposerKey);
+  checkChatLength(event.target.value.trim());
+});
 function selectSavedChatModel(model) {
   const select = $("#chat-model");
   if (!model) return;
@@ -1875,6 +1915,7 @@ function clearChatCache() {
   chatOpening++;
   chatListOpening++;
   chatSnapshots.clear();
+  unconfirmedClaudeDrafts.clear();
   expandedTranscripts.clear();
   selectedChats.clear();
   selectSideChat("");
@@ -2524,6 +2565,7 @@ async function startClaudeTurn(id, body, previous) {
     }
     const uncertain = new Error("Could not confirm delivery. Check the saved conversation before resending.");
     uncertain.unconfirmed = true;
+    uncertain.previousId = previous?.id;
     throw uncertain;
   }
 }
@@ -2666,7 +2708,8 @@ $("#chat-form").onsubmit = async (event) => {
       label.textContent = file.name + " — attached file"; attachments.append(label); }
     pending.append(attachments); }
   const transcript = $("#chat-messages"); transcript.insertBefore(pending, $("#chat-live"));
-  input.value = "";
+  const draftKey = chatComposerKey;
+  clearSentText(draftKey);
   $("#chat-send").disabled = true; $("#chat-model").disabled = true;
   const started = Date.now(), progress = $("#chat-progress");
   progress.hidden = false;
@@ -2697,7 +2740,6 @@ $("#chat-form").onsubmit = async (event) => {
           cwd: tab === "coding" ? $("#chat-workspace").value : undefined});
       if (isClaudeCode(model) ? canSaveClaudeSettings() : isCodexChoice(model) && canSaveCodexModel())
         await saveCodexSettings(c.id, model);
-      chatDrafts.delete("new:" + c.mode);
       chatImageDrafts.delete("new:" + c.mode);
       chatFileDrafts.delete("new:" + c.mode);
       sendingId = c.id;
@@ -2748,7 +2790,6 @@ $("#chat-form").onsubmit = async (event) => {
       if (delivered.delivery === "steer") toast("The turn was still active, so your message was added as guidance.");
     }
     agentAccepted = (cloud || isClaudeCode(model)) && !!(out.turn_id || out.codex_turn_id);
-    chatDrafts.delete(sendingId);
     chatImageDrafts.delete(sendingId);
     chatFileDrafts.delete(sendingId);
     if (chatId === sendingId) {
@@ -2757,7 +2798,12 @@ $("#chat-form").onsubmit = async (event) => {
       renderPendingChatImages();
     }
     await syncAcceptedChat(sendingId);
-  } catch (e) { if (streamingAnswer) streamingAnswer.querySelector(".chat-body").textContent =
+  } catch (e) {
+    if (agentAccepted) {
+      void syncAcceptedChat(sendingId);
+      return;
+    }
+    if (streamingAnswer) streamingAnswer.querySelector(".chat-body").textContent =
       "Turn failed. Completed tool steps are shown below and saved for retry.";
     const failure = document.createElement("div"); failure.className = "line bad";
     failure.setAttribute("role", "alert");
@@ -2767,9 +2813,8 @@ $("#chat-form").onsubmit = async (event) => {
     if (!cloud && !e.unconfirmed && e.status !== 409) addFailedTurnActions(failure, pendingPrompt, sendingId,
       turnFiles.map((file) => ({name: file.name})));
     pending.after(failure);
-    if (chatId === sendingId) { $("#chat-status").textContent = e.message;
-      if (!input.value) input.value = pendingPrompt; }
-    else if (sendingId && !chatDrafts.get(sendingId)) chatDrafts.set(sendingId, pendingPrompt);
+    if (chatId === sendingId) $("#chat-status").textContent = e.message;
+    restoreUnsentText(sendingId || draftKey, pendingPrompt, e);
     toast(e.unconfirmed ? e.message : "Chat failed: " + e.message, "bad"); }
   finally { clearInterval(timer); if (!agentAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
     if (chatId === sendingId && !agentAccepted) { progress.hidden = true; syncChatLive();
@@ -4033,6 +4078,7 @@ $("#side-chat-expand").onclick = () => movePaneTab("chat:" + sideId, false);
 $("#side-input").oninput = (event) => {
   renderCodexSlashMenu(true);
   checkChatLength(event.target.value.trim(), $("#side-length-warning"));
+  unconfirmedClaudeDrafts.delete(sideId);
   chatDrafts.set(sideId, event.target.value);
   if (sideId === chatComposerKey) $("#chat-input").value = event.target.value;
 };
@@ -4109,20 +4155,22 @@ $("#side-form").onsubmit = async (event) => {
     image_transfers: images.filter((image) => image.transfer_id).map((image) => image.transfer_id),
     transfers: files.map((file) => file.id)};
   const imageCount = images.length, fileCount = files.length;
+  const pendingPrompt = input.value;
   sidePending.set(id, {prompt, turn: c._turn_token});
-  input.value = ""; input.dispatchEvent(new Event("input"));
+  clearSentText(id);
   renderSideChat(c);
+  let delivered = false;
   try {
     if (cloud) await deliverCodexAtNextBoundary(id, body, running);
     else if (isClaudeCode(c.model)) await startClaudeTurn(id, body, c.last_turn);
     else await api("chat/conversations/" + encodeURIComponent(id) + "/turn", body);
+    delivered = true;
     (id === chatComposerKey ? chatImages : chatImageDrafts.get(id))?.splice(0, imageCount);
     (id === chatComposerKey ? chatFiles : chatFileDrafts.get(id))?.splice(0, fileCount);
     if (id === chatId) renderPendingChatImages();
   } catch (error) {
-    if (!chatDrafts.get(id)) chatDrafts.set(id, prompt);
-    if (sideId === id && !input.value) input.value = prompt;
-    if (chatComposerKey === id && !$("#chat-input").value) $("#chat-input").value = prompt;
+    if (delivered) return;
+    restoreUnsentText(id, pendingPrompt, error);
     toast(error.unconfirmed ? error.message : "Could not send: " + error.message, "bad");
   } finally {
     sidePending.delete(id);

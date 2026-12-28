@@ -257,6 +257,51 @@ assert.equal($("#chat-input").value, "unfinished new coding conversation");
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_sent_text_clears_in_both_panes_and_late_confirmation_respects_new_drafts():
+    import subprocess
+    from pathlib import Path
+    js = (Path(__file__).parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text(encoding="utf-8")
+    composer = js[js.index("let chatComposerKey"):js.index("function showChatModeLoading")]
+    reconcile = js[js.index("const unconfirmedClaudeDrafts"):js.index("function rememberChatSnapshot")]
+    script = """
+const assert = require("node:assert/strict");
+const chatDrafts = new Map(), chatImageDrafts = new Map(), chatFileDrafts = new Map(), chatSnapshots = new Map();
+let chatImages = [], chatFiles = [], chatImageWarning = "", sideId = "side";
+const main = {value:""}, side = {value:"",dataset:{owner:sideId}};
+const $ = name => name === "#chat-input" ? main : side;
+const checkChatLength = () => {}, renderCodexSlashMenu = () => {};
+""" + composer + reconcile + """
+chatDrafts.set("main","sent");
+showChatComposer("coding","main");
+side.value = "separate";
+clearSentText("main");
+assert.equal(main.value,"");
+assert.equal(side.value,"separate");
+showChatComposer("coding","other");
+showChatComposer("coding","main");
+assert.equal(main.value,"");
+clearSentText("side");
+assert.equal(side.value,"");
+const lost = {unconfirmed:true, previousId:"old"};
+restoreUnsentText("side","sent",lost);
+reconcileClaudeDraft({id:"side",last_turn:{id:"old",state:"completed",prompt:"sent"}});
+assert.equal(side.value,"sent");
+reconcileClaudeDraft({id:"side",last_turn:{id:"new",state:"running",prompt:"sent"}});
+assert.equal(side.value,"");
+restoreUnsentText("main","sent",lost);
+main.value = "next";
+saveChatComposer();
+reconcileClaudeDraft({id:"main",last_turn:{id:"new",state:"completed",prompt:"sent"}});
+assert.equal(main.value,"next");
+restoreUnsentText("main","sent",{});
+assert.equal(main.value,"next");
+clearSentText("main");
+restoreUnsentText("main","unsent",{});
+assert.equal(main.value,"unsent");
+"""
+    subprocess.run(["node", "-e", script], check=True)
+
+
 def test_chat_file_links_open_in_the_bounded_workspace_viewer():
     from pathlib import Path
     import subprocess
@@ -413,7 +458,7 @@ const listeners = {}, elements = {};
 const document = {body:{dataset:{messageLimit:64000}},addEventListener:(name,cb)=>listeners[name]=cb};
 const $ = selector => elements[selector] ||= {addEventListener:(name,cb)=>listeners[name]=cb};
 let tab = "coding", chatComposerKey = "a", chatFiles = [], allowed = true, uploads = 0, imageCount = 0;
-const chatFileDrafts = new Map();
+const chatFileDrafts = new Map(), unconfirmedClaudeDrafts = new Map();
 const dashboardSurface="local", mainPaneCovered=()=>false;
 const hasDashboardPermission = () => allowed;
 const toast = () => {}, loadUploads = async () => {}, renderPendingChatImages = () => {};
