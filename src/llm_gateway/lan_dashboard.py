@@ -106,7 +106,8 @@ def _allowed(method: str, path: str) -> bool:
 
 
 def create_app(transport: httpx.AsyncBaseTransport | None = None, *,
-               upstream_url: str = UPSTREAM, gateway_key: str | None = None) -> FastAPI:
+               upstream_url: str = UPSTREAM, gateway_key: str | None = None,
+               browser_origin: str | None = None) -> FastAPI:
     upstream_headers = {"Authorization": f"Bearer {gateway_key}"} if gateway_key else None
 
     @asynccontextmanager
@@ -122,14 +123,17 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *,
     async def proxy(path: str, request: Request):
         route = request.url.path
         raw = request.scope.get("raw_path", b"")
-        if b"%" in raw or not _allowed(request.method, route):
+        browser_page = browser_origin and request.method in ("GET", "HEAD") and re.fullmatch(
+            r"/dashboard/(?:rig|models|benchmarks|upload|cloud|chat|coding)", route)
+        if b"%" in raw or not (browser_page or _allowed(request.method, route)):
             return JSONResponse({"error": "not found"}, status_code=404, headers=SECURITY_HEADERS)
-        allowed_hosts = os.getenv("LAN_DASHBOARD_ALLOWED_HOSTS", "")
+        allowed_hosts = (browser_origin.removeprefix("http://") if browser_origin
+                         else os.getenv("LAN_DASHBOARD_ALLOWED_HOSTS", ""))
         host = request.headers.get("host", "").lower()
         if host not in {h.strip().lower() for h in allowed_hosts.split(",")}:
             return JSONResponse({"error": "invalid host"}, status_code=400, headers=SECURITY_HEADERS)
         if request.method in ("POST", "DELETE"):
-            if request.headers.get("origin") != f"https://{host}":
+            if request.headers.get("origin") != (browser_origin or f"https://{host}"):
                 return JSONResponse({"error": "invalid origin"}, status_code=403, headers=SECURITY_HEADERS)
             if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
                 return JSONResponse({"error": "cross-site request"}, status_code=403, headers=SECURITY_HEADERS)
