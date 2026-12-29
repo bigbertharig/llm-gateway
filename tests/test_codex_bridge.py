@@ -50,6 +50,7 @@ def test_existing_codex_thread_resumes_without_experimental_capability(tmp_path)
     assert (thread_id, answer) == ("saved-thread", "Found it.")
     assert calls[0][0] == "thread/resume"
     assert calls[0][1]["threadId"] == "saved-thread"
+    assert calls[0][1]["model"] == "test-codex"
     resume_config = calls[0][1]["config"]
     assert resume_config["approvals_reviewer"] == "auto_review"
     assert resume_config["web_search"] == "disabled"
@@ -84,7 +85,7 @@ def test_usage_limit_is_a_structured_error_and_reset_time_becomes_utc(tmp_path, 
 
     bridge._call = call
     with pytest.raises(CodexUsageLimitError) as caught:
-        asyncio.run(bridge.turn("saved-thread", "Continue", str(tmp_path)))
+        asyncio.run(bridge.turn("saved-thread", "Continue", str(tmp_path), model="test-codex"))
     due = usage_limit_resume_at(
         caught.value, now=datetime(2026, 11, 22, 18, 0, tzinfo=timezone.utc),
         zone_name="America/Los_Angeles")
@@ -167,7 +168,7 @@ def test_running_turn_follows_reconciled_active_turn_for_final_answer(tmp_path):
         return {"turn": {"id": "01a1f546-5914-7a01-9147-8c724052aecb"}}
 
     bridge._call = call
-    assert asyncio.run(bridge.turn("saved-thread", "Continue", str(tmp_path))) == (
+    assert asyncio.run(bridge.turn("saved-thread", "Continue", str(tmp_path), model="test-codex")) == (
         "saved-thread", "Visible final answer.")
     assert "saved-thread" not in bridge.active_turns
 
@@ -205,7 +206,7 @@ def test_chat_codex_defaults_to_local_full_access_and_research_tools(tmp_path, m
             "turnId": "turn-1", "turn": {"id": "turn-1", "status": "completed"}}})
         return {"turn": {"id": "turn-1"}}
     bridge._call = call
-    thread, answer = asyncio.run(bridge.turn(None, "Find it", str(workspace), mode="chat"))
+    thread, answer = asyncio.run(bridge.turn(None, "Find it", str(workspace), model="test-codex", mode="chat"))
     assert (thread, answer) == ("research-thread", "Found it.")
     assert observed == [(None, "chat")]
     assert calls[0][1]["permissions"] == ":danger-full-access"
@@ -227,6 +228,9 @@ def test_mobile_resume_preserves_saved_codex_access_and_reviewer(tmp_path, monke
     monkeypatch.setattr(dashboard_mcp_servers, "cloud_config", tools)
     calls = []
     async def call(method, params):
+        if method == "model/list":
+            return {"data": [{"model": "other"}, {"model": "recommended", "isDefault": True}]}
+        assert params["model"] == "recommended"
         calls.append((method, params))
         if method == "thread/resume":
             return {"thread": {"id": "existing-thread"}}
@@ -288,6 +292,9 @@ def test_new_codex_thread_uses_local_full_access_without_sandbox_prompts(tmp_pat
     calls = []
 
     async def call(method, params):
+        if method == "model/list":
+            return {"data": [{"model": "other"}, {"model": "recommended", "isDefault": True}]}
+        assert params["model"] == "recommended"
         calls.append((method, params))
         if method == "thread/start":
             return {"thread": {"id": "new-thread"}}
@@ -331,7 +338,7 @@ def test_codex_thread_registers_local_agent_mcp_when_configured(tmp_path, monkey
         return {"turn": {"id": "turn-1"}}
 
     bridge._call = call
-    asyncio.run(bridge.turn(None, "Use local agents to help", str(tmp_path)))
+    asyncio.run(bridge.turn(None, "Use local agents to help", str(tmp_path), model="test-codex"))
     server = calls[0][1]["config"]["mcp_servers"]["local_agents"]
     assert server["args"] == [str(script), "--cloud-parent", "--receipt-dir", str(receipts),
                               "--workspace-root", str(tmp_path), "--coding-only"]

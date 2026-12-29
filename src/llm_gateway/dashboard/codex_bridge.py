@@ -614,18 +614,23 @@ class CodexBridge:
                   "web_search": "disabled"}
         if tool_config["mcp_servers"]:
             config.update(tool_config)
-        # Conversation creation already checks authentication. Avoid placing a
-        # second account/read behind another active app-server turn.
+        # Match selectedCodexModel in both dashboard panes. Omitting model
+        # lets a stale CLI config or resumed thread override the visible default.
+        if not model:
+            catalog = await self.models()
+            selected = next((item for item in catalog if item.get("isDefault")), None)
+            model = (selected or (catalog[0] if catalog else {})).get("model")
+            if not model:
+                raise CodexBridgeError("No Codex model is available. Refresh the model picker and check your login.")
         if thread_id:
-            result = await self._call("thread/resume", {"threadId": thread_id, "config": config})
+            result = await self._call("thread/resume", {"threadId": thread_id, "config": config, "model": model})
         else:
             start_params = {
                 "cwd": str(workspace), "approvalPolicy": "never" if access == "local" else "on-request",
                 "serviceName": "llm_gateway_chat", "config": config,
                 "permissions": permission,
             }
-            if model:
-                start_params["model"] = model
+            start_params["model"] = model
             result = await self._call("thread/start", start_params)
         thread_id = result["thread"]["id"]
         if on_thread:
@@ -643,8 +648,7 @@ class CodexBridge:
                 "cwd": str(workspace), "approvalPolicy": "never" if access == "local" else "on-request",
                 "permissions": permission,
             }
-            if model:
-                turn_params["model"] = model
+            turn_params["model"] = model
             if effort:
                 turn_params["effort"] = effort
             started = await self._call("turn/start", turn_params)
