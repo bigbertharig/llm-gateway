@@ -8,6 +8,7 @@
   --mono: ui-monospace, Consolas, monospace;
 }
 :root[data-dashboard-theme="purple"] { --dashboard-hue-shift: 66deg; }
+:root[data-dashboard-theme="pink"] { --dashboard-hue-shift: 128deg; --hot: #ff976c; }
 :root[data-dashboard-theme="green"] { --dashboard-hue-shift: -60deg; }
 * { box-sizing: border-box; }
 body { min-height: 100vh; margin: 0; background-color: var(--bg);

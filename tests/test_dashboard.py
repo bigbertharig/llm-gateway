@@ -868,3 +868,14 @@ async function api(path) {
   assert.equal((await deliverCodexAtNextBoundary("id", {}, true)).delivery, "turn");
 })().catch(e => {console.error(e); process.exit(1)});
 """], check=True)
+
+
+def test_pink_dashboard_and_fallback(monkeypatch):
+    from llm_gateway.dashboard.routes import STATIC, dashboard_html
+
+    monkeypatch.setenv("GATEWAY_DASHBOARD_THEME", "Pink")
+    for surface in ("local", "remote"):
+        assert 'data-dashboard-theme="pink"' in dashboard_html(surface=surface)
+    assert ':root[data-dashboard-theme="pink"]' in (STATIC / "dashboard.css").read_text(encoding="utf-8")
+    monkeypatch.setenv("GATEWAY_DASHBOARD_THEME", "unknown")
+    assert 'data-dashboard-theme="blue"' in dashboard_html()

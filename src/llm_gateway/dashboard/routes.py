@@ -58,7 +58,7 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
             f'data-{name}="{html.escape(value, quote=True)}"' for name, value in attrs.items()) + ">"
     )
     theme = os.getenv("GATEWAY_DASHBOARD_THEME", "blue").strip().lower()
-    if theme not in {"blue", "purple", "green"}:
+    if theme not in {"blue", "purple", "green", "pink"}:
         theme = "blue"
     title = os.getenv("GATEWAY_DASHBOARD_TITLE", "").strip() or "Rig dashboard"
     return (STATIC / "index.html").read_text(encoding="utf-8").replace(
