@@ -123,7 +123,34 @@ Windows deployment still needs an operator-owned service wrapper and protected
 account with an intentional update and rollback procedure. Prove the foreground
 flow before adding automatic startup.
 
-## Local Windows Cloud settings
+## Optional Windows network setup
+
+Start the [local Windows dashboard](GETTING_STARTED.md#windows) first. The
+launcher opens Settings at `http://127.0.0.1:18444/dashboard/cloud` using a
+short-lived, single-use browser ticket. The browser receives a session cookie.
+The core stays on loopback and its bearer key stays in the private profile.
+
+1. Install Tailscale on the Gateway host and the device that will open it.
+   In local Settings, choose **Log in to Tailscale**. Complete sign-in and
+   device approval if requested, then choose **Refresh**.
+2. Check the account and the machine's DNS name. Choose **Enable remote
+   access**. The launcher checks for existing Serve mappings before publishing
+   the authenticated operator listener on private HTTPS. It verifies the URL
+   locally and displays the link. Keep Funnel off.
+3. Check that the laptop allows incoming connections and the tailnet policy
+   grants the intended source device TCP 443 on this Gateway. Each device
+   initiating a new connection needs a matching source and destination.
+   See [Tailscale activation](TAILSCALE_ACTIVATION_PREP.md).
+4. Open the reported `/mobile/` address from the other device. Test the
+   approved Coding workspace with a throwaway file. If a connection times
+   out, check `tailscale serve status` on the host and verify TCP 443 from the
+   client. A successful Tailscale ping only confirms peer connectivity.
+
+For Fleet links, put a [topology file](FLEET_SCHEDULER_BRINGUP_20261202.md#fleet-dashboard-setup)
+named `fleet-topology.json` beside the profile and restart. Peer entries open
+separate dashboards. Each Gateway keeps its own conversations and files.
+
+## Certificate-based Windows Cloud settings
 
 Run the profile-backed admin front door after enrolling an operator certificate.
 
@@ -152,8 +179,10 @@ on Windows and colons on Linux. The Coding sidebar lists those folders under
 **Models and conversations** on larger screens and **Setup** on phones. Regular
 Chat uses its managed research directory. The restricted remote dashboard
 requires `workspace-read` to list workspaces and uses the same server allowlist.
-Windows supports launching Coding conversations in registered folders. The
-browser file explorer requires a POSIX Gateway.
+Windows supports browsing registered workspaces and launching Coding conversations.
+The local launcher creates a dedicated workspace under the profile's data
+directory if no allowlist is supplied. Open a Coding conversation with a
+connected provider in that workspace before saving an edit.
 
 ## Desktop acceptance sequence
 

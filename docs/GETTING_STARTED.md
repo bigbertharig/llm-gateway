@@ -42,8 +42,39 @@ recipient.
 
 ## Install a standalone manager Gateway
 
-Python 3.11 or newer and Git are required. The following is the shortest source
-setup on a POSIX shell:
+Python 3.11 or newer and Git are required.
+
+### Windows
+
+**Step 1. Start locally.** Run these commands in PowerShell as your usual Windows user.
+
+```powershell
+git clone https://github.com/bigbertharig/llm-gateway.git
+cd llm-gateway
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m llm_gateway.desktop_browser
+```
+
+The launcher creates a private cloud manager profile on first use. It generates
+the keys and device identity, starts both local listeners and opens Settings in
+your browser. The dashboard uses a one-time browser session link. Keep the
+terminal open and press Ctrl+C to stop. The local dashboard works without a
+Tailscale or model account. Connect a provider in Settings when you want to
+start a Coding conversation.
+
+Add `--desktop-shortcut` once to create an optional **LLM Gateway** shortcut.
+Double-clicking it starts the dashboard or restarts this profile. The CLI
+equivalent is `--restart`. Choose a different private profile with
+`--config PATH` if the default directory already belongs to another setup.
+
+**Step 2. Connect another device when ready.** In local Settings, choose
+**Log in to Tailscale**, confirm the displayed account and machine, then
+choose **Enable remote access**. Open the reported HTTPS URL on another
+approved device. See [Windows remote access](DESKTOP_ACCESS.md#optional-windows-network-setup)
+for the required policy and verification steps.
+
+### POSIX
 
 ```bash
 git clone https://github.com/bigbertharig/llm-gateway.git
@@ -54,10 +85,6 @@ python3 -m venv .venv
 .venv/bin/python -m llm_gateway.profile init
 .venv/bin/python -m llm_gateway.profile check
 ```
-
-On Windows PowerShell, create the environment with `py -3.11 -m venv .venv`
-and replace `.venv/bin/python` with `.\.venv\Scripts\python.exe` in later
-commands.
 
 `init` creates the principal installation files without printing secret values:
 
@@ -77,7 +104,7 @@ The default directory is `%LOCALAPPDATA%\llm-gateway` on Windows and
 `$XDG_CONFIG_HOME/llm-gateway` or `~/.config/llm-gateway` on POSIX systems.
 The profile and security boundaries are the same.
 
-Start the backend and verify its public health endpoint:
+For the manual profile flow, start the backend and verify its health endpoint:
 
 ```bash
 .venv/bin/python -m llm_gateway.profile dashboard
