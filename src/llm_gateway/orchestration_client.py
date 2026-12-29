@@ -1,12 +1,14 @@
 """Request-only client for Orchestration's local-runtime authority."""
 from __future__ import annotations
 import json
+from contextvars import ContextVar
 from uuid import uuid4
 from urllib.parse import urlsplit
 import httpx
 from .runtime_nodes import RuntimeNodeError, validate_node_descriptor, validate_runtime_route
 
 SCHEMA = 'orchestration-control/1'
+workload_key = ContextVar("workload_key", default=None)
 
 class ManagerError(Exception):
     def __init__(self, status, message, **extra):
@@ -63,6 +65,13 @@ class OrchestrationClient:
 
     async def call(self, operation, arguments=None, *, request_id=None, timeout=None):
         rid = request_id or uuid4().hex
+        key = workload_key.get()
+        if key is not None and (operation in ("chat.prepare", "chat.switch", "manager.load_model",
+                                              "manager.recover_run", "route.prepare")
+                                or operation == "manager.http" and arguments.get("method") == "POST"):
+            # A distinct operation fails closed on older controllers.
+            arguments = dict(key=key, operation=operation, arguments=arguments)
+            operation = "workload.start"
         try:
             async with httpx.AsyncClient(timeout=timeout or self.timeout, transport=self.transport) as client:
                 response = await client.post(self.endpoint + '/v1/control', headers={'Authorization': 'Bearer ' + self.token},
@@ -87,10 +96,11 @@ class OrchestrationClient:
             raise RigUnavailable(502, 'Orchestration response has no result', request_id=rid)
         result = value['result']
         try:
-            if operation == 'route.prepare':
+            actual = arguments['operation'] if operation == 'workload.start' else operation
+            if actual == 'route.prepare':
                 result = {**result, 'route': validate_runtime_route(
                     result.get('route'), self.node_id)}
-            elif operation == 'chat.prepare' and 'runtime_route' in result:
+            elif actual == 'chat.prepare' and 'runtime_route' in result:
                 result = {**result, 'runtime_route': validate_runtime_route(
                     result['runtime_route'], self.node_id)}
         except (AttributeError, TypeError, RuntimeNodeError) as exc:

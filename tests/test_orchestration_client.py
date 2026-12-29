@@ -108,3 +108,29 @@ def test_gateway_has_no_local_decision_engine_or_command_fallback(monkeypatch):
     with TestClient(create_app(Settings.from_env())) as app:
         assert app.get('/v1/manager/status').status_code == 503
         assert app.get('/health').status_code == 200
+
+def test_workload_key_is_request_scoped_and_starts_fail_closed():
+    owner = fake_owner()
+    calls = []
+    def handler(request):
+        e = json.loads(request.content)
+        calls.append(e)
+        return httpx.Response(200, json=dict(schema=e["schema"], request_id=e["request_id"],
+            ok=True, result=dict(status=200, body={"ok": True})))
+    owner.transport = httpx.MockTransport(handler)
+    headers = {"X-Workload-Key": "a" * 64, "X-Request-ID": "unique"}
+    with TestClient(create_app(Settings.from_env(), orchestration=owner)) as client:
+        path = "/v1/manager/workloads"
+        assert client.post(path + "/submit", json={}).status_code == 400
+        assert client.post(path + "/submit", headers=headers, json={"scope":"job"}).status_code == 200
+        assert calls[-1]["operation"] == "workload.submit"
+        assert calls[-1]["arguments"]["key"] == "a" * 64
+        assert calls[-1]["request_id"] == "unique"
+        assert client.post("/v1/manager/runs", headers=headers, json={}).status_code == 200
+        assert calls[-1]["operation"] == "workload.start"
+        assert calls[-1]["arguments"]["operation"] == "manager.http"
+        assert client.get(path).status_code == 200
+        assert calls[-1]["operation"] == "workload.status"
+        assert "key" not in calls[-1]["arguments"]
+        assert client.post("/v1/manager/runs", json={}).status_code == 200
+        assert calls[-1]["operation"] == "manager.http"

@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .orchestration_client import OrchestrationClient as Manager, ManagerError, Profiles, RigUnavailable
+from .orchestration_client import workload_key
 from .runtime_nodes import RuntimeNodeError, RuntimeNodeRegistry
 from .dashboard import router as dashboard_router
 from .dashboard.fleet import FleetInventory
@@ -159,6 +160,26 @@ def create_app(
         recipient_registry = RecipientRegistry(recipient_db)
         app.include_router(operator_router(recipient_registry))
         app.include_router(recipient_router(recipient_registry))
+    @app.get('/v1/manager/workloads')
+    async def workloads():
+        if manager is None:
+            raise ManagerError(503, 'Orchestration connection is not configured')
+        return await manager.call('workload.status')
+
+    @app.post('/v1/manager/workloads/{action}')
+    async def change_workload(action: str, request: Request):
+        if manager is None:
+            raise ManagerError(503, 'Orchestration connection is not configured')
+        if action not in ('submit', 'release', 'renew'):
+            raise ManagerError(404, 'Unknown workload action')
+        rid = request.headers.get('X-Request-ID')
+        if not rid or not workload_key.get():
+            raise ManagerError(400, 'X-Request-ID and X-Workload-Key required')
+        body = await request.json() if await request.body() else {}
+        if not isinstance(body, dict) or 'key' in body:
+            raise ManagerError(400, 'Expected workload object without key')
+        return await manager.call('workload.' + action, dict(body, key=workload_key.get()), request_id=rid)
+
     @app.api_route('/v1/manager/{path:path}', methods=['GET', 'POST'])
     async def manager_request(path: str, request: Request):
         if manager is None:
@@ -251,7 +272,18 @@ def create_app(
             if not any(hmac.compare_digest(token.encode(), k.encode()) for k in s.api_keys):
                 return error_response(401, "invalid or missing API key", "invalid_request_error",
                                       code="invalid_api_key")
-        return await call_next(request)
+        key = request.headers.get('x-workload-key')
+        if key is None:
+            return await call_next(request)
+        if (proxy_token is not None or request.method != 'POST'
+                or not request.url.path.startswith(('/v1/manager/', '/dashboard/api/chat/conversations/'))
+                or not re.fullmatch('[a-f0-9]{64}', key)):
+            return error_response(400, 'Invalid workload key or route', 'invalid_request_error')
+        handle = workload_key.set(key)
+        try:
+            return await call_next(request)
+        finally:
+            workload_key.reset(handle)
 
     def resolve_profile(model: object) -> str:
         prefix = s.model_prefix + "/"
