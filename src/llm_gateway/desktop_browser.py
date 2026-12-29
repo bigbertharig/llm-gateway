@@ -67,8 +67,11 @@ def shutdown_event(config):
 
 def stop_existing(config):
     """Signal this profile's server and wait for its listeners to close."""
-    with win32event.OpenEvent(win32event.EVENT_MODIFY_STATE, False, shutdown_event(config)) as event:
+    event = win32event.OpenEvent(win32event.EVENT_MODIFY_STATE, False, shutdown_event(config))
+    try:
         win32event.SetEvent(event)
+    finally:
+        event.Close()
     ports = profile.load_profile(config)
     for _ in range(100):
         try:
@@ -368,10 +371,13 @@ def main():
         except win32event.error as exc:
             if exc.winerror != 2:
                 raise
-    with win32event.CreateEvent(None, True, False, shutdown_event(config)) as event:
+    event = win32event.CreateEvent(None, True, False, shutdown_event(config))
+    try:
         if win32api.GetLastError() == 183:
             raise RuntimeError("This profile is already running. Use --restart to reopen it.")
         asyncio.run(serve(Gateway(config), event))
+    finally:
+        event.Close()
 
 
 if __name__ == "__main__":
