@@ -148,6 +148,16 @@ def router(manager: Manager, fleet: FleetInventory,
             except ValueError as exc:
                 raise HTTPException(409, "Refresh and check connection setup") from exc
         rows = connections.inventory(servers.catalog_servers(), servers.remote_tool_servers(), True)
+        from ..harness_client import tool_status
+        status = await asyncio.to_thread(tool_status)
+        for row in rows:
+            if row["id"] == "harness_tools":
+                row["label"] = "Harness tools"
+                row["source"] = "Harness"
+                row["tools"] = [name for name in row["tools"] if name in status["tools"]]
+                row["status"] = status["status"] if row["enabled"] else "Off"
+                if row["status"] == "Connected" and not status.get("window_granted"):
+                    row["status"] += " (no active window grant)"
         return JSONResponse({"connections":rows}, headers={"Cache-Control":"no-store"})
 
     @r.get("", include_in_schema=False)

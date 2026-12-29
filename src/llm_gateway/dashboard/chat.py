@@ -406,6 +406,8 @@ def requests_local_agents(prompt: str) -> bool:
 def chat_tool_servers(prompt: str) -> frozenset[str]:
     """Keep ordinary Chat turns conversational; expose tools for explicit needs."""
     servers = set()
+    if re.search(r"\b(?:desktop|window|screenshot|click|harness tools)\b", prompt, re.I):
+        servers.add("harness_tools")
     if requests_local_agents(prompt):
         servers.add("local_agents")
     if (re.search(r"\b(?:search|look up|browse|web|online|sources?|citations?|latest|current)\b", prompt, re.I)

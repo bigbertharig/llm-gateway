@@ -77,6 +77,10 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
                 continue
             if not dashboard_mcp_servers.tool_enabled(server, row):
                 continue
+            if server == "harness_tools" and name not in schemas:
+                if any(item.startswith(name + "=") for item in command):
+                    raise DashboardToolError("Harness tool contract changed; refresh the reviewed catalog")
+                continue
             if name not in schemas or name in dispatch:
                 raise DashboardToolError(f"Catalog and MCP tools disagree on {server}.{name}")
             schema = schemas[name]

@@ -411,6 +411,11 @@ def create_app(
     async def harness_proxy(path: str, request: Request):
         endpoint = os.getenv('HARNESS_SERVICE_URL')
         token = os.getenv('HARNESS_SERVICE_TOKEN')
+        if not endpoint and not token and path == 'capabilities' and request.method == 'GET':
+            from .harness_client import local_connection
+            config = local_connection()
+            if config:
+                endpoint, token = f'http://127.0.0.1:{config[2]}', config[3]
         if not endpoint or not token:
             return error_response(503, 'Harness service is not configured', 'capability_unavailable')
         # Explicit service configuration owns credentials, provider selection and tool grants.

@@ -146,3 +146,13 @@ Turn-first returned 409 for the stale reset at 485 used tokens; reset-first
 allowed the subsequent turn, and the reservation stayed in place. The runtime
 was restored to Gemma E4B. The private race receipt was recorded as
 `shared_reset_race_live_20261128.json`.
+
+## Local Harness tools
+
+Gateway connects to one local Harness service. Harness owns its desktop providers, native dependencies and grants. The optional run engine has its own provider and workspace configuration. A tools-only connection does not enable Coding runs.
+
+Install Harness using its [window service instructions](https://github.com/bigbertharig/llm-harness/blob/main/docs/WINDOW_TOOLS.md). Place its private connection file at `harness/connection.json` under the parent of `CHAT_DATA_ROOT`, or set `HARNESS_CONNECTION_FILE` to its absolute path. Only use an operator-controlled directory. The file identifies the installed Harness interpreter and contains the local service credential. Never include it in a project, chat, or Git commit.
+
+Open Settings and expand **Tool connections · MCP**. The Harness tools row shows reachability, granted state and reviewed tool names. A grant is shared by eligible local sessions during its lifetime. Disable the connection for new sessions using the switch. Revoke a live grant at the host to stop existing sessions. Mobile access is excluded. The dashboard uses the imported catalog and checks schema hashes. To review an updated Harness catalog, run `python tools/sync_harness_tools.py --source PATH_TO_HARNESS/tools/dashboard_tool_catalog.json what-new` and then use `sync` after review.
+
+The authenticated `GET /v1/harness/capabilities` route reports the configured run service when present and otherwise the tools service. MCP clients that handle images can receive a granted window screenshot. Text-only tool adapters receive frame metadata and cannot visually verify the screen.

@@ -14,7 +14,7 @@ OFFICIAL = {name: (spec["label"], spec["url"], frozenset(spec["tools"]))
             for name, spec in CONTRACT["official"].items()}
 PLANNED = {name: spec["label"] for name, spec in CONTRACT["planned"].items()}
 # Existing deployment grants stay authoritative. These switches can only narrow them.
-SWITCHES = {"rig_search", "google_workspace", "github_public", "local_agents",
+SWITCHES = {"harness_tools", "rig_search", "google_workspace", "github_public", "local_agents",
             "rig_info", "workspace_read", "workspace_git"}
 
 

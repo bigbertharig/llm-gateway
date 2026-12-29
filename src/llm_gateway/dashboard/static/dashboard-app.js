@@ -241,7 +241,9 @@ async function loadConnections() {
         details.append(label);
         const description = document.createElement("p");
         description.className = "line";
-        description.textContent = row.status === "Needs setup"
+        description.textContent = row.id === "harness_tools"
+          ? "Local Harness service. Window access requires a time-limited grant on this computer. " + row.tools.join(", ")
+          : row.status === "Needs setup"
           ? "On the controller, run official_mcp.py " + (row.id === "github" ? "token github, then " : "") + "inspect " + row.id + ". Review the schemas and approve specific reads before enabling."
           : row.status === "Planned" ? "Reserved for a future desktop adapter. No access."
           : row.status === "Review required" ? "Community candidate. No tools installed."

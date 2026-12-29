@@ -59,7 +59,7 @@ def mode_servers(mode: str) -> frozenset[str]:
     if mode not in MODE_SERVERS:
         raise ValueError("invalid dashboard tool mode")
     return frozenset(name for name in catalog_servers()
-                     if (name in MODE_SERVERS[mode] or name in connections.OFFICIAL)
+                     if (name == "harness_tools" or name in MODE_SERVERS[mode] or name in connections.OFFICIAL)
                      and connections.enabled(name))
 
 
@@ -70,7 +70,7 @@ def surface_servers(mode: str, surface: str = "local") -> frozenset[str]:
         return base
     if surface != "mobile":
         raise ValueError("invalid dashboard surface")
-    return base & remote_tool_servers()
+    return (base & remote_tool_servers()) - {"harness_tools"}
 
 
 def surface_control_servers(surface: str, access: str) -> frozenset[str]:
@@ -92,6 +92,19 @@ def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,
     """Build the same harness MCP server for either dashboard model family."""
     if not connections.enabled(server):
         return None
+    if server == "harness_tools":
+        from ..harness_client import local_connection, tool_status
+        config = local_connection()
+        if not config:
+            return None
+        status = tool_status()
+        approved = [row["name"] + "=" + row["input_schema_sha256"]
+                    for row in catalog_servers()[server]["tools"]
+                    if row["name"] in status["tools"] and tool_enabled(server, row)]
+        if not approved:
+            return None
+        return [str(config[1]), "-I", "-m", "llm_harness.tool_client",
+                "--config", str(config[0]), "--approved", *approved]
     if server in connections.OFFICIAL:
         return [sys.executable, "-I", str(Path(__file__).with_name("official_mcp.py")), "serve", server]
     if server == "local_agents":
@@ -213,6 +226,8 @@ def cloud_config(workspace: Path | None = None, *, cloud_route: str | None = Non
         if command is None:
             continue
         enabled = [row["name"] for row in entry["tools"] if tool_enabled(name, row)]
+        if name == "harness_tools":
+            enabled = [item.split("=", 1)[0] for item in command[command.index("--approved")+1:]]
         servers[name] = {"command": command[0], "args": command[1:],
                          "enabled_tools": enabled,
                          "tool_timeout_sec": 480 if name == "local_agents" else 60 if name == "rig_search" or name in connections.OFFICIAL else 30}
