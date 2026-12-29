@@ -1,6 +1,9 @@
 """The Windows browser uses a private profile and a one-time local session."""
+import asyncio
+import json
 import os
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -61,3 +64,40 @@ def test_browser_authentication(gateway, monkeypatch):
         assert len(calls) == 2
         assert calls[0].headers["authorization"] == "Bearer " + gateway.settings.api_keys[0]
         assert "cookie" not in calls[0].headers
+
+
+def test_settings_wait_for_user_action(gateway, monkeypatch):
+    def unexpected():
+        pytest.fail("Opening local Settings must not contact Tailscale")
+
+    monkeypatch.setattr(gateway, "network", unexpected)
+    app = browser.create_app(gateway, "test-ticket")
+    with TestClient(app, base_url=browser.ORIGIN, client=("127.0.0.1", 12345)) as client:
+        headers = {"Origin": browser.ORIGIN}
+        assert client.get(browser.LOCAL_API).status_code == 401
+        client.post("/session", headers=headers, json={"ticket": "test-ticket"})
+        assert client.get(browser.LOCAL_API).json()["action"] == "login"
+        assert client.post(browser.LOCAL_API, json={"action": "enable"}).status_code == 403
+        assert client.post(browser.LOCAL_API, headers=headers, json={"action": "other"}).status_code == 400
+
+
+def test_login_does_not_publish_and_enable_requires_same_identity(gateway, monkeypatch):
+    status = {"BackendState": "Running", "Self": {"DNSName": "host.example.ts.net.",
+              "TailscaleIPs": ["100.64.0.1"], "UserID": 1}, "User": {"1": {"LoginName": "user@example.invalid"}}}
+    monkeypatch.setattr(browser.shutil, "which", lambda _: "tailscale")
+    monkeypatch.setattr(browser.socket, "gethostbyname", lambda _: "100.64.0.1")
+    monkeypatch.setattr(browser.subprocess, "run", lambda *args, **kwargs:
+                        SimpleNamespace(stdout=json.dumps(status).encode(), stderr=b""))
+    assert asyncio.run(gateway.action("login"))["action"] == "enable"
+    status["User"]["1"]["LoginName"] = "other@example.invalid"
+    assert asyncio.run(gateway.action("enable"))["action"] == "enable"
+    assert not browser.profile.load_profile(gateway.config)["mobile"]["enabled"]
+
+
+def test_existing_serve_configuration_is_preserved(gateway, monkeypatch):
+    gateway.identity = ("host.example.ts.net", "user@example.invalid")
+    original = gateway.config.read_bytes()
+    monkeypatch.setattr(browser.subprocess, "check_output", lambda *args, **kwargs: b'{"TCP":{"443":{}}}')
+    with pytest.raises(RuntimeError, match="already has a web service"):
+        asyncio.run(gateway.enable())
+    assert gateway.config.read_bytes() == original

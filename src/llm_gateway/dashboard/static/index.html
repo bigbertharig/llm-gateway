@@ -174,6 +174,16 @@
     </details>
     <p id="cloud-key-info" class="line" data-local-provider-control>Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
     <div id="cloud-provider-forms" class="cloud-grid">
+      <section id="tailscale-settings" class="cloud-card cloud-card-full" data-local-provider-control hidden>
+        <h2>Tailscale</h2>
+        <p class="line">Optional. Use Tailscale to open this Gateway from another device on your private network.</p>
+        <p id="tailscale-status" class="line" role="status"></p>
+        <div class="cloud-model-toolbar">
+          <button id="tailscale-action" class="act" type="button">Log in to Tailscale</button>
+          <button id="tailscale-refresh" class="act" type="button">Refresh</button>
+          <a id="tailscale-url" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+      </section>
       <section class="cloud-card cloud-card-full">
         <h2>OpenRouter</h2>
         <div id="cloud-openrouter-status" class="line">Loading configuration...</div>

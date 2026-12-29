@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from .windows_acl import create_private_directory, require_private_acl
 HOST = "127.0.0.1:18444"
 ORIGIN = "http://" + HOST
 PAGE = "/dashboard/cloud"
+LOCAL_API = "/dashboard/api/tailscale"
 COOKIE = "gateway_browser"
 BOOTSTRAP = """<!doctype html><meta charset="utf-8"><title>Opening Gateway</title>
 <p id="status">Opening Gateway…</p>
@@ -109,9 +111,11 @@ class Gateway:
         self.config = config
         self.cfg = profile.load_profile(config)
         self.settings = profile.configure(self.cfg)
-        self.core = self.mobile = None
+        self.core = self.mobile = self.login = None
         self.target = f"http://127.0.0.1:{self.cfg['mobile']['port']}"
         self.upstream = f"http://127.0.0.1:{self.cfg['gateway_port']}"
+        self.identity = None
+        self.remote_url = None
 
     async def start_mobile(self):
         from .mobile_dashboard import create_app
@@ -133,15 +137,112 @@ class Gateway:
             if listener:
                 await listener.stop()
 
+    def network(self):
+        if not shutil.which("tailscale"):
+            return {"message": "Install Tailscale for remote access.", "action": "install",
+                    "label": "Install Tailscale"}
+        if self.login and self.login.poll() is None:
+            return {"message": "Complete sign-in in your browser, then choose Refresh."}
+        result = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=8)
+        if b"access is denied" in result.stderr.lower():
+            return {"message": "Windows denied access to Tailscale. Open Gateway from your usual Windows account."}
+        if not result.stdout:
+            return {"message": "Open the Tailscale app and check its connection, then choose Refresh."}
+        status = json.loads(result.stdout)
+        if status["BackendState"] in ("NeedsLogin", "Stopped"):
+            return {"message": "Remote access is off.", "action": "login", "label": "Log in to Tailscale"}
+        if status["BackendState"] == "NeedsMachineAuth":
+            return {"message": "This device needs approval from your Tailscale administrator."}
+        if status["BackendState"] != "Running":
+            return {"message": "Waiting for Tailscale. Choose Refresh after it connects."}
+        me = status["Self"]
+        dns = me["DNSName"].rstrip(".").lower()
+        login = status["User"][str(me["UserID"])]["LoginName"]
+        if not dns.endswith(".ts.net") or not login or not login.isascii() or any(c.isspace() for c in login):
+            raise RuntimeError("Tailscale did not provide a device name and operator login.")
+        if socket.gethostbyname(dns) not in me["TailscaleIPs"]:
+            raise RuntimeError("This device's Tailscale address could not be verified.")
+        self.identity = (dns, login)
+        if self.cfg["mobile"]["enabled"] and self.mobile:
+            mobile = self.cfg["mobile"]
+            if (mobile["tailscale_host"], mobile["tailscale_user"]) != self.identity:
+                return {"message": "The active Tailscale account differs from the approved account."}
+            url = "https://" + dns + "/mobile/"
+            http_check(url, 200)
+            self.remote_url = url
+        if self.remote_url:
+            return {"message": f"Remote access enabled for {login}.", "url": self.remote_url}
+        return {"message": f"Connected as {login}. Allow this account to open Gateway at {dns}?",
+                "action": "enable", "label": "Enable remote access"}
+
+    async def action(self, action):
+        if action == "install" and not shutil.which("tailscale"):
+            webbrowser.open("https://tailscale.com/download/windows")
+            return {"message": "Install Tailscale, then choose Refresh."}
+        approved = self.identity
+        state = await asyncio.to_thread(self.network)
+        if action == "login" and state.get("action") == "login":
+            self.login = subprocess.Popen(["tailscale", "up"], stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          creationflags=subprocess.CREATE_NO_WINDOW)
+            return {"message": "Complete sign-in in your browser, then choose Refresh."}
+        if action == "enable" and state.get("action") == "enable":
+            if approved != self.identity:
+                return state
+            await self.enable()
+            return {"message": f"Remote access enabled for {self.identity[1]}.", "url": self.remote_url}
+        return state
+
+    async def enable(self):
+        dns, login = self.identity
+        serve = json.loads(await asyncio.to_thread(
+            subprocess.check_output, ["tailscale", "serve", "status", "--json"], timeout=10))
+        if serve and (serve.get("Web") or serve.get("AllowFunnel") or "443" in serve.get("TCP", {})):
+            raise RuntimeError("Tailscale already has a web service. Review it before enabling Gateway.")
+        old = self.config.read_text(encoding="utf-8")
+        before, separator, mobile = old.partition("[mobile]")
+        mobile = mobile.replace("enabled = false", "enabled = true")
+        mobile = mobile.replace('tailscale_host = ""', "tailscale_host = " + json.dumps(dns))
+        mobile = mobile.replace('tailscale_user = ""', "tailscale_user = " + json.dumps(login))
+        new = before + separator + mobile
+        published = False
+        try:
+            self.config.write_text(new, encoding="utf-8")
+            updated = profile.load_profile(self.config)
+            settings = updated["mobile"]
+            if not settings["enabled"] or (settings["tailscale_host"], settings["tailscale_user"]) != self.identity:
+                raise RuntimeError("The existing mobile settings differ from this Tailscale account.")
+            profile.configure(updated)
+            await self.start_mobile()
+            await asyncio.to_thread(subprocess.run, ["tailscale", "serve", "--bg", self.target], check=True, timeout=30)
+            published = True
+            url = "https://" + dns + "/mobile/"
+            await asyncio.to_thread(http_check, url, 200)
+            self.cfg = updated
+            self.remote_url = url
+        except Exception:
+            if published:
+                await asyncio.to_thread(subprocess.run, ["tailscale", "serve", "--https=443", "off"], timeout=15)
+            if self.mobile:
+                await self.mobile.stop()
+                self.mobile = None
+            self.config.write_text(old, encoding="utf-8")
+            profile.configure(self.cfg)
+            raise
+
+
 def create_app(gateway, ticket):
     app = lan_dashboard.create_app(upstream_url=gateway.upstream, gateway_key=gateway.settings.api_keys[0],
                                    browser_origin=ORIGIN)
     session = secrets.token_urlsafe(32)
     expires = time.monotonic() + 120
 
+    lock = asyncio.Lock()
+    network_requested = gateway.cfg["mobile"]["enabled"]
+
     @app.middleware("http")
     async def browser(request: Request, call_next):
-        nonlocal ticket
+        nonlocal ticket, network_requested
         headers = lan_dashboard.SECURITY_HEADERS
         if request.headers.get("host") != HOST or request.client.host != "127.0.0.1":
             return Response(status_code=403, headers=headers)
@@ -171,6 +272,24 @@ def create_app(gateway, ticket):
             return response
         if not hmac.compare_digest(request.cookies.get(COOKIE, "").encode(), session.encode()):
             return Response(status_code=401, headers=headers)
+        if path == LOCAL_API and request.method in ("GET", "POST"):
+            async with lock:
+                try:
+                    if request.method == "POST":
+                        body = await request.json()
+                        action = body.get("action") if isinstance(body, dict) else None
+                        if action not in ("login", "enable", "install"):
+                            return Response(status_code=400, headers=headers)
+                        network_requested = True
+                        data = await gateway.action(action)
+                    elif network_requested:
+                        data = await asyncio.to_thread(gateway.network)
+                    else:
+                        data = {"message": "Local access is ready. Remote access is optional.",
+                                "action": "login", "label": "Log in to Tailscale"}
+                    return JSONResponse(data, headers=headers)
+                except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
+                    return JSONResponse({"error": str(exc)}, status_code=409, headers=headers)
         return await call_next(request)
 
     return app
