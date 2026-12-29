@@ -88,6 +88,8 @@ def stop_existing(config):
 class Listener:
     def __init__(self, app, port):
         self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, proxy_headers=False,
+                                                   # Live dashboard event streams otherwise keep shutdown open forever.
+                                                   timeout_graceful_shutdown=4,
                                                    access_log=False, log_config=None))
         self.socket = socket.socket()
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

@@ -101,3 +101,36 @@ def test_existing_serve_configuration_is_preserved(gateway, monkeypatch):
     with pytest.raises(RuntimeError, match="already has a web service"):
         asyncio.run(gateway.enable())
     assert gateway.config.read_bytes() == original
+
+
+def test_listener_shutdown_with_live_dashboard_stream():
+    from fastapi import FastAPI
+    from fastapi.responses import StreamingResponse
+
+    async def exercise():
+        app = FastAPI()
+        closed = asyncio.Event()
+
+        @app.get("/agent/events")
+        async def events():
+            async def stream():
+                try:
+                    yield b"data: ready\n\n"
+                    await asyncio.Event().wait()
+                finally:
+                    closed.set()
+            return StreamingResponse(stream(), media_type="text/event-stream")
+
+        listener = browser.Listener(app, 0)
+        assert 0 < listener.server.config.timeout_graceful_shutdown <= 5
+        port = listener.socket.getsockname()[1]
+        await listener.start()
+        async with httpx.AsyncClient(trust_env=False) as client:
+            async with client.stream("GET", f"http://127.0.0.1:{port}/agent/events") as response:
+                lines = response.aiter_lines()
+                assert await anext(lines) == "data: ready"
+                await asyncio.wait_for(listener.stop(), timeout=7)
+                await asyncio.wait_for(closed.wait(), timeout=1)
+        assert listener.task.done()
+
+    asyncio.run(exercise())
