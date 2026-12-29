@@ -8,6 +8,7 @@
   --mono: ui-monospace, Consolas, monospace;
 }
 :root[data-dashboard-theme="purple"] { --dashboard-hue-shift: 66deg; }
+:root[data-dashboard-theme="green"] { --dashboard-hue-shift: -60deg; }
 * { box-sizing: border-box; }
 body { min-height: 100vh; margin: 0; background-color: var(--bg);
   background-image: linear-gradient(hsl(calc(206.7deg + var(--dashboard-hue-shift)) 61.8% 25.7% / 0.102) 1px, transparent 1px), linear-gradient(90deg, hsl(calc(206.7deg + var(--dashboard-hue-shift)) 61.8% 25.7% / 0.07843) 1px, transparent 1px),

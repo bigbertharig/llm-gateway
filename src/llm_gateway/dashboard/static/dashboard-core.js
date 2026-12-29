@@ -283,7 +283,43 @@ async function loadSubscriptionLimits(provider) {
   }
 }
 
+async function updateTailscale(action) {
+  const card = $("#tailscale-settings");
+  const button = $("#tailscale-action");
+  const refresh = $("#tailscale-refresh");
+  const status = $("#tailscale-status");
+  const link = $("#tailscale-url");
+  if (dashboardSurface !== "local" || !card || button.disabled) return;
+  button.disabled = refresh.disabled = true;
+  if (action === "enable") {
+    button.textContent = "Enabling remote access…";
+    status.textContent = "Starting the remote dashboard and verifying the private HTTPS address…";
+  } else if (action === "login") {
+    status.textContent = "Checking your Tailscale connection…";
+  }
+  try {
+    const state = await api("tailscale", action ? {action} : undefined);
+    card.hidden = false;
+    status.textContent = state.url ? state.message + " Open the link below from another device." : state.message;
+    button.hidden = !state.action;
+    button.textContent = state.label || "";
+    button.onclick = () => updateTailscale(state.action);
+    refresh.onclick = () => updateTailscale();
+    link.hidden = !state.url;
+    link.textContent = state.url ? "Open Laptop Gateway · " + state.url : "";
+    if (state.url) link.href = state.url;
+  } catch (error) {
+    if (error.status === 404) card.hidden = true;
+    else {
+      status.textContent = "Could not update Tailscale. " + error.message;
+      if (action === "enable") button.textContent = "Retry remote access";
+    }
+  } finally {
+    button.disabled = refresh.disabled = false;
+  }
+}
 async function loadCloud() {
+  if (dashboardSurface === "local") await updateTailscale();
   if (dashboardSurface === "remote") {
     const providers = [
       ["chat-account-state", (options) => options.codex_subscription_available],
