@@ -233,21 +233,28 @@ function chatScrollContainer(box) {
 function saveChatScroll() {
   const box = $("#chat-messages");
   if (!displayedChatId || !box.clientHeight) return;
+  chatScrollPositions.set(displayedChatId, captureTranscriptPosition(box));
+}
+function transcriptAtBottom(scroller) {
+  return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 24;
+}
+function captureTranscriptPosition(box) {
   const scroller = chatScrollContainer(box);
   const viewportTop = scroller === box ? box.getBoundingClientRect().top : 0;
-  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 24;
+  const atBottom = transcriptAtBottom(scroller);
   const anchor = atBottom ? null : Array.from(box.querySelectorAll("[data-chat-scroll-key]"))
     .find((message) => message.getBoundingClientRect().bottom > viewportTop);
-  chatScrollPositions.set(displayedChatId, {
+  return {
     atBottom, top: scroller.scrollTop, key: anchor?.dataset.chatScrollKey,
     offset: anchor ? anchor.getBoundingClientRect().top - viewportTop : 0,
-  });
+  };
 }
 function restoreChatScroll(id) {
-  const box = $("#chat-messages");
+  restoreTranscriptPosition($("#chat-messages"), chatScrollPositions.get(id));
+}
+function restoreTranscriptPosition(box, position) {
   if (!box.clientHeight) return;
   const scroller = chatScrollContainer(box);
-  const position = chatScrollPositions.get(id);
   if (!position || position.atBottom) {
     scroller.scrollTop = scroller.scrollHeight;
     return;
@@ -851,6 +858,7 @@ function formatChatToolOutput(event) {
 }
 function chatToolDisclosure(event, line, detail = "") {
   const row = document.createElement("details"); row.className = "chat-tool-disclosure";
+  row.dataset.chatScrollKey = "tool:" + (event.item?.id || event.received_at || line);
   const summary = document.createElement("summary"); summary.textContent = String(line).split("\n")[0].slice(0, 800);
   row.append(summary);
   row.ontoggle = () => {
@@ -871,23 +879,7 @@ function chatCompactionMarker() {
   marker.setAttribute("aria-label", "Conversation context compacted"); return marker;
 }
 function renderChatActivity(target, events, active = false, label = "") {
-  const byId = new Map();
-  for (const [index, event] of (events || []).entries()) {
-    if (event.type === "tool") {
-      byId.set("tool:" + index, {event, index});
-      continue;
-    }
-    const item = event.item || {};
-    if (item.type === "agentMessage" && item.phase === "final_answer") continue;
-    const key = item.id || event.method + ":" + event.received_at;
-    byId.set(key, {event, index});
-  }
-  const items = [...byId.values()].sort((left, right) => {
-    const leftAt = Date.parse(left.event.received_at || "");
-    const rightAt = Date.parse(right.event.received_at || "");
-    return Number.isFinite(leftAt) && Number.isFinite(rightAt) && leftAt !== rightAt
-      ? leftAt - rightAt : left.index - right.index;
-  }).map((row) => row.event), signature = JSON.stringify(items);
+  const items = orderedChatActivity(events), signature = JSON.stringify(items);
   const toolOnly = items.length > 0 && items.every((event) =>
     event.method !== "thread/compacted" && event.item?.type !== "agentMessage");
   if (target.dataset.signature === signature && target.dataset.active === String(active)) return;
@@ -932,6 +924,7 @@ function renderChatActivity(target, events, active = false, label = "") {
     if (item.type === "agentMessage" && item.text) {
       const message = document.createElement("div"); message.className = "chat-message assistant";
       const meta = document.createElement("div"); meta.className = "meta";
+      message.dataset.chatScrollKey = "progress:" + (item.id || event.received_at);
       setChatMeta(meta, "assistant · progress", event.received_at);
       const body = document.createElement("div"); body.className = "chat-body"; renderChatMarkdown(body, item.text);
       message.append(meta, body); target.append(message); continue;
@@ -950,6 +943,25 @@ function renderChatActivity(target, events, active = false, label = "") {
     target.append(review);
   }
   target.open = true;
+}
+function orderedChatActivity(events) {
+  const byId = new Map();
+  for (const [index, event] of (events || []).entries()) {
+    if (event.type === "tool") {
+      byId.set("tool:" + index, {event, index});
+      continue;
+    }
+    const item = event.item || {};
+    if (item.type === "agentMessage" && item.phase === "final_answer") continue;
+    const key = item.id || event.method + ":" + event.received_at;
+    byId.set(key, {event, index});
+  }
+  return [...byId.values()].sort((left, right) => {
+    const leftAt = Date.parse(left.event.received_at || "");
+    const rightAt = Date.parse(right.event.received_at || "");
+    return Number.isFinite(leftAt) && Number.isFinite(rightAt) && leftAt !== rightAt
+      ? leftAt - rightAt : left.index - right.index;
+  }).map((row) => row.event);
 }
 function codexActivityLine(event) {
   if (event.method === "thread/compacted") return "Compacted";
@@ -976,7 +988,7 @@ function renderCodexTurnTimeline(target, turn, events) {
   for (const [index, event] of (events || []).entries()) {
     const item = event.item || {};
     if (item.type === "agentMessage" && item.phase !== "final_answer" && item.text) {
-      records.push({kind: "assistant", at: event.received_at || "", order: 100 + index,
+      records.push({kind: "assistant", at: event.received_at || "", order: 100 + index, key: "progress:" + (item.id || event.received_at),
         label: "assistant · progress", text: item.text});
       continue;
     }
@@ -989,6 +1001,7 @@ function renderCodexTurnTimeline(target, turn, events) {
     if (record.event?.method === "thread/compacted") { target.append(chatCompactionMarker()); continue; }
     if (record.kind === "user" || record.kind === "assistant") {
       const item = document.createElement("div"); item.className = "chat-message " + record.kind;
+      item.dataset.chatScrollKey = record.key || "user:" + record.at;
       const meta = document.createElement("div"); meta.className = "meta";
       setChatMeta(meta, record.label, record.at);
       const body = document.createElement("div"); body.className = "chat-body"; renderChatMarkdown(body, record.text);
@@ -2053,22 +2066,23 @@ function appendSavedMessages(box, c, prior) {
   const historicalTurns = appendOnly ? [] : [...(c.historical_turns || [])];
   const conversationEvents = appendOnly ? [] : [...(c.events || [])];
   const renderHistoricalTurn = (turn) => {
-    const prompt = document.createElement("div"); prompt.className = "chat-message user";
-    const meta = document.createElement("div"); meta.className = "meta";
-    setChatMeta(meta, turn.state + " request", turn.created_at);
-    const body = document.createElement("div"); body.className = "chat-body";
-    renderChatMarkdown(body, turn.prompt || "(request not completed)"); prompt.append(meta, body);
-    if ((turn.attachments || []).length) { const attachments = document.createElement("div");
-      attachments.className = "chat-attachments"; renderChatImages(attachments, turn.attachments); prompt.append(attachments); }
-    box.append(prompt);
-    for (const steer of turn.steers || []) { const guidance = document.createElement("div");
-      guidance.className = "chat-message user"; const guidanceMeta = document.createElement("div");
-      guidanceMeta.className = "meta"; setChatMeta(guidanceMeta, "user · steer", steer.created_at);
-      const guidanceBody = document.createElement("div");
-      guidanceBody.className = "chat-body"; renderChatMarkdown(guidanceBody, "Steered while working:\n" + steer.content);
-      guidance.append(guidanceMeta, guidanceBody); box.append(guidance); }
-    if ((turn.activity || []).length) { const activity = document.createElement("details");
-      activity.className = "chat-activity"; renderChatActivity(activity, turn.activity, false); box.append(activity); }
+    if (turn.steers?.length) {
+      const timeline = document.createElement("div");
+      timeline.className = "chat-turn-timeline";
+      renderCodexTurnTimeline(timeline, turn, orderedChatActivity(turn.activity));
+      box.append(timeline);
+    } else {
+      const prompt = document.createElement("div"); prompt.className = "chat-message user";
+      const meta = document.createElement("div"); meta.className = "meta";
+      setChatMeta(meta, turn.state + " request", turn.created_at);
+      const body = document.createElement("div"); body.className = "chat-body";
+      renderChatMarkdown(body, turn.prompt || "(request not completed)"); prompt.append(meta, body);
+      if ((turn.attachments || []).length) { const attachments = document.createElement("div");
+        attachments.className = "chat-attachments"; renderChatImages(attachments, turn.attachments); prompt.append(attachments); }
+      box.append(prompt);
+      if ((turn.activity || []).length) { const activity = document.createElement("details");
+        activity.className = "chat-activity"; renderChatActivity(activity, turn.activity, false); box.append(activity); }
+    }
     const notice = document.createElement("div"); notice.className = "line bad"; notice.setAttribute("role", "alert");
     notice.textContent = turn.state + ": " + (turn.error || "No final answer was saved. Continue this conversation to resume.");
     box.append(notice);
@@ -2086,12 +2100,35 @@ function appendSavedMessages(box, c, prior) {
       }
     }
   };
-  for (let index = appendOnly ? prior.messages.length : 0; index < c.messages.length; index++) {
+  // A committed turn stores the request and steers consecutively, with
+  // all intermediate activity attached to the answer. Split that activity
+  // at steer timestamps without changing stored messages or model context.
+  const start = appendOnly ? prior.messages.length : 0;
+  const beforeMessage = new Map();
+  for (let end = start; end < c.messages.length; end++) {
+    const answer = c.messages[end];
+    if (answer.role !== "assistant" || !answer.activity?.length) continue;
+    let first = end;
+    while (first > start && c.messages[first - 1].role === "user") first--;
+    if (end - first < 2) continue;
+    const activity = orderedChatActivity([...(answer.reused_activity || []), ...answer.activity]);
+    let next = first + 1;
+    for (const event of activity) {
+      const at = Date.parse(event.received_at);
+      while (next < end && at > Date.parse(c.messages[next].created_at)) next++;
+      const slot = Number.isFinite(at) ? next : end;
+      if (!beforeMessage.has(slot)) beforeMessage.set(slot, []);
+      beforeMessage.get(slot).push(event);
+    }
+    if (!beforeMessage.has(end)) beforeMessage.set(end, []);
+  }
+  for (let index = start; index < c.messages.length; index++) {
     const m = c.messages[index];
     flushTranscriptHistory(m.created_at);
     const item = document.createElement("div");
     item.className = "chat-message " + m.role;
-    item.dataset.chatScrollKey = String(m.id ?? `${m.created_at || ""}/${index}`);
+    item.dataset.chatScrollKey = m.role === "user" && m.created_at
+      ? "user:" + m.created_at : String(m.id ?? `${m.created_at || ""}/${index}`);
     const meta = document.createElement("div");
     meta.className = "meta";
     setChatMeta(meta, m.role + " · " + m.model, m.created_at,
@@ -2118,8 +2155,8 @@ function appendSavedMessages(box, c, prior) {
       const attachments = document.createElement("div"); attachments.className = "chat-attachments";
       renderChatImages(attachments, m.attachments); item.append(attachments);
     }
-    const savedTools = [...(m.reused_activity || []), ...(m.activity || [])];
-    if (m.role === "assistant" && savedTools.length) {
+    const savedTools = beforeMessage.get(index) ?? [...(m.reused_activity || []), ...(m.activity || [])];
+    if (savedTools.length) {
       const activity = document.createElement("details"); activity.className = "chat-activity";
       renderChatActivity(activity, savedTools, false, m.reused_activity?.length ? "Tool history" : "");
       box.append(activity, item);
@@ -2255,16 +2292,18 @@ function showChatSnapshot(c, preserveSelection = false) {
       addFailedTurnActions(notice, c.last_turn.prompt, c.id, c.last_turn.attachments || []);
     else if (c.provider === "codex" && c.last_turn.state === "interrupted")
       addCodexRecoveryActions(notice, c.id);
-    const liveCodexTurn = c.provider === "codex" && c.last_turn.state === "running";
-    if (liveCodexTurn) {
-      const timeline = document.createElement("div"); timeline.id = "chat-running-timeline";
+    const showTimeline = ["codex", "claude_code"].includes(c.provider) &&
+      (c.last_turn.state === "running" || c.last_turn.steers?.length);
+    if (showTimeline) {
+      const timeline = document.createElement("div");
+      if (c.last_turn.state === "running") timeline.id = "chat-running-timeline";
       timeline.className = "chat-turn-timeline"; timeline.setAttribute("role", "log");
-      timeline.setAttribute("aria-label", "Active Codex turn timeline");
+      timeline.setAttribute("aria-label", "Active turn timeline");
       renderCodexTurnTimeline(timeline, c.last_turn,
         mergeCodexActivity(c.id, c.last_turn, c.last_turn.activity || []));
       box.append(timeline, notice);
     } else box.append(...turnItems, notice);
-    if (!liveCodexTurn && (c.last_turn.activity || []).length) {
+    if (!showTimeline && (c.last_turn.activity || []).length) {
       const activity = document.createElement("details"); activity.className = "chat-activity";
       renderChatActivity(activity, c.last_turn.activity, c.last_turn.state === "running"); box.append(activity);
     }
@@ -2710,8 +2749,10 @@ $("#chat-form").onsubmit = async (event) => {
     const pending = document.createElement("div");
     pending.className = "chat-message user";
     pending.textContent = prompt;
+    const transcript = $("#chat-messages");
+    const position = captureTranscriptPosition(transcript);
     $("#chat-live").before(pending);
-    scrollChatToEnd();
+    restoreTranscriptPosition(transcript, position);
     try {
       const delivered = await deliverCodexAtNextBoundary(id,
         {model, message: prompt, images: [], transfers: [], compact_response: true}, true);
@@ -2807,16 +2848,18 @@ $("#chat-form").onsubmit = async (event) => {
       if (chatId === sendingId) transcript.insertBefore(streamingAnswer, $("#chat-live"));
       let answer = "", events = [];
       out = await streamChatTurn(sendingId, turnBody, (delta) => {
+        const follow = transcriptAtBottom(chatScrollContainer(transcript));
         answer += delta; content.textContent = answer;
-        if (chatId === sendingId) scrollChatToEnd();
+        if (follow && chatId === sendingId) scrollChatToEnd();
       }, (event) => {
+        const follow = transcriptAtBottom(chatScrollContainer(transcript));
         events.push(event); renderChatActivity(toolActivity, events, true);
         content.textContent = answer || "Working through tools…";
         if (chatId === sendingId && currentChatSnapshot) {
           $("#chat-status").textContent = chatContextStatus(currentChatSnapshot, null, true);
           refreshLocalContextMeter(sendingId, true);
         }
-        if (chatId === sendingId) scrollChatToEnd();
+        if (follow && chatId === sendingId) scrollChatToEnd();
       });
     } else {
       const delivered = await deliverCodexAtNextBoundary(sendingId, turnBody, false);
@@ -2988,8 +3031,7 @@ async function updateCodexAgent(id) {
     $("#chat-send").title = chatBusy ? "Steer active turn" : "Send message";
     $("#chat-send").setAttribute("aria-label", $("#chat-send").title);
     const transcript = $("#chat-messages");
-    const scroller = chatScrollContainer(transcript);
-    const follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
+    const position = captureTranscriptPosition(transcript);
     const activity = state.turn?.state === "running"
       ? mergeCodexActivity(id, snapshotTurn ?? state.turn, [...(currentChatSnapshot?.last_turn?.activity || []), ...(state.events || [])])
       : [];
@@ -3005,7 +3047,7 @@ async function updateCodexAgent(id) {
     if (busyChats.has(id) && last && last.item && chatId === id)
       $("#chat-progress").textContent = "Codex: " + last.item.type + (last.item.command ? " — " + last.item.command : "");
     syncChatLive();
-    if (follow) scrollChatToEnd();
+    restoreTranscriptPosition(transcript, position);
   } catch (e) { /* A turn request reports failures. */ }
 }
 function updateClaudeProgress(turn) {
@@ -3980,7 +4022,7 @@ const sidePending = new Map(), sideScroll = new Map();
 let sideRequest = null, sideRefreshAt = 0, sideVisibleToolRows = 80;
 function selectSideChat(id) {
   if (sideId !== id) {
-    if (sideId) sideScroll.set(sideId, $("#side-messages").scrollTop);
+    if (sideId) sideScroll.set(sideId, captureTranscriptPosition($("#side-messages")));
     if (!id) $("#side-messages").replaceChildren();
     sideId = id;
     sideSnapshot = null;
@@ -4020,7 +4062,7 @@ function mountSideChat() {
 function renderSideChat(c, state = null) {
   if (c.id !== sideId || c.mode !== "coding") return;
   const box = $("#side-messages"), prior = sideSnapshot;
-  const follow = !prior || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const position = prior ? captureTranscriptPosition(box) : sideScroll.get(c.id);
   const running = c.last_turn?.state === "running";
   const pending = sidePending.get(c.id);
   const title = $("#side-chat-title");
@@ -4070,8 +4112,7 @@ function renderSideChat(c, state = null) {
   $("#side-attach").hidden = !readsImages(c.model);
   sideSnapshot = c;
   renderSideAttachments();
-  if (!prior && sideScroll.has(c.id)) box.scrollTop = sideScroll.get(c.id);
-  else if (follow || pending) box.scrollTop = box.scrollHeight;
+  restoreTranscriptPosition(box, pending && !running ? null : position);
 }
 async function refreshSideChat(opening = false) {
   const id = sideId;

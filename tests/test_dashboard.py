@@ -391,6 +391,34 @@ assert.doesNotMatch($("#models").innerHTML, /Gateway CPU|MiniCPM|Install/);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_saved_steers_stay_between_progress_updates():
+    from pathlib import Path
+    import subprocess
+
+    static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
+    source = (static / "dashboard-chat.js").read_text(encoding="utf-8")
+    renderer = source[source.index("function renderChatActivity("):source.index("function codexActivityLine(")]
+    renderer += source[source.index("function appendSavedMessages("):source.index("function earlierMessagesButton(")]
+    script = """
+const assert = require("node:assert/strict");
+const make = () => ({dataset: {}, kids: [], append(...kids) {this.kids.push(...kids);}, replaceChildren() {}});
+const document = {createElement: make}, setChatMeta = () => {};
+const renderChatMarkdown = (node, value) => {node.text = value;};
+const at = i => "2026-12-28T12:00:0" + i + "Z";
+const activity = [5, 1, 3].map(i => ({received_at: at(i), item: {type:"agentMessage", id:"p"+i, text:"p"+i}}));
+const messages = [0, 2, 4].map(i => ({role:"user", content:"u"+i, created_at:at(i)}));
+messages.push({role:"assistant", content:"done", created_at:at(6), activity});
+""" + renderer + """
+for (const prior of [null, {messages:[]}]) {
+  const box = make();
+  appendSavedMessages(box, {messages}, prior);
+  const text = n => n.text ? [n.text] : n.kids.flatMap(text);
+  assert.deepEqual(text(box), ["u0","p1","u2","p3","u4","p5","done"]);
+}
+"""
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_active_codex_timeline_displays_attached_image():
     from pathlib import Path
     import subprocess
@@ -400,7 +428,7 @@ def test_active_codex_timeline_displays_attached_image():
     renderer = source[source.index("function renderCodexTurnTimeline"):source.index("function syncChatLive")]
     script = """
 const assert = require("node:assert/strict");
-const make = () => ({kids: [], append(...kids) {this.kids.push(...kids);}, replaceChildren() {this.kids = [];}});
+const make = () => ({dataset: {}, kids: [], append(...kids) {this.kids.push(...kids);}, replaceChildren() {this.kids = [];}});
 const document = {createElement: make};
 const renderChatMarkdown = (node, value) => { node.textContent = value; };
 const renderChatImages = (node, attachments) => { node.attachments = attachments; };
