@@ -3132,7 +3132,21 @@ window.addEventListener("online", () => recoverChat(true));
 window.addEventListener("pageshow", (event) => { if (event.persisted) recoverChat(true); });
 
 let codingChatId = "";
-let codingFile = null;
+let codingFile = null, pendingCodingFiles = null;
+window.addEventListener("pagehide", () => {
+  // Remember only tab references in this browser tab. Never serialize buffers or terminal data.
+  const layout = pendingCodingFiles || {
+    root: codingExplorerRoot, editor: codingFile?.key, right: rightFile?.key,
+    files: codingDocumentOrder.filter(key => key.startsWith("file:")).map(key => ({
+      path: codingDocuments.get(key).path, right: !!codingDocuments.get(key).right
+    }))
+  };
+  try {
+    sessionStorage.setItem("dash-coding-selection", JSON.stringify({
+      ...layout, main: selectedChats.get("coding"), side: sideId
+    }));
+  } catch (_) {}
+});
 let codingExpanded = new Set();
 let codingDocuments = new Map();
 let codingDocumentOrder = [];
@@ -3151,6 +3165,8 @@ function codingHasDirtyDocuments() {
   return [...codingDocuments.values()].some(codingDocumentDirty);
 }
 function resetCodingDocuments() {
+  pendingCodingFiles = null;
+  for (const doc of codingDocuments.values()) doc.dispose?.();
   codingDocuments = new Map(); codingDocumentOrder = []; codingFile = null;
   showRightFile(null);
   renderCodingDocumentTabs();
@@ -3304,7 +3320,7 @@ function renderCodingDocumentTabs() {
     tab.className = "coding-editor-tab " + doc.kind + (codingDocumentDirty(doc) ? " dirty" : "");
     const right = splitLayout.matches && doc.right;
     doc.key = key;
-    enablePaneDrag(tab, key, !right);
+    if (doc.kind !== "terminal") enablePaneDrag(tab, key, !right);
     tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(right ? rightFile === doc : (!splitLayout.matches || !sideId) && doc === codingFile));
     tab.title = doc.path;
     const label = document.createElement("button"); label.type = "button"; label.className = "coding-editor-tab-label";
@@ -3317,6 +3333,7 @@ function renderCodingDocumentTabs() {
   }
 }
 function showCodingEmptyState(message = "Open a file, show the workspace diff, or drag a chat tab here.") {
+  $("#coding-terminal").hidden = true;
   codingFile = null; renderCodingDocumentTabs();
   $("#coding-window-title").textContent = "Coding workspace";
   $("#coding-file-path").textContent = "";
@@ -3338,7 +3355,11 @@ function activateCodingDocument(doc) {
   $("#coding-file-path").textContent = (doc.linked ? explorerAbsolutePath(doc.workspace, doc.path) + " (read only)" : doc.path) + (doc.truncated ? " · preview truncated" : "");
   $("#coding-file-content").hidden = true; $("#coding-editor").hidden = true;
   $("#coding-image-preview").hidden = true;
-  if (doc.kind === "image") {
+  $("#coding-terminal").hidden = doc.kind !== "terminal";
+  if (doc.kind === "terminal") {
+    $("#coding-edit").hidden = $("#coding-save").hidden = $("#coding-discard").hidden = true;
+    doc.focus();
+  } else if (doc.kind === "image") {
     const image = $("#coding-image"); image.alt = doc.path;
     image.src = dashboardApiUrl(explorerPath("image", doc.workspace, {path: doc.path}));
     image.onerror = () => chatLinkDialog(explorerAbsolutePath(doc.workspace, doc.path), "Could not display this image.");
@@ -3362,6 +3383,7 @@ function closeCodingDocument(key) {
   if (doc && codingDocumentDirty(doc) && !confirm("Discard unsaved edits to " + doc.path + "?")) return;
   if (doc === rightFile) showRightFile(null);
   const index = codingDocumentOrder.indexOf(key);
+  doc?.dispose?.();
   codingDocuments.delete(key); codingDocumentOrder = codingDocumentOrder.filter((item) => item !== key);
   if (doc === codingFile) {
     const left = codingDocumentOrder.filter((item) => !codingDocuments.get(item).right);
@@ -3370,13 +3392,105 @@ function closeCodingDocument(key) {
     else showCodingEmptyState();
   } else renderCodingDocumentTabs();
 }
+async function readCodingTab(workspace, path) {
+  if (codingImagePattern.test(path)) return {path, kind: "image", truncated: false};
+  return {...await api(explorerPath("file", workspace, {path})), kind: "text"};
+}
+// Desktop-only assets are served by the signed-in loopback browser launcher.
+let terminalLibrary;
+function loadTerminalLibrary() {
+  const load = (name) => new Promise((resolve, reject) => {
+    const css = name.endsWith(".css");
+    const el = document.createElement(css ? "link" : "script");
+    if (css) el.rel = "stylesheet";
+    el[css ? "href" : "src"] = "/dashboard/terminal/" + name;
+    el.onload = resolve;
+    el.onerror = () => reject(new Error("Reopen the updated Windows Gateway from its desktop shortcut."));
+    document.head.append(el);
+  });
+  return terminalLibrary ??= Promise.all([load("xterm.css"), load("xterm.js"), load("addon-fit.js")])
+    .catch(error => { terminalLibrary = null; throw error; });
+}
+const terminalButton = $("#coding-open-terminal");
+terminalButton.hidden = dashboardSurface !== "local" || location.origin !== "http://127.0.0.1:18444";
+terminalButton.onclick = async () => {
+  const existing = codingDocuments.get("terminal");
+  if (existing) return activateCodingDocument(existing);
+  terminalButton.disabled = true;
+  try {
+    await loadExplorerRoots(false);
+    if (!codingExplorerRoot) throw new Error("Choose a local workspace first.");
+    await loadTerminalLibrary();
+    if (tab !== "coding") return;
+    const root = codingExplorerRoot, host = $("#coding-terminal");
+    const term = new Terminal({fontSize: 13, cursorBlink: true, scrollback: 5000,
+      theme: {background: "#101216", foreground: "#e4e8ee"}});
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    const socket = new WebSocket("ws://" + location.host + "/dashboard/terminal");
+    const send = data => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+    };
+    const observer = new ResizeObserver(() => { if (host.clientWidth && host.clientHeight) fit.fit(); });
+    const doc = {kind: "terminal", path: "PowerShell in " + root, label: "PowerShell",
+      focus() { fit.fit(); term.focus(); },
+      dispose() {
+        socket.onclose = socket.onmessage = null;
+        observer.disconnect(); socket.close(); term.dispose(); host.replaceChildren(); host.hidden = true;
+      }};
+    host.hidden = false;
+    term.open(host);
+    observer.observe(host);
+    socket.onopen = () => send({root, cols: term.cols, rows: term.rows});
+    socket.onmessage = event => term.write(event.data);
+    socket.onclose = event => {
+      term.options.disableStdin = true;
+      term.writeln(event.code === 1000 ? "\r\n[Shell exited]" : "\r\n[Disconnected. Close this tab and reopen Terminal.]");
+    };
+    term.onResize(({cols, rows}) => send({cols, rows}));
+    term.onData(input => {
+      for (let i = 0; i < input.length; i += 16384) send({input: input.slice(i, i + 16384)});
+    });
+    codingDocuments.set("terminal", doc); codingDocumentOrder.push("terminal");
+    activateCodingDocument(doc);
+  } catch (error) { toast(error.message, "bad"); }
+  finally { terminalButton.disabled = false; }
+};
+
+let restoringFiles = false;
+async function restoreCodingFiles(root) {
+  const state = pendingCodingFiles;
+  if (!state || restoringFiles) return;
+  if (state.root !== root) { pendingCodingFiles = null; return; }
+  restoringFiles = true;
+  const originalSide = sideId, originalChat = chatId;
+  try {
+    const loaded = [];
+    for (const item of state.files) {
+      if (!item || typeof item.path !== "string") continue;
+      try {
+        const file = await readCodingTab(root, item.path);
+        loaded.push({...file, workspace: root, right: splitLayout.matches && item.right, key: "file:" + item.path});
+      } catch (_) { /* A missing or inaccessible file should not block its neighbors. */ }
+      if (state !== pendingCodingFiles || tab !== "coding" || root !== codingExplorerRoot) return;
+    }
+    pendingCodingFiles = null;
+    for (const doc of loaded) {
+      if (codingDocuments.has(doc.key)) continue;
+      codingDocuments.set(doc.key, doc);
+      codingDocumentOrder.push(doc.key);
+    }
+    const editor = codingDocuments.get(state.editor), right = codingDocuments.get(state.right);
+    if (!codingFile && !sideId && !originalSide && editor && !editor.right) activateCodingDocument(editor);
+    if (!rightFile && right?.right && chatId === originalChat) showRightFile(right);
+    renderCodingDocumentTabs();
+  } finally { restoringFiles = false; }
+}
 async function loadCodingFile(path) {
   const workspace = codingExplorerRoot, key = "file:" + path;
   if (!workspace || tab !== "coding") return;
   if (codingDocuments.has(key)) { activateCodingDocument(codingDocuments.get(key)); return; }
-  let file;
-  if (codingImagePattern.test(path)) file = {path, kind: "image", truncated: false};
-  else file = {...await api(explorerPath("file", workspace, {path})), kind: "text"};
+  const file = await readCodingTab(workspace, path);
   if (codingExplorerRoot !== workspace || tab !== "coding") return;
   if (!codingDocuments.has(key)) {
     codingDocuments.set(key, {...file, workspace}); codingDocumentOrder.push(key);
@@ -3541,6 +3655,10 @@ function selectExplorerRoot(root) {
     toast("Save or discard edits before changing workspaces.", "bad");
     return false;
   }
+  if (codingDocuments.has("terminal") && !confirm("Close the active terminal and switch workspaces?")) {
+    picker.value = codingExplorerRoot;
+    return false;
+  }
   codingExplorerRoot = root;
   picker.value = root;
   try { localStorage.setItem("dash-explorer-workspace", root); } catch (_) {}
@@ -3607,6 +3725,7 @@ async function loadCodingWorkspace(force = false) {
     await loadExplorerRoots(force);
     if (tab !== "coding") return;
     const root = codingExplorerRoot;
+    if (root) void restoreCodingFiles(root);
     codingChatId = chatId;
     $("#coding-root").textContent = root || "No workspace registered on this Gateway.";
     $("#coding-status-workspace").textContent = root || "No workspace selected";
@@ -3840,7 +3959,13 @@ const leftChats = new Set();
 try {
   const saved = JSON.parse(localStorage.getItem("dash-coding-panes") || "{}");
   for (const id of saved.left || []) if (openChatTabs.includes(id)) leftChats.add(id);
-  // Restore tab placement, but load a conversation only after explicit selection.
+  const state = JSON.parse(sessionStorage.getItem("dash-coding-selection") || "{}");
+  if (openChatTabs.includes(state.main)) selectedChats.set("coding", state.main);
+  if (leftChats.has(state.side)) sideId = state.side;
+  if (Array.isArray(state.files) && state.root) {
+    pendingCodingFiles = state;
+    codingExplorerRoot = state.root;
+  }
 } catch (error) { /* Ignore invalid or disabled storage. */ }
 function savePaneLayout() {
   try { localStorage.setItem("dash-coding-panes", JSON.stringify({left: [...leftChats], active: sideId})); }

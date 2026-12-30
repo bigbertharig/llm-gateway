@@ -424,6 +424,7 @@
         <button type="button" data-coding-activity="workspace" aria-label="Explorer" title="Explorer" aria-pressed="true">▱</button>
         <button type="button" data-coding-activity="search" aria-label="Search" title="Search" aria-pressed="false">⌕</button>
         <button type="button" data-coding-activity="diff" aria-label="Source control" title="Source control / diff" aria-pressed="false">⑂</button>
+        <button type="button" id="coding-open-terminal" aria-label="Open terminal" title="Open PowerShell terminal" hidden>&gt;_</button>
         <button type="button" data-coding-activity="models" aria-label="Models and conversations" title="Models and conversations" aria-pressed="false">◫</button>
         <span class="coding-activitybar-spacer"></span>
       </div>
@@ -467,6 +468,7 @@
           <button class="act" id="coding-save" type="button" hidden>Save changes</button>
           <button class="act" id="coding-discard" type="button" hidden>Discard</button></div></div>
         <div id="coding-file-content" class="coding-preview">Open a file, show the workspace diff, or drag a chat tab here.</div>
+        <div id="coding-terminal" hidden></div>
         <textarea id="coding-editor" class="coding-preview" aria-label="Edit workspace file" wrap="soft" hidden></textarea>
         <div id="coding-image-preview" class="coding-image-preview" hidden><img id="coding-image" alt=""></div>
       </section>

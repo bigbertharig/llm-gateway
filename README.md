@@ -79,6 +79,27 @@ cloud workflows available; stale metadata cannot authorize a local model operati
 `X-Request-ID` on Manager mutations preserves the operator's request identity. Gateway does
 not retry uncertain writes or take over controller ownership when a connection fails.
 
+## Coding tabs and PowerShell
+
+Coding remembers your selected conversations, file tabs, pane placement and Explorer
+or Models sidebar when you switch views or refresh in the same browser tab. Files
+reopen from disk. Save edits before refreshing. Temporary previews, diffs and
+terminal output are not restored.
+
+On Windows, open Gateway from the desktop shortcut, select a registered workspace
+in Coding and choose **>_** in the activity bar. PowerShell starts in that folder
+with your Windows account's permissions. You can switch files and dashboard views
+while it runs. Select **>_** again to return. Closing the terminal, switching
+workspaces, refreshing the page or losing the connection ends the shell.
+Use a separate process for jobs that need to survive a disconnect. After updating
+an existing install, install the updated Python dependencies and restart the desktop
+Gateway once.
+
+The terminal uses the local desktop browser session. LAN and remote dashboards
+do not expose it. A workspace sets the starting directory and does not restrict
+what commands can access. For advanced setups, use a dedicated low-privilege OS
+account and authenticated, encrypted dashboard access.
+
 ## Documentation
 
 - [Getting started and deployment choices](docs/GETTING_STARTED.md)

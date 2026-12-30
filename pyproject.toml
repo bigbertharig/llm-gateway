@@ -14,6 +14,7 @@ dependencies = [
   "pypdfium2>=5.15.2,<6",
   "httpx>=0.28,<1",
   "zeroconf>=0.140,<1",
+  "pywinpty>=3.0,<4; sys_platform == 'win32'",
   "pywin32>=308,<400; sys_platform == 'win32'",
   "uvicorn[standard]>=0.54,<1",
 ]

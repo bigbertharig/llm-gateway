@@ -769,7 +769,7 @@ def test_explorer_retries_after_gateway_restart_and_caches_success():
 const assert = require("node:assert/strict");
 const chatId = "a", tab = "coding", currentChatSnapshot = {model:"Codex"};
 let codingChatId = "", codingTreeRoot = "", codingExplorerRoot = "workspace";
-const hasDashboardPermission = () => true, loadExplorerRoots = async () => {};
+const hasDashboardPermission = () => true, loadExplorerRoots = async () => {}, restoreCodingFiles = async () => {};
 const tree = {}, $ = selector => selector === "#coding-tree" ? tree : {};
 let attempts = 0;
 async function loadCodingTree() {
