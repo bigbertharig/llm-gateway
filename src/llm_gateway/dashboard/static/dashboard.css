@@ -263,13 +263,8 @@ textarea { width: 100%; min-height: 80px; }
 .chat-messages { flex: 1; min-height: 260px; max-height: 60vh; overflow: auto; padding: 8px 0; }
 .chat-message { max-width: 100%; margin: 8px 0 14px; padding: 4px 2px; border: 0; border-radius: 0;
   background: transparent; overflow-wrap: anywhere; }
-/* Skip rewrapping older offscreen messages while the panes change width.
-   Keep the latest messages measured for follow-to-bottom scrolling. */
-@media (width > 900px) {
-  #coding-layout .chat-messages .chat-message:not(:nth-last-child(-n+4)) {
-    content-visibility: auto; contain-intrinsic-block-size: auto 120px;
-  }
-}
+/* Transcript scroll restoration needs real heights on the first layout.
+   Rebuilt offscreen rows lose the browser's cached intrinsic size. */
 .chat-message.assistant { max-width: 100%; margin-left: 0; color: #fff; }
 .chat-message.user { max-width: min(82%, 900px); margin-left: auto; padding-right: 10px; border-right: 2px solid var(--cool);
   text-align: right; }
