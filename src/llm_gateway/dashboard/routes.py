@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import html
 import hashlib
+from functools import lru_cache
 import json
 import os
 import shlex
@@ -23,7 +24,7 @@ from . import sources
 from .chat import MAX_MESSAGE
 
 from .transfers import REMOTE_DOCUMENTS
-from .fleet import FleetInventory
+from .fleet import FleetInventory, lightweight_mode
 from .orchestration_install import OrchestrationInstall
 
 STATIC = Path(__file__).parent / "static"
@@ -35,8 +36,17 @@ VALID_VIEWS = frozenset({"rig", "models", "benchmarks", "upload", "cloud", "chat
 
 
 def _asset_version() -> str:
-    digest = hashlib.sha256()
+    signature = []
     for name in sorted(DASHBOARD_ASSETS):
+        stat = (STATIC / name).stat()
+        signature.append((name, stat.st_mtime_ns, stat.st_size))
+    return _hash_assets(tuple(signature))
+
+
+@lru_cache(maxsize=1)
+def _hash_assets(signature) -> str:
+    digest = hashlib.sha256()
+    for name, _, _ in signature:
         digest.update(name.encode())
         digest.update((STATIC / name).read_bytes())
     return digest.hexdigest()[:16]
@@ -50,7 +60,7 @@ def dashboard_html(*, asset_base: str = "/dashboard/assets",
                    permissions: set[str] | frozenset[str] = frozenset()) -> str:
     """Render the shared dashboard shell behind an authenticated operator ingress."""
     attrs = {"message-limit": str(MAX_MESSAGE), "runtime-enabled": str(runtime_enabled).lower(), "surface": surface,
-             "api-base": api_base, "page-base": page_base,
+             "api-base": api_base, "page-base": page_base, "lightweight": str(lightweight_mode()).lower(),
              "permissions": ",".join(sorted(permissions))}
     if surface == "remote":
         attrs["remote-documents"] = ",".join(sorted(REMOTE_DOCUMENTS))
@@ -130,12 +140,85 @@ def router(manager: Manager, fleet: FleetInventory,
     managed = installer.root.parent / "benchmarking" / "model_library_export.json"
     can_install = not library_path and manager is None
     install_lock = asyncio.Lock()
-    if library_path or (can_install and managed.is_file()):
+
+    async def catalog():
+        nonlocal evidence
+        if evidence is not None or not (library_path or (can_install and managed.is_file())):
+            return evidence
+        async with install_lock:
+            if evidence is None and (library_path or managed.is_file()):
+                evidence = await asyncio.to_thread(read_evidence)
+        return evidence
+
+    def read_evidence():
         try:
-            evidence = display_summary(Path(library_path) if library_path else managed)
+            return display_summary(Path(library_path) if library_path else managed)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            evidence = {"error": "Cannot read the configured Benchmarking export. Check GATEWAY_MODEL_LIBRARY and its version and hash."}
+            return {"error": "Cannot read the configured Benchmarking export. Check GATEWAY_MODEL_LIBRARY and its version and hash."}
+
+    def benchmark_component():
+        from ..model_library import EXPORT_SHA256
+        if not can_install or managed.is_symlink() or managed.parent.is_symlink():
+            return dict(state="external", installed="", available="", actions=[],
+                        message="The catalog comes from a configured library or controller.")
+        if not managed.is_file():
+            return dict(state="available", installed="", available=EXPORT_SHA256, actions=["install"],
+                        message="Download published model scores and speed measurements (1.3 MB).")
+        try:
+            with managed.open("rb") as stream:
+                installed = hashlib.file_digest(stream, "sha256").hexdigest()
+        except OSError:
+            return dict(state="unavailable", installed="", available=EXPORT_SHA256, actions=[],
+                        message="Cannot read the catalog. Check file permissions and refresh.")
+        current = installed == EXPORT_SHA256
+        return dict(state="ready" if current else "outdated", installed=installed, available=EXPORT_SHA256,
+                    actions=["repair", "remove"] if current else ["update", "repair", "remove"],
+                    message="Catalog versions use the file checksum. No model weights are included.")
+
+    async def change_catalog(action, *, from_settings=False):
+        nonlocal evidence
+        async with install_lock:
+            if not can_install or managed.is_symlink() or managed.parent.is_symlink():
+                raise HTTPException(403)
+            if from_settings and action not in (await asyncio.to_thread(benchmark_component))["actions"]:
+                raise HTTPException(409)
+            if action == "remove":
+                managed.unlink(missing_ok=True)
+                evidence = None
+                return
+            if action == "install" and managed.is_file():
+                evidence = await asyncio.to_thread(read_evidence)
+                if "error" not in evidence:
+                    return
+            try:
+                evidence = await asyncio.to_thread(install_export, managed)
+            except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise ManagerError(502, "Could not download and verify the benchmark catalog. Check connectivity and retry.") from exc
     r = APIRouter(prefix="/dashboard")
+
+    @r.api_route("/api/components", methods=["GET", "POST"])
+    async def components(request: Request):
+        if getattr(request.state, "surface", "local") != "local":
+            raise HTTPException(403)
+        if request.method == "POST":
+            if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                raise HTTPException(415)
+            body = await _body(request)
+            if set(body) != {"id", "action"} or body["action"] not in ("install", "repair", "update", "remove"):
+                raise HTTPException(400)
+            try:
+                if body["id"] == "orchestration":
+                    await installer.manage(body["action"])
+                elif body["id"] == "benchmarking":
+                    await change_catalog(body["action"], from_settings=True)
+                else:
+                    raise HTTPException(400)
+            except (ValueError, RuntimeError, OSError) as exc:
+                raise ManagerError(409, "Could not apply this change. Refresh component status and retry.") from exc
+        reporter = await asyncio.to_thread(installer.component)
+        benchmark = await asyncio.to_thread(benchmark_component)
+        return JSONResponse({"orchestration": reporter, "benchmarking": benchmark},
+                            headers={"Cache-Control": "no-store"})
 
     @r.api_route("/api/connections", methods=["GET", "POST"])
     async def manage_connections(request: Request):
@@ -293,14 +376,14 @@ def router(manager: Manager, fleet: FleetInventory,
     @r.get("/api/models")
     async def models():
         try:
-            return _model_catalog(manager, evidence)
+            return _model_catalog(manager, await catalog())
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
 
     @r.get("/api/benchmarks")
     async def benchmarks():
         try:
-            summary = sources.benchmark_evidence_summary(_model_catalog(manager, evidence))
+            summary = sources.benchmark_evidence_summary(_model_catalog(manager, await catalog()))
             summary["can_install"] = can_install and (evidence is None or "error" in evidence)
             return summary
         except (OSError, ValueError) as exc:
@@ -308,19 +391,13 @@ def router(manager: Manager, fleet: FleetInventory,
 
     @r.post("/api/benchmarks/install")
     async def install_benchmarks(request: Request):
-        nonlocal evidence
         if getattr(request.state, "surface", "local") != "local" or not can_install:
             raise HTTPException(403, "This catalog is managed separately.")
         if request.headers.get("content-type", "").split(";")[0] != "application/json":
             raise HTTPException(415, "Expected JSON")
         if await _body(request) != {}:
             raise HTTPException(400, "Unexpected install options")
-        async with install_lock:
-            if evidence is None or "error" in evidence:
-                try:
-                    evidence = await asyncio.to_thread(install_export, managed)
-                except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                    raise ManagerError(502, "Could not download and verify the benchmark catalog. Check connectivity and retry.") from exc
+        await change_catalog("install")
         return await benchmarks()
 
     return r

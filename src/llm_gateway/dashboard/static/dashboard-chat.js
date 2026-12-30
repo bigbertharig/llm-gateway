@@ -158,15 +158,15 @@ function watchCodexEvents(id) {
   const source = new EventSource(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/agent/events"));
   codexEventSource = source; codexEventChat = id;
   source.onmessage = () => {
-    if (chatId === id && isCodexChoice(chatBoundModel)) refreshCodexApprovals(id);
+    if (!document.hidden && chatId === id && isCodexChoice(chatBoundModel)) refreshCodexApprovals(id);
   };
-  source.onerror = () => { /* EventSource reconnects; the recovery poll remains active. */ };
+  source.onerror = () => { if (codexEventSource === source) nextRecovery = 0; };
 }
 async function refreshLocalContextMeter(id, pending = false) {
   if (localContextRefreshInFlight || !id || chatId !== id || isCodexChoice(chatBoundModel)) return;
   localContextRefreshInFlight = true;
   try {
-    const options = await api("chat/options");
+    const options = await api("chat/options?include_providers=false");
     chatPlacements = options.chat_placements || [];
     if (chatId === id && currentChatSnapshot)
       $("#chat-status").textContent = chatContextStatus(currentChatSnapshot, null, pending);
@@ -1668,6 +1668,7 @@ $("#chat-connect").onclick = (event) => signInAction(
       if (state?.connected) {
         box.hidden = true;
         last.chat = last.coding = 0;
+        refreshChatProvidersAfterAuth();
         await loadSubscriptionLimits("codex");
         return;
       }
@@ -1676,7 +1677,12 @@ $("#chat-connect").onclick = (event) => signInAction(
     setTimeout(poll, 3000);
   });
 $("#chat-disconnect").onclick = async () => {
-  try { await cloudRequest("codex/logout", "POST", {}); await loadCodexAccount(); }
+  try {
+    await cloudRequest("codex/logout", "POST", {});
+    ++codexLoginAttempt;
+    refreshChatProvidersAfterAuth();
+    await loadCodexAccount();
+  }
   catch (e) { toast("Sign-out failed: " + e.message, "bad"); }
 };
 async function pickChatImages(input, attach) {
@@ -1855,8 +1861,9 @@ function applyChatOptions(opts, mode) {
 
 function refreshChatOptions() {
   refreshChatProviders();
-  if (chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
-  chatOptionsRequest = api("chat/options").then((options) => {
+  // A cloud-only gateway has neither rig options nor local agent capacity.
+  if (!rigConfigured || chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
+  chatOptionsRequest = api("chat/options?include_providers=false").then((options) => {
     chatOptions = {...options, ...(chatProviders || {})};
     chatOptionsAt = Date.now();
     if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
@@ -1869,9 +1876,22 @@ function refreshChatOptions() {
   }).finally(() => { chatOptionsRequest = null; });
 }
 
+function refreshChatProvidersAfterAuth() {
+  chatProvidersAt = 0;
+  chatProvidersRequest = null;
+  refreshChatProviders();
+}
+
 function refreshChatProviders() {
   if (chatProvidersRequest || Date.now() - chatProvidersAt < 30000) return;
-  chatProvidersRequest = api("chat/providers").then((providers) => {
+  const request = api("chat/providers").catch(async (error) => {
+    if (error.status !== 404) throw error;
+    // Older servers expose providers only through the combined endpoint.
+    const options = await api("chat/options");
+    return Object.fromEntries(Object.entries(options).filter(([key]) =>
+      (key.endsWith("_available") && key !== "rig_available") || key === "cloud_models" || key === "claude_code_native"));
+  }).then((providers) => {
+    if (chatProvidersRequest !== request) return;
     chatProviders = providers;
     chatProvidersAt = Date.now();
     chatOptions = {...(chatOptions || {
@@ -1880,9 +1900,9 @@ function refreshChatProviders() {
     }), ...providers};
     if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
   }).catch((error) => {
-    if ([401, 403].includes(error.status)) clearChatCache();
-    if (error.status === 404) chatProvidersAt = Date.now(); // chat/options still supplies providers.
-  }).finally(() => { chatProvidersRequest = null; });
+    if (chatProvidersRequest === request && [401, 403].includes(error.status)) clearChatCache();
+  }).finally(() => { if (chatProvidersRequest === request) chatProvidersRequest = null; });
+  chatProvidersRequest = request;
 }
 
 async function loadChat() {
@@ -1962,6 +1982,7 @@ function clearChatCache() {
   chatOptionsAt = 0;
   chatProviders = null;
   chatProvidersAt = 0;
+  chatProvidersRequest = null;
   watchCodexEvents("");
   if (tab === "chat" || tab === "coding") {
     clearChatView();
@@ -2401,6 +2422,8 @@ function connectChatActivity(c) {
 }
 
 function restoreChatView(mode) {
+  // Credentials may have changed in Cloud settings since this view was last open.
+  refreshChatProvidersAfterAuth();
   positionChatTabs(mode);
   updatePaneViews();
   if (chatListCached) renderSavedConversationList(mode);
@@ -2818,7 +2841,7 @@ $("#chat-form").onsubmit = async (event) => {
   let phase = cloud ? "Working" : modelReady ? "Generating" : "Loading";
   const timer = setInterval(async () => {
     try {
-      if (!cloud && !isClaudeCode(model)) { const opts = await api("chat/options");
+      if (phase === "Loading" && !document.hidden && !isClaudeCode(model)) { const opts = await api("chat/options?include_providers=false");
         if ((opts.models || []).some((m) => m.id === model && m.ready)) phase = "Generating"; }
     } catch (e) { /* The turn request reports the actual failure. */ }
     if (chatId === sendingId) progress.textContent = phase === "Loading" ? loadingText(model, started) :
@@ -3084,7 +3107,7 @@ async function refreshActiveLocalTurn(id) {
   try {
     const opening = chatOpening;
     const [conversation, options] = await Promise.all([fetchChatSnapshot(id),
-      isClaudeCode(chatBoundModel) ? null : api("chat/options")]);
+      isClaudeCode(chatBoundModel) ? null : api("chat/options?include_providers=false")]);
     if (opening !== chatOpening || chatId !== id || !busyChats.has(id)) return;
     if (options) chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
@@ -3123,7 +3146,9 @@ function recoverChat(resume = false) {
 let nextRecovery = 0;
 setInterval(() => {
   if (Date.now() < nextRecovery && !(busyChats.has(chatId) && (isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel)))) return;
-  nextRecovery = Date.now() + 10000;
+  // A connected stream already signals changes. Keep a slower idle safety poll.
+  const streaming = codexEventChat === chatId && codexEventSource?.readyState === EventSource.OPEN;
+  nextRecovery = Date.now() + (streaming && !busyChats.has(chatId) ? 30000 : 10000);
   recoverChat();
 }, 2500);
 document.addEventListener("visibilitychange", () => recoverChat(true));

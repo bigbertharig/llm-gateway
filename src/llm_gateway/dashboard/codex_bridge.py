@@ -407,6 +407,10 @@ class CodexBridge:
     async def account(self) -> dict:
         if self.account_state is not None:
             return {**self.account_state, "login": self.login_event}
+        # A fresh isolated API profile has never signed in. Leave startup to login.
+        if self.auth_home is not None and self.process is None and not self.auth_home.exists():
+            return {"connected": False, "auth_method": None, "email": None,
+                    "plan": None, "login": self.login_event}
         result = await self._call("account/read", {"refreshToken": False})
         account = result.get("account") or {}
         account_type = account.get("type")

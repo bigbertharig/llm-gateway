@@ -1721,8 +1721,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             except (ClaudeCodeError, CodexBridgeError, AttributeError):
                 return {"connected": False}
 
+        # Share a read only within this request when both choices use one bridge.
+        subscription = account(codex)
         claude_code_account, codex_subscription_account, codex_api_account = await asyncio.gather(
-            account(claude_code), account(codex), account(codex_api))
+            account(claude_code), subscription, subscription if codex_api is codex else account(codex_api))
         return {
             "claude_api_available": claude.available(),
             "claude_code_available": claude_code_account.get("connected") is True,
@@ -1740,7 +1742,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         return await provider_options()
 
     @r.get("/options")
-    async def options():
+    async def options(include_providers: bool = True):
         try:
             availability = await require_manager(manager).chat_availability()
             rig_available = True
@@ -1828,7 +1830,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                               "working": (bool(cid in active_local or owner.get("last_turn_state") == "running")
                                           if owner else None),
                               "parkable": bool(cid and place["chat_id"].startswith("dash-"))})
-        providers = await provider_options()
+        providers = await provider_options() if include_providers else {}
         return {"rig_available": rig_available, "rig_busy": availability["busy"],
                 **providers,
                 "codex_attachment_capabilities": {"native_inputs": ["text", "image/png", "image/jpeg", "image/webp"],

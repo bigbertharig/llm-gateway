@@ -307,6 +307,18 @@ def create_app(gateway, ticket):
             asset = terminal_assets[path]
             return Response(asset.read_bytes(), media_type="text/css" if path.endswith(".css") else "text/javascript",
                             headers=headers)
+        if path == "/dashboard/api/components/harness":
+            if request.method == "GET":
+                return JSONResponse(await asyncio.to_thread(gateway.harness.component), headers=headers)
+            if request.method != "POST":
+                return Response(status_code=405, headers=headers)
+            try:
+                body = await request.json()
+                if not isinstance(body, dict) or set(body) != {"action"} or not isinstance(body["action"], str):
+                    return Response(status_code=400, headers=headers)
+                return JSONResponse(await gateway.harness.manage(body["action"]), headers=headers)
+            except (ValueError, RuntimeError, OSError):
+                return JSONResponse({"error": "Refresh Harness status and retry."}, status_code=409, headers=headers)
         if path == "/dashboard/api/harness-install":
             if request.method == "GET":
                 return JSONResponse(gateway.harness.status(), headers=headers)

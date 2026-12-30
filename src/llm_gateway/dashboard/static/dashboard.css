@@ -699,6 +699,15 @@ a { color: var(--cool); }
 .mcp-row summary { cursor:pointer; padding:.45rem 0; }
 .mcp-row .act { flex:none; min-height:44px; }
 #mcp-rows h3 { margin:1rem 0 .25rem; }
+.component-heading, .component-row, .component-actions {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem;
+}
+.component-heading { margin-top:.75rem; }
+.component-row { padding:1rem 0; border-top:1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.component-info { flex:1 1 22rem; min-width:0; overflow-wrap:anywhere; }
+.component-info h3 { margin:0 0 .35rem; font-size:1rem; }
+.component-actions { justify-content:flex-start; }
+.component-actions .act { min-height:40px; }
 
 #rig-content .rig-profile > div { min-width: 0; }
 #rig-content .rig-profile small { display: block; margin-top: 5px; line-height: 1.45; }

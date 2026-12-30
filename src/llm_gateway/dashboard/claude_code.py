@@ -184,6 +184,8 @@ class ClaudeCodeBridge:
         self.login_process: asyncio.subprocess.Process | None = None
         self.login_lock = asyncio.Lock()
         self.account_lock = asyncio.Lock()
+        from .fleet import lightweight_mode
+        self.disconnected_ttl = 60 if lightweight_mode() else 5
         self.account_cache: tuple[float, dict] | None = None
         self.catalog_lock = asyncio.Lock()
         self.catalog_cache = None
@@ -256,7 +258,7 @@ class ClaudeCodeBridge:
         async with self.account_lock:
             if self.account_cache is not None:
                 age = monotonic() - self.account_cache[0]
-                ttl = 60 if self.account_cache[1].get("connected") is True else 5
+                ttl = 60 if self.account_cache[1].get("connected") is True else self.disconnected_ttl
                 if age < ttl:
                     return self.account_cache[1]
             result = await self._account()

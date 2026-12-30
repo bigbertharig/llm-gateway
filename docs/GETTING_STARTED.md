@@ -153,7 +153,16 @@ front of the loopback listener. The proxy must verify the expected host and
 operator identity, apply route permissions and authenticate its upstream request
 to Gateway with a separate private token.
 
-## Optional Fleet and benchmark setup
+## Manage optional components
+
+Open **Settings → Components** on the local Gateway to see the installed
+revision and the revision bundled or recommended by this Gateway release.
+**Update** appears when revisions differ. **Repair** reinstalls the reviewed
+version. **Remove** asks for confirmation and applies only to Gateway-managed
+installs. External connections stay under your control. The panel checks
+versions when opened and during setup, without polling GitHub in the background.
+
+### Fleet and benchmark setup
 
 On a local cloud Gateway, choose **Fleet → Install Orchestration** to install
 the reviewed reporter and advertise hardware on your LAN. The installer
@@ -168,10 +177,10 @@ checks the download and model inventory before saving the snapshot under
 This downloads evidence only. Existing controllers and explicitly configured
 `GATEWAY_MODEL_LIBRARY` files keep supplying their own catalog.
 
-## Optional Harness window tools
+### Harness window tools
 
-In the local desktop launcher, open **Settings → Tool connections · MCP → Harness tools**
-and choose **Install Harness**. Git and internet access are required. This downloads
+In the local desktop launcher, open **Settings → Components** and choose
+**Install** under Harness. Git and internet access are required. This downloads
 reviewed Harness and Freefall revisions into a private virtual environment and
 starts a loopback service. Gateway checks its tools and starts the managed service
 again on future launches. Existing external connections stay operator-managed.
@@ -181,6 +190,16 @@ headless sessions are unsupported. To authorize a window for a limited time,
 follow the [Harness grant instructions](https://github.com/bigbertharig/llm-harness/blob/main/docs/WINDOW_TOOLS.md#choose-a-scope-on-the-host)
 using the interpreter under `desktop-data/harness/desktop-venv` and the private
 `desktop-data/harness/connection.json` file. Keep that file private.
+
+## Lightweight mode
+
+The headless installer enables lightweight mode. Gateway also enables it
+automatically when it detects 1 GiB of RAM or less. Set `GATEWAY_LIGHTWEIGHT=1`
+or `0` in the Gateway service environment and restart to override detection.
+In lightweight mode, Fleet refreshes every 15 seconds and reuses link checks
+for up to 30 seconds. Benchmark refreshes and disconnected Claude account
+checks can take up to a minute. Open Components only when you need setup or
+maintenance. A Pi Zero can leave the optional tools uninstalled.
 
 ## Secure an existing Gateway
 

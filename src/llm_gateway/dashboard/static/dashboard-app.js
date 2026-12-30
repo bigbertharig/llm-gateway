@@ -79,6 +79,8 @@ $("#load-form").onsubmit = (e) => {
   act(`Load ${body.model}`, "rig/load", body, body.force ? `Kill whatever runs on cards ${body.gpu_ids} and load ${body.model}?` : "");
 };
 const every = {rig: 5000, models: 60000, benchmarks: 15000, upload: 10000, chat: 10000, coding: 10000};
+const lightweight = document.body.dataset.lightweight === "true";
+if (lightweight) Object.assign(every, {rig: 15000, benchmarks: 60000, upload: 30000});
 let last = {};
 const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
   hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
@@ -125,7 +127,8 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
     }
   }
   installButton.onclick = () => checkInstall(true);
-  checkInstall(false);
+  if (tab === "rig") checkInstall(false);
+  else document.querySelector('nav button[data-tab="rig"]').addEventListener("click", () => checkInstall(false), {once:true});
 }
 async function refreshRig() {
   let fleet;
@@ -175,13 +178,17 @@ async function refresh(now) {
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
       if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
       if (refreshTab === "cloud" && now) {
-        await Promise.all([loadConnections(), loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
+        if ($("#component-settings").open) void checkComponents();
+        if ($("#mcp-settings").open) void loadConnections();
+        await Promise.all([loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
         last.cloud = Date.now();
       }
       if ((refreshTab === "chat" || refreshTab === "coding") && due(refreshTab) && !chatBusy) {
         await loadChat();
         if (tab === refreshTab) {
-          loadUploads().catch(() => {});
+          if (!lightweight || now || due("upload")) {
+            loadUploads().then(() => { last.upload = Date.now(); }).catch(() => {});
+          }
           if (refreshTab === "coding") loadCodingWorkspace().catch(() => {});
         }
         if (tab === refreshTab) last[refreshTab] = Date.now();
@@ -228,52 +235,96 @@ if (dashboardSurface === "remote") {
   if (!hasDashboardPermission("agent-command")) $("#coding-diff").hidden = true;
   if (!hasDashboardPermission("rig-control")) $("#load-form").hidden = true;
 }
-let harnessInstaller;
+const componentPanel = $("#component-settings");
+const componentLabels = {
+  orchestration: "Orchestration · Fleet reporter",
+  benchmarking: "Benchmarking · Model catalog",
+  harness: "Harness · Window tools"
+};
+let componentPoll, componentPending = false;
+componentPanel.hidden = dashboardSurface !== "local";
+componentPanel.ontoggle = () => {
+  if (componentPanel.open) void checkComponents();
+  else clearTimeout(componentPoll);
+};
+$("#component-refresh").onclick = () => checkComponents();
+$("#mcp-settings").ontoggle = () => {
+  if ($("#mcp-settings").open) void loadConnections();
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && componentPanel.open && tab === "cloud") void checkComponents();
+});
+
+function componentRow(id, item) {
+  const row = document.createElement("div");
+  row.className = "component-row";
+  const info = document.createElement("div");
+  info.className = "component-info";
+  const title = document.createElement("h3");
+  title.textContent = componentLabels[id];
+  const versions = document.createElement("div");
+  versions.className = "line";
+  const version = value => value ? value.slice(0, 10) : "—";
+  versions.textContent = "Installed " + version(item.installed) + " · Available " + version(item.available);
+  const message = document.createElement("p");
+  message.className = "line";
+  message.textContent = item.message || item.state;
+  if (item.actions.includes("install") && id === "harness")
+    message.textContent += " Downloads Harness and Freefall. Window access requires a separate grant.";
+  if (item.actions.includes("install") && id === "orchestration")
+    message.textContent += " Installation advertises this computer to Fleet on the LAN.";
+  info.append(title, versions, message);
+  const controls = document.createElement("div");
+  controls.className = "component-actions";
+  for (const action of item.actions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = action === "remove" ? "act danger" : "act";
+    button.textContent = action[0].toUpperCase() + action.slice(1);
+    button.setAttribute("aria-label", button.textContent + " " + componentLabels[id]);
+    button.onclick = () => {
+      if (action === "remove" && !confirm("Remove " + componentLabels[id] + " from this Gateway?")) return;
+      void checkComponents(id, action);
+    };
+    controls.append(button);
+  }
+  row.append(info, controls);
+  return row;
+}
+
+async function checkComponents(id, action) {
+  if (componentPending || componentPanel.hidden || !componentPanel.open || tab !== "cloud" || document.hidden) return;
+  componentPending = true;
+  clearTimeout(componentPoll);
+  const status = $("#component-status");
+  status.textContent = action ? "Applying change…" : "Checking installed versions…";
+  const buttons = componentPanel.querySelectorAll("button");
+  buttons.forEach(button => button.disabled = true);
+  try {
+    const components = await api("components", id && id !== "harness" ? {id, action} : undefined);
+    try {
+      components.harness = await api("components/harness", id === "harness" ? {action} : undefined);
+    } catch (error) {
+      if (id === "harness" || ![403, 404, 405].includes(error.status)) throw error;
+      components.harness = {message: "Manage window tools from the local desktop launcher.", actions: []};
+    }
+    $("#component-list").replaceChildren(...Object.keys(componentLabels).map(key => componentRow(key, components[key])));
+    const busy = Object.values(components).some(item => ["installing", "scanning", "removing"].includes(item.state));
+    status.textContent = "";
+    if (busy) componentPoll = setTimeout(() => checkComponents(), 2500);
+    else {
+      last.rig = last.models = last.benchmarks = 0;
+      if ($("#mcp-settings").open) void loadConnections();
+    }
+  } catch (error) {
+    status.textContent = error.message + " Check versions to refresh the list.";
+  } finally {
+    componentPending = false;
+    buttons.forEach(button => button.disabled = false);
+  }
+}
 show(tab, "replace");
 setInterval(() => { if (!document.hidden && tab !== "cloud") refresh(false); }, 2500);
-
-function createHarnessInstaller() {
-  const controls = document.createElement("div");
-  const note = document.createElement("p");
-  note.className = "line";
-  note.textContent = "Installation downloads Harness and Freefall. Window access still requires a separate, time-limited grant on this computer.";
-  const button = document.createElement("button");
-  button.className = "act";
-  button.type = "button";
-  const status = document.createElement("p");
-  status.className = "line";
-  status.setAttribute("role", "status");
-  controls.append(note, button, status);
-  button.hidden = note.hidden = true;
-  let timer, pending = false, installing = false;
-  async function check(start = false) {
-    if (pending) return;
-    clearTimeout(timer);
-    pending = true;
-    button.disabled = true;
-    if (start) status.textContent = "Starting Harness…";
-    try {
-      const result = await api("harness-install", start ? {action: "install"} : undefined);
-      const finished = start || installing;
-      installing = result.state === "installing";
-      button.hidden = !["available", "error", "installing"].includes(result.state);
-      note.hidden = button.hidden;
-      button.disabled = installing;
-      button.textContent = installing ? "Installing…"
-        : result.state === "error" ? "Retry installation" : "Install Harness";
-      status.textContent = result.message || "";
-      if (installing) timer = setTimeout(check, 1500);
-      else if (finished) await loadConnections();
-    } catch (error) {
-      button.hidden = note.hidden = true;
-      status.textContent = [404, 405].includes(error.status) ? "" : error.message;
-    } finally {
-      pending = false;
-    }
-  }
-  button.onclick = () => check(true);
-  return {controls, check};
-}
 
 async function loadConnections() {
   const panel = $("#mcp-rows");
@@ -305,11 +356,6 @@ async function loadConnections() {
           : row.status === "Review required" ? "Community candidate. No tools installed."
           : (row.mobile ? "On mobile allowlist" : "Outside mobile allowlist") + " · " + row.tools.join(", ");
         details.append(description);
-        if (row.id === "harness_tools" && dashboardSurface === "local") {
-          harnessInstaller ??= createHarnessInstaller();
-          details.append(harnessInstaller.controls);
-          void harnessInstaller.check();
-        }
         for (const item of row.usage) {
           const line = document.createElement("div");
           line.className = "line";

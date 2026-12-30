@@ -6,6 +6,7 @@ from collections import Counter
 import json
 from datetime import datetime, timezone
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,17 @@ from ..orchestration_client import ManagerError, OrchestrationClient, RigUnavail
 from ..runtime_nodes import RuntimeNodeError, validate_node_descriptor
 from .fleet_links import live_links
 from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery, gpu_metrics
+
+
+def lightweight_mode():
+    setting = os.getenv("GATEWAY_LIGHTWEIGHT")
+    if setting is not None:
+        return setting == "1"
+    try:
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        return 0 < memory <= 1024 ** 3
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 class FleetInventory:
@@ -25,6 +37,9 @@ class FleetInventory:
         self.controllers = {}
         self.peers = {}
         self.lan_peers = {}
+        self._lightweight = lightweight_mode()
+        self._links_lock = asyncio.Lock()
+        self._cached_links = None
         config = os.getenv("GATEWAY_FLEET_TOPOLOGY")
         if config:
             path = Path(config)
@@ -105,6 +120,20 @@ class FleetInventory:
             result[-1]["last_seen"] = last_seen
         return result
 
+    async def dashboard_links(self, discovered):
+        if not self._lightweight:
+            return await live_links(self.peers, self.lan_peers, discovered)
+        # The configured topology is fixed for this instance. Recheck immediately
+        # when a discovery record changes, and share probes among concurrent tabs.
+        async with self._links_lock:
+            if self._cached_links:
+                expiry, previous, links = self._cached_links
+                if previous == discovered and time.monotonic() < expiry:
+                    return links
+            links = await live_links(self.peers, self.lan_peers, discovered)
+            self._cached_links = (time.monotonic() + 30, discovered, links)
+            return links
+
     async def snapshot(self, primary_status):
         workers, recipients, announced, *monitors = await asyncio.gather(
             asyncio.to_thread(self.workers),
@@ -139,7 +168,7 @@ class FleetInventory:
                 discovered[name] = peer
         peers = {name: "" for name in discovered}
         peers.update(self.peers)
-        links = await live_links(self.peers, self.lan_peers, discovered)
+        links = dict(await self.dashboard_links(discovered))
         own = links.pop(None, [])
         rows = []
         for name in sorted(peers.keys() | links.keys()):

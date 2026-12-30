@@ -475,6 +475,13 @@ def test_catalog_download_and_recovery(tmp_path, monkeypatch):
         assert client.get("/dashboard/api/models").json()["source_sha256"] == payload["source_sha256"]
     with TestClient(create_app(Settings.from_env())) as client:
         assert client.get("/dashboard/api/benchmarks").json()["source_sha256"] == payload["source_sha256"]
+        components = "/dashboard/api/components"
+        assert operation("POST", "/mobile/api/components") is None
+        assert client.get(components).json()["benchmarking"]["state"] == "ready"
+        remove = {"id": "benchmarking", "action": "remove"}
+        assert client.post(components, json=remove).json()["benchmarking"]["actions"] == ["install"]
+        assert not (tmp_path / "benchmarking/model_library_export.json").exists()
+        assert client.post(components, json=remove).status_code == 409
 
 
 def test_direct_library_is_display_only_and_rejects_tampering(tmp_path, monkeypatch):
