@@ -44,6 +44,14 @@ def test_init_and_checks(config, capsys):
         profile.main(["mobile"])
 
 
+def test_desktop_terminal_profile(config):
+    config.write_text(profile.TEMPLATE.replace("desktop_terminal = true\n", ""))
+    assert profile.load_profile(config)["desktop_terminal"] is True
+    config.write_text(profile.TEMPLATE.replace("desktop_terminal = true", 'desktop_terminal = "false"'))
+    with pytest.raises(ValueError, match="desktop_terminal"):
+        profile.load_profile(config)
+
+
 def test_profile_created_before_mobile_token_file_remains_readable(config):
     config.write_text(profile.TEMPLATE.replace('mobile_proxy_token_file = "mobile-proxy.key"\n', ""))
     cfg = profile.load_profile(config)

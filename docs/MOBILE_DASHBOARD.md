@@ -1,5 +1,10 @@
 # Tailscale remote-dashboard adapter
 
+The interactive [PowerShell terminal](DESKTOP_ACCESS.md#powershell-terminal)
+is exclusive to the local Windows desktop session. No mobile permission, including
+`agent-command`, enables its WebSocket. Review agent and approval permissions
+separately if you also want to limit actions a remote chat can request.
+
 This runbook records the supported Tailscale Serve adapter for Gateway's generic
 [remote-ingress contract](REMOTE_INGRESS.md). Start with the
 [security model](REMOTE_ACCESS_SECURITY.md), then use the portable activation

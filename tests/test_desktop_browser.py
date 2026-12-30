@@ -24,6 +24,18 @@ def gateway(tmp_path, monkeypatch):
     return browser.Gateway(config)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_desktop_terminal_switch(gateway, enabled):
+    gateway.cfg["desktop_terminal"] = enabled
+    app = browser.create_app(gateway, "ticket")
+    assert any(route.path == "/dashboard/terminal" for route in app.routes) is enabled
+    with TestClient(app, base_url=browser.ORIGIN, client=("127.0.0.1", 12345)) as client:
+        assert client.get("/dashboard/terminal/status").status_code == 401
+        assert client.post("/session", json={"ticket": "ticket"}, headers={"Origin": browser.ORIGIN}).status_code == 204
+        assert client.get("/dashboard/terminal/status").json() == {"enabled": enabled}
+        assert client.get("/dashboard/terminal/xterm.js").status_code == (200 if enabled else 404)
+
+
 def test_new_profile_is_local_and_reused(gateway):
     config = gateway.config
     files = [config, gateway.cfg["api_keys_file"], gateway.cfg["mobile_proxy_token_file"],

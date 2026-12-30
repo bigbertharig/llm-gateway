@@ -3412,7 +3412,12 @@ function loadTerminalLibrary() {
     .catch(error => { terminalLibrary = null; throw error; });
 }
 const terminalButton = $("#coding-open-terminal");
-terminalButton.hidden = dashboardSurface !== "local" || location.origin !== "http://127.0.0.1:18444";
+if (dashboardSurface === "local" && location.origin === "http://127.0.0.1:18444") {
+  fetch("/dashboard/terminal/status", {cache: "no-store"})
+    .then(response => response.ok ? response.json() : null)
+    .then(status => { terminalButton.hidden = status?.enabled !== true; })
+    .catch(() => { terminalButton.hidden = true; });
+}
 terminalButton.onclick = async () => {
   const existing = codingDocuments.get("terminal");
   if (existing) return activateCodingDocument(existing);

@@ -14,6 +14,7 @@ from .settings import DEVICE_CAPABILITIES, DEVICE_ROLES, Settings
 
 TEMPLATE = """# Relative paths start in this file's directory. Store secrets separately.
 mode = "cloud"
+desktop_terminal = true
 gateway_port = 18080
 data_dir = "desktop-data"
 api_keys_file = "desktop.keys"
@@ -53,6 +54,9 @@ def load_profile(path):
     # Profiles created before the private token file was added remain readable.
     cfg.setdefault("mobile_proxy_token_file", "mobile-proxy.key")
     defaults = tomllib.loads(TEMPLATE)
+    cfg.setdefault("desktop_terminal", defaults["desktop_terminal"])
+    if type(cfg["desktop_terminal"]) is not bool:
+        raise ValueError("Expected a boolean desktop_terminal")
     # Existing independent Gateways retain their manager-only behavior.
     cfg.setdefault("device", defaults["device"].copy())
     mobile = cfg.get("mobile")

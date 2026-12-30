@@ -9,6 +9,16 @@ from starlette.websockets import WebSocketDisconnect
 from llm_gateway.dashboard.terminal import register_terminal
 
 
+def test_terminal_excluded_from_network_adapters():
+    from llm_gateway.lan_dashboard import _allowed
+    from llm_gateway.mobile_dashboard import operation
+
+    for path in ("/terminal", "/terminal/status", "/terminal/xterm.js", "/api/terminal"):
+        for method in ("GET", "POST"):
+            assert not _allowed(method, "/dashboard" + path)
+            assert operation(method, "/mobile" + path) is None
+
+
 @pytest.fixture
 def desktop(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_CHAT_WORKSPACES", str(tmp_path))

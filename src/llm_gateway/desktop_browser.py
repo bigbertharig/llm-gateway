@@ -242,7 +242,9 @@ def create_app(gateway, ticket):
     session = secrets.token_urlsafe(32)
     expires = time.monotonic() + 120
     from .dashboard.terminal import register_terminal, terminal_assets
-    register_terminal(app, session, COOKIE, HOST, ORIGIN)
+    terminal_enabled = gateway.cfg["desktop_terminal"]
+    if terminal_enabled:
+        register_terminal(app, session, COOKIE, HOST, ORIGIN)
 
     lock = asyncio.Lock()
     network_requested = gateway.cfg["mobile"]["enabled"]
@@ -279,7 +281,9 @@ def create_app(gateway, ticket):
             return response
         if not hmac.compare_digest(request.cookies.get(COOKIE, "").encode(), session.encode()):
             return Response(status_code=401, headers=headers)
-        if request.method == "GET" and path in terminal_assets:
+        if request.method == "GET" and path == "/dashboard/terminal/status":
+            return JSONResponse({"enabled": terminal_enabled}, headers=headers)
+        if terminal_enabled and request.method == "GET" and path in terminal_assets:
             asset = terminal_assets[path]
             return Response(asset.read_bytes(), media_type="text/css" if path.endswith(".css") else "text/javascript",
                             headers=headers)

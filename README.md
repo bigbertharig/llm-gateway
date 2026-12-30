@@ -95,8 +95,13 @@ Use a separate process for jobs that need to survive a disconnect. After updatin
 an existing install, install the updated Python dependencies and restart the desktop
 Gateway once.
 
-The terminal uses the local desktop browser session. LAN and remote dashboards
-do not expose it. A workspace sets the starting directory and does not restrict
+The terminal is **local-only** on the Windows desktop. Set `desktop_terminal = false`
+at the top of your Gateway TOML profile and restart to disable it. The default
+is `true`. Neither setting exposes PowerShell through LAN or Tailscale mobile access.
+See [desktop terminal settings](docs/DESKTOP_ACCESS.md#powershell-terminal) for
+profile selection, verification and remote access options.
+
+A workspace sets the starting directory and does not restrict
 what commands can access. For advanced setups, use a dedicated low-privilege OS
 account and authenticated, encrypted dashboard access.
 

@@ -20,6 +20,39 @@ conversation remains continuous on every device opening its owning Gateway.
 This is intentionally not an active/active cluster. Independent stores keep a
 failure, upgrade or credential problem on one host from breaking the other.
 
+## PowerShell terminal
+
+The Windows desktop shortcut opens a signed-in browser session on the same
+machine as Gateway. Open **Coding**, select a workspace, then click **>_**
+in the left activity bar. The shell runs as the Windows user who started Gateway.
+
+| How you open Gateway | Default | With `desktop_terminal = false` |
+| --- | --- | --- |
+| Windows desktop shortcut on the host | PowerShell available | Disabled |
+| LAN dashboard, including a browser on the same Wi-Fi | Unavailable | Unavailable |
+| Tailscale mobile dashboard, including a laptop on the tailnet | Unavailable | Unavailable |
+
+To change the setting for one installation, open the TOML file specified by
+the desktop shortcut's `--config` argument. If omitted, check `GATEWAY_PROFILE`,
+then `%LOCALAPPDATA%\llm-gateway\desktop.toml`. Edit the existing key or add
+it once **above the first section heading**. Use a Boolean without quotes.
+
+```toml
+desktop_terminal = false
+```
+
+Save work and restart the desktop Gateway. Reopen it from the shortcut.
+The **>_** button should disappear. The launcher also stops registering the
+terminal WebSocket and serving terminal assets. To restore it, set the value
+to `true` and restart. Existing profiles without this key default to enabled
+on the desktop only. No change to Tailscale or the router is needed.
+
+There is no remote terminal grant. For a separate remote shell, use an independently
+authenticated service such as SSH with access restricted to approved devices.
+Avoid forwarding the desktop listener. For tighter controls, run Gateway under a
+dedicated Windows account and review [remote dashboard permissions](MOBILE_DASHBOARD.md).
+Disabling this terminal leaves agent tools and file permissions unchanged.
+
 ## Deployment choices
 
 The profile exposes two internal modes that cover three useful products:

@@ -145,6 +145,7 @@ textarea { width: 100%; min-height: 80px; }
 .coding-tree button[aria-current="true"] { background: hsl(calc(203.7deg + var(--dashboard-hue-shift)) var(--theme-saturation, 65.3%) 32.7%); color: #ffffff; }
 .coding-path { color: var(--code-muted); font: 11px var(--mono); overflow-wrap: anywhere; }
 #coding-root { padding: 5px 12px; border-top: 1px solid var(--code-line); border-bottom: 1px solid var(--code-line); }
+#coding-open-terminal[hidden] { display: none !important; }
 #coding-terminal { flex: 1; min-height: 0; min-width: 0; overflow: hidden; padding: 8px; background: #101216; }
 #coding-terminal .xterm { height: 100%; }
 .coding-editor-panel { display: flex; flex-direction: column; min-height: 0; background: var(--code-bg); }

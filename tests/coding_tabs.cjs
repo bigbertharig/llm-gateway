@@ -8,6 +8,7 @@ async function check() {
   try {
     const page = await browser.newPage({viewport: {width:1440, height:900}});
     page.setDefaultTimeout(5000);
+    let enabled = true;
     const errors = [], frames = [];
     page.on("pageerror", e => errors.push(e.message));
     const assets = path.resolve(__dirname, "../src/llm_gateway/dashboard/static");
@@ -22,6 +23,7 @@ async function check() {
     });
     await page.route("**/*", route => {
       const url = new URL(route.request().url());
+      if (url.pathname === "/dashboard/terminal/status") return route.fulfill({json:{enabled}});
       if (url.pathname.includes("/api/")) {
         const api = url.pathname.split("/api/")[1], file = url.searchParams.get("path");
         const json = ({
@@ -72,6 +74,10 @@ async function check() {
     await page.reload();
     await page.waitForFunction(() => codingDocuments.size === 3);
     assert.equal(await page.evaluate(() => codingDocuments.has("terminal")), false);
+    enabled = false;
+    await page.reload();
+    await page.waitForFunction(() => codingDocuments.size === 3);
+    assert.equal(await page.locator("#coding-open-terminal").isVisible(), false);
     assert.deepEqual(errors, []);
     console.log("PASS: split chats, file selection and order, navigation, refresh, terminal input and close");
   } finally { await browser.close(); }
