@@ -305,7 +305,14 @@ async function updateTailscale(action) {
     button.textContent = state.label || "";
     button.onclick = () => updateTailscale(state.action);
     refresh.onclick = () => updateTailscale();
-    link.hidden = !state.url;
+    link.hidden = !state.url && !state.login_url;
+    link.removeAttribute("href");
+    if (state.login_url) {
+      link.textContent = "Sign in to Tailscale";
+      link.rel = "noopener noreferrer";
+      link.href = state.login_url;
+      return;
+    }
     link.textContent = state.url ? "Open Laptop Gateway · " + state.url : "";
     if (state.url) link.href = state.url;
   } catch (error) {

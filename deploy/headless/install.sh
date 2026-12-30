@@ -69,6 +69,7 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
 done
+bash install-login.sh "${1:-}"
 systemctl daemon-reload
 systemctl enable gateway-zero.service gateway-lan.service
 if [[ ${1:-} != --next-boot ]]; then

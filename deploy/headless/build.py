@@ -24,6 +24,8 @@ if any(
         "install.sh",
         "gateway-first.sh",
         "lan.py",
+        "tailscale_login.py",
+        "install-login.sh",
         "wifi.py",
         "codex.tgz",
         "claude.tgz",
@@ -133,7 +135,7 @@ for name, (url, expected) in clients.items():
         if hashlib.file_digest(stream, "sha512").digest() != base64.b64decode(expected):
             raise ValueError(f"Checksum mismatch for {name}")
 
-for name in ("install.sh", "wifi.py", "lan.py", "gateway-first.sh"):
+for name in ("install.sh", "wifi.py", "lan.py", "gateway-first.sh", "install-login.sh", "tailscale_login.py"):
     (kit / name).write_text((here / name).read_text(), newline="\n")
 with (kit / "SHA256SUMS").open("w", newline="\n") as out:
     for path in sorted(kit.rglob("*")):

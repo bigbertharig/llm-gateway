@@ -19,6 +19,37 @@ def load(name):
 
 
 class HeadlessTests(unittest.TestCase):
+    def test_login_boundary(self):
+        lan = load("lan")
+        base = "http://192.168.1.55:18444"
+        path = "/dashboard/api/tailscale"
+        addr = ipaddress.IPv4Interface("192.168.1.55/24")
+        with patch.object(lan, "interface", return_value=addr), patch.object(
+            lan, "login_request", return_value={"message": "ok"}
+        ) as helper, TestClient(lan.app, base_url=base, client=("192.168.1.9", 1234)) as c:
+            payload = {"action": "login"}
+            for origin in ("http://other.invalid", ""):
+                self.assertEqual(c.post(path, json=payload, headers={"origin": origin}).status_code, 403)
+            headers = {"origin": base}
+            self.assertEqual(c.post(path, json={"action":"enable"}, headers=headers).status_code, 400)
+            helper.assert_not_called()
+            self.assertEqual(c.get(path).status_code, 200)
+            helper.assert_awaited_once_with("status")
+            response = c.post(path, json=payload, headers=headers)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            helper.assert_awaited_with("login")
+
+    def test_login_link(self):
+        import sys
+        import subprocess
+        helper = load("tailscale_login")
+        # Windows select() does not accept pipes.
+        if sys.platform == "win32":
+            self.skipTest("Linux host helper")
+        with subprocess.Popen([sys.executable, "-c", "print('  https://login.tailscale.com/a/test')"],
+                              stdout=subprocess.PIPE) as p:
+            self.assertEqual(helper.login_link(p.stdout), "https://login.tailscale.com/a/test")
+
     def test_wifi(self):
         wifi = load("wifi")
         country, data = wifi.profile("country=US\nssid=IEEE\npassword=password\n")

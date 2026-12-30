@@ -112,3 +112,16 @@ that allows communication. If setup failed after creating .installing, fix the
 reported cause and rerun the installer from the same kit. Once working, archive
 the kit off the boot partition to leave space for kernel updates. Maintain Pi OS
 security updates and review the bundled runtime and clients separately.
+
+## Optional Tailscale sign-in
+
+Install Tailscale on the Pi host and start tailscaled separately. On a trusted
+LAN, open Settings at `/dashboard/cloud`, choose **Log in to Tailscale**,
+follow the sign-in link within three minutes, then select **Refresh**.
+Anyone with access to this passwordless dashboard can initiate enrollment
+while the Pi is signed out. Use an isolated network for initial setup.
+
+The LAN proxy uses a restricted host helper over a local Unix socket.
+It supports status and initial sign-in only. Enrollment blocks incoming
+Tailscale connections and declines DNS and route changes. Remote dashboard
+access requires separate setup. Never publish the passwordless LAN listener.

@@ -1,6 +1,8 @@
 """Passwordless HTTP for a trusted Wi-Fi subnet only. Never publish this listener."""
 
+import asyncio
 import ipaddress
+import json
 import socket
 import struct
 from contextlib import asynccontextmanager
@@ -9,7 +11,7 @@ import httpx
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.requests import Request
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 
@@ -37,6 +39,42 @@ async def lifespan(app):
         yield
 
 
+async def login_request(action):
+    reader, writer = await asyncio.open_unix_connection("/app/login.sock")
+    try:
+        writer.write(action.encode("ascii") + b"\n")
+        await writer.drain()
+        return json.loads(await reader.readline())
+    finally:
+        writer.close()
+
+
+async def tailscale(request, host):
+    action = "status"
+    if request.method == "POST":
+        if (request.headers.get("origin") != "http://" + host
+                or request.headers.get("content-type") != "application/json"
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            return Response(status_code=403)
+        try:
+            if int(request.headers.get("content-length", "0")) not in range(1, 129):
+                return Response(status_code=400)
+            body = await request.json()
+        except ValueError:
+            return Response(status_code=400)
+        if body != {"action": "login"}:
+            return Response(status_code=400)
+        action = "login"
+    elif request.method != "GET":
+        return Response(status_code=405)
+    try:
+        data = await asyncio.wait_for(login_request(action), timeout=26)
+    except (OSError, ValueError, asyncio.TimeoutError):
+        data = {"error": "Pi sign-in service unavailable. Refresh to try again."}
+    return JSONResponse(data, status_code=503 if "error" in data else 200,
+                        headers={"Cache-Control": "no-store"})
+
+
 async def forward(request: Request):
     try:
         wifi = interface()
@@ -54,6 +92,8 @@ async def forward(request: Request):
     ):
         return Response(status_code=403)
     path = request.scope["raw_path"]
+    if path == b"/dashboard/api/tailscale":
+        return await tailscale(request, host)
     if path != b"/health" and not path.startswith(b"/dashboard/"):
         return Response(status_code=404)
     headers = {
