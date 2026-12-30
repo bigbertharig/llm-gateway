@@ -3573,27 +3573,65 @@ function linkedProjectFile(raw, roots, mounts = []) {
   }
   return null;
 }
-function chatLinkDialog(path, message, preview) {
+function chatLinkDialog(path, message, preview, file) {
   const dialog = document.createElement("dialog");
   dialog.className = "chat-link-dialog";
   const heading = document.createElement("strong"); heading.textContent = message;
   const location = document.createElement("p"); location.textContent = path;
   const copy = document.createElement("button"); copy.className = "act"; copy.textContent = "Copy path";
   copy.onclick = () => copyExplorerPath(path, "");
-  const close = document.createElement("button"); close.className = "act"; close.textContent = "Close";
+  const close = document.createElement("button"); close.className = "chat-link-close";
+  close.textContent = "\u00d7"; close.title = "Close"; close.setAttribute("aria-label", "Close");
   close.onclick = () => dialog.close();
-  dialog.append(heading, location, copy, close);
+  const header = document.createElement("header"); header.append(heading, close);
+  const actions = document.createElement("div"); actions.className = "chat-link-actions";
+  const status = document.createElement("span"); status.setAttribute("role", "status");
+  dialog.setAttribute("aria-label", message);
+  dialog.append(header, location, actions, status);
+  if (file) {
+    const link = (title, extra) => {
+      const a = document.createElement("a"); a.textContent = title;
+      a.href = dashboardApiUrl(explorerPath("artifact", file.workspace, {path: file.path, ...extra}));
+      if (!extra.download) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      actions.append(a);
+      return a;
+    };
+    if (/\.(mp4|webm|mov|mp3|wav|ogg|m4a|pdf|png|jpe?g|gif|webp)$/i.test(file.path))
+      link("Open in new tab", {});
+    link("Download", {download: "true"}).download = file.path.split("/").at(-1);
+    if (file.explorer && hasDashboardPermission("workspace-write")) {
+      const reveal = document.createElement("button"); reveal.className = "act";
+      reveal.textContent = dashboardSurface === "remote" ? "Show in Explorer on Gateway" : "Show in Explorer";
+      reveal.onclick = async () => {
+        reveal.disabled = true;
+        try {
+          await api(explorerPath("reveal", file.workspace, {path: file.path}), {});
+          status.textContent = "Selected in Explorer on the Gateway computer.";
+        } catch (error) { status.textContent = error.message; }
+        finally { reveal.disabled = false; }
+      };
+      actions.append(reveal);
+    }
+  }
+  actions.append(copy);
   let url;
-  if (preview) dialog.append(preview);
-  else {
+  if (preview) {
+    preview.onerror = () => { status.textContent = "Preview unavailable. Try downloading the file."; };
+    dialog.append(preview);
+  } else if (!file) {
     const help = document.createElement("p");
-    help.textContent = "Paste the path into File Explorer on the Gateway computer, or choose a local text file or image to preview without uploading.";
+    help.textContent = "Check the path on the computer that created the file, or choose a local video, audio file, image or text file to preview here without uploading.";
     const picker = document.createElement("input"); picker.type = "file";
     const output = document.createElement("pre");
     picker.onchange = async () => {
       const file = picker.files[0];
       if (!file) return;
       if (url) URL.revokeObjectURL(url);
+      if (/^(video|audio)\//.test(file.type)) {
+        const media = document.createElement(file.type.split("/")[0]);
+        media.controls = true; media.src = url = URL.createObjectURL(file);
+        output.replaceChildren(media); return;
+      }
       const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
       if (file.size > (image ? 10000000 : 1000000)) { output.textContent = "File exceeds preview limit."; return; }
       if (image) {
@@ -3611,38 +3649,66 @@ function chatLinkDialog(path, message, preview) {
   dialog.onclose = () => { if (url) URL.revokeObjectURL(url); dialog.remove(); };
   document.body.append(dialog); dialog.showModal();
 }
-async function openLinkedProjectFile(raw) {
+async function openLinkedProjectFile(raw, root, relative, optionsOnly = false) {
   const origin = chatId;
-  const {workspaces, mounts, peer_roots = []} = await api("chat/workspaces");
+  const {workspaces, mounts, peer_roots = [], explorer} = await api("chat/workspaces");
   if (origin !== chatId) return;
-  const match = linkedProjectFile(raw, [...workspaces, ...peer_roots], mounts);
+  const roots = [...workspaces, ...peer_roots];
+  const match = relative && roots.includes(root) ? {workspace: root, path: relative}
+    : linkedProjectFile(raw, roots, mounts);
   if (!match) return chatLinkDialog(raw, "This path is outside registered projects or unavailable.");
   const {workspace, path} = match;
   const key = "linked:" + JSON.stringify([workspace, path]);
   const image = codingImagePattern.test(path);
   const peer = peer_roots.includes(workspace);
-  const doc = (!peer && codingDocuments.get(key)) || {
-    ...(image ? {} : await api(explorerPath("file", workspace, {path}))),
-    path, workspace, kind: image ? "image" : "text", read_only: true, linked: true
-  };
+  const file = {workspace, path, explorer: explorer && !peer};
+  const full = explorerAbsolutePath(workspace, path);
+  if (explorer === undefined && (optionsOnly || isChatArtifact(path)))
+    return chatLinkDialog(full, "Restart Gateway to enable file playback and downloads.");
+  const video = /\.(mp4|webm|mov)$/i.test(path);
+  const audio = /\.(mp3|wav|ogg|m4a)$/i.test(path);
+  if (optionsOnly || isChatArtifact(path)) {
+    const media = video || audio ? document.createElement(video ? "video" : "audio") : null;
+    if (media) {
+      media.controls = true; media.preload = "metadata";
+      media.src = dashboardApiUrl(explorerPath("artifact", workspace, {path}));
+    }
+    return chatLinkDialog(full, (peer ? "Peer file - " : "") + path.split("/").at(-1), media, file);
+  }
+  let doc;
+  try {
+    doc = (!peer && codingDocuments.get(key)) || {
+      ...(image ? {} : await api(explorerPath("file", workspace, {path}))),
+      path, workspace, kind: image ? "image" : "text", read_only: true, linked: true
+    };
+  } catch (error) {
+    if (origin === chatId) chatLinkDialog(full, error.message, null, file);
+    return;
+  }
   if (origin !== chatId) return;
   if (tab !== "coding") {
     const preview = document.createElement(image ? "img" : "pre");
     if (image) preview.src = dashboardApiUrl(explorerPath("image", workspace, {path}));
     else preview.textContent = doc.content;
-    return chatLinkDialog(raw, "Read-only preview", preview);
+    return chatLinkDialog(full, "Read-only preview", preview, file);
   }
   if (!codingDocuments.has(key)) { codingDocuments.set(key, doc); codingDocumentOrder.push(key); }
   if (peer) Object.assign(codingDocuments.get(key), doc, {label: "Peer - " + path.split("/").at(-1)});
   if (narrowCodingLayout.matches) setMobileCodingView("files");
   activateCodingDocument(codingDocuments.get(key));
 }
-async function openChatWorkspacePath(raw) {
+function isChatArtifact(path) {
+  return /\.(mp4|webm|mov|mp3|wav|ogg|m4a|pdf|zip|gz|7z|xlsx?|docx?|pptx?|parquet|avi|mkv)$/i.test(path);
+}
+async function openChatWorkspacePath(raw, side = false, optionsOnly = false) {
   const target = raw.replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+)?|:\d+(?::\d+)?)$/i, "");
-  const path = relativeChatWorkspacePath(target);
+  const source = side ? sideSnapshot : currentChatSnapshot;
+  const root = source?.cwd;
+  const path = relativeChatWorkspacePath(target, root || "");
   try {
-    if (!path || currentChatSnapshot?.mode !== "coding" || !chatId)
-      return await openLinkedProjectFile(target);
+    if (!path || side || optionsOnly || source?.mode !== "coding" || !chatId ||
+        isChatArtifact(path))
+      return await openLinkedProjectFile(target, root, path, optionsOnly);
     if (currentChatSnapshot.cwd && !selectExplorerRoot(currentChatSnapshot.cwd)) return;
     if (narrowCodingLayout.matches) setMobileCodingView("files");
     const existing = codingDocuments.get("file:" + path);
@@ -3650,8 +3716,11 @@ async function openChatWorkspacePath(raw) {
       existing.right = false;
       if (rightFile === existing) showRightFile(null);
     }
-    await loadCodingFile(path);
-  } catch (error) { chatLinkDialog(raw, "Could not open file. " + error.message); }
+    try { await loadCodingFile(path); }
+    catch (_) { await openLinkedProjectFile(target, root, path); }
+  } catch (error) {
+    chatLinkDialog(path && root ? explorerAbsolutePath(root, path) : raw, "Could not open file. " + error.message);
+  }
 }
 $("#coding-edit").onclick = () => {
   if (!codingFile || codingFile.workspace !== activeChatWorkspace || codingFile.read_only || codingFile.kind !== "text" || codingFile.truncated) return;

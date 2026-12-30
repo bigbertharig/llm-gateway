@@ -11,6 +11,7 @@ import re
 from contextlib import asynccontextmanager
 
 import httpx
+from .dashboard.chat_artifacts import relay_artifact
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
@@ -42,7 +43,7 @@ SECURITY_HEADERS = {
         "default-src 'none'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src https://fonts.gstatic.com; connect-src 'self'; "
-        "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
+        "img-src 'self' data: blob:; media-src 'self' blob:; form-action 'self'; frame-ancestors 'none'"
     ),
 }
 
@@ -50,6 +51,8 @@ SECURITY_HEADERS = {
 def _allowed(method: str, path: str) -> bool:
     if path in ("/dashboard/api/connections", "/dashboard/api/components"):
         return method in ("GET", "POST")
+    if path == "/dashboard/api/chat/workspaces/reveal":
+        return method == "POST"
     transfer = re.fullmatch(r'/dashboard/api/transfers(?:/[0-9a-f]{32})?', path)
     if transfer:
         collection = path == '/dashboard/api/transfers'
@@ -60,7 +63,7 @@ def _allowed(method: str, path: str) -> bool:
     if workspace:
         return method in ('GET', 'HEAD') or (method == 'POST' and path.endswith('/file'))
     if method in ("GET", "HEAD"):
-        if re.fullmatch(r"/dashboard/api/chat/workspaces(?:/(?:tree|file|image|search))?", path):
+        if re.fullmatch(r"/dashboard/api/chat/workspaces(?:/(?:tree|file|image|search|artifact))?", path):
             return True
         if re.fullmatch(r"/gpurig/(?:rig|models|benchmarks|upload|cloud|chat|coding)", path):
             return True
@@ -159,6 +162,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *,
         try:
             upstream_route = ("/dashboard/" if route in ("/gpurig", "/gpurig/") else
                               "/dashboard/" + route.removeprefix("/gpurig/") if route.startswith("/gpurig/") else route)
+            if route == "/dashboard/api/chat/workspaces/artifact":
+                return await relay_artifact(request, upstream_route, SECURITY_HEADERS)
             if route.endswith("/turn") and request.headers.get("accept", "").startswith("text/event-stream"):
                 client = request.app.state.client
                 upstream_request = client.build_request(request.method, upstream_route,

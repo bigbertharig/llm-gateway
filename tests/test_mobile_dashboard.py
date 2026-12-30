@@ -424,3 +424,18 @@ def test_model_control_does_not_grant_reviewer_or_access(monkeypatch):
             assert client.post(path + suffix, headers=post, json=body).status_code == 403
         download = client.get("/mobile/api/transfers/" + "b" * 32, headers=identity)
         assert download.headers["content-disposition"] == "attachment; filename=note.txt"
+
+
+def test_workspace_media_proxy(monkeypatch):
+    identity, post = remote_env(monkeypatch, "workspace-read")
+    def upstream(request):
+        assert request.headers["range"] == "bytes=1-3"
+        assert request.url.path == "/dashboard/api/chat/workspaces/artifact"
+        return httpx.Response(206, content=b"abc", headers={"Content-Range": "bytes 1-3/10",
+                              "Content-Type": "video/mp4", "Accept-Ranges": "bytes"})
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        response = client.get("/mobile/api/chat/workspaces/artifact",
+                              headers={**identity, "Range": "bytes=1-3"})
+        assert response.status_code == 206 and response.content == b"abc"
+        assert response.headers["content-range"] == "bytes 1-3/10"
+        assert client.post("/mobile/api/chat/workspaces/reveal", headers=post, json={}).status_code == 403

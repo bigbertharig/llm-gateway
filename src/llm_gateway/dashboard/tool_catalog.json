@@ -1,5 +1,5 @@
 {
-  "imported_at": "2026-12-29T07:17:31+00:00",
+  "imported_at": "2026-12-30T21:34:26+00:00",
   "schema_version": 1,
   "servers": {
     "gateway_reset": {
@@ -1142,6 +1142,85 @@
           },
           "input_schema_sha256": "d568c4fc6eaaea28e2036179ffda937166dcd935160ddeadc98b816e2f41432c",
           "name": "window_type"
+        },
+        {
+          "approval": "automatic",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "frame": {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "frame"
+            ],
+            "type": "object"
+          },
+          "input_schema_sha256": "2450111cf840508e60f1bebaaf16b015693a166aaec26b20fa4bf1db38a84562",
+          "name": "window_record_start"
+        },
+        {
+          "approval": "automatic",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {},
+            "required": [],
+            "type": "object"
+          },
+          "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f",
+          "name": "window_record_stop"
+        },
+        {
+          "approval": "automatic",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "enum": [
+                  "next",
+                  "previous"
+                ],
+                "type": "string"
+              },
+              "frame": {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "frame",
+              "direction"
+            ],
+            "type": "object"
+          },
+          "input_schema_sha256": "2b9dba3a346b0494bb2f933b19cb109b98fd57b60bd5df5e2038443756f1e42e",
+          "name": "window_tab"
+        },
+        {
+          "approval": "automatic",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "frame": {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "text": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "frame",
+              "text"
+            ],
+            "type": "object"
+          },
+          "input_schema_sha256": "bea40799b81c0c45c653da5f571fa4e77d6983a18fbb0182a4b06e4f364001d5",
+          "name": "window_prompt"
         },
         {
           "approval": "automatic",
@@ -2498,6 +2577,6 @@
       ]
     }
   },
-  "source_sha256": "9b482f0a344084f1c64191c07c5e2c0ed54c178c8fff8ba629a510e115510967",
+  "source_sha256": "e0c2fc5556c60b885f19d029dd86371a6a43dc72839a6f682ef4e274685fa0e9",
   "tool_contract_schema": "harness-tool-contract/1"
 }

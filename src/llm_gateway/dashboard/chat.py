@@ -42,7 +42,7 @@ from .coding_workspace import (_windows_open, explorer_location, explorer_mounts
                                read_file, read_image, search_files, save_file)
 from .transfers import chat_image_preview, selected_items
 from .upload_filter import MAX_UPLOAD_BYTES
-from . import task_watches
+from . import chat_artifacts, task_watches
 from . import anchors, dashboard_mcp_servers, peer_preview, tool_runtime
 
 MAX_MESSAGE = 64_000
@@ -2098,15 +2098,31 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 continue
             mounts.extend({"root": str(root), "name": name, "target": str(target)}
                           for name, target in registered.items())
-        return {"workspaces": [str(root) for root in roots], "mounts": mounts,
+        return {"workspaces": [str(root) for root in roots], "mounts": mounts, "explorer": os.name == "nt",
                 "peer_roots": peer_preview.roots(anchors.load_peer(chat_data_root))}
 
+    @r.post("/workspaces/reveal")
+    async def reveal_workspace_file(request: Request, root: str, path: str):
+        if request.headers.get("content-type", "").split(";")[0] != "application/json":
+            raise ManagerError(415, "JSON required")
+        try:
+            workspace = codex.workspace(root)
+            mounts = await asyncio.to_thread(explorer_mounts, workspace)
+            selected, relative, _ = explorer_location(workspace, path, mounts)
+            await asyncio.to_thread(chat_artifacts.reveal, selected, relative)
+            return {"ok": True}
+        except (ValueError, OSError, CodexBridgeError) as exc:
+            raise ManagerError(400, str(exc)) from exc
+
     @r.get("/workspaces/{operation}")
-    async def explore_workspace(operation: str, root: str, path: str = ".", q: str = ""):
+    async def explore_workspace(request: Request, operation: str, root: str, path: str = ".", q: str = "",
+                                download: bool = False):
         try:
             peer = anchors.load_peer(chat_data_root)
             if root in peer_preview.roots(peer):
                 result = await asyncio.to_thread(peer_preview.read, peer, root, path, operation)
+                if operation == "artifact":
+                    return chat_artifacts.artifact_response(None, path, request.headers.get("range"), download, result)
                 headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
                 if operation == "image":
                     data, media_type = result
@@ -2115,6 +2131,9 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             workspace = codex.workspace(root)
             mounts = await asyncio.to_thread(explorer_mounts, workspace)
             selected, relative, mount = explorer_location(workspace, path, mounts)
+            if operation == "artifact":
+                return await asyncio.to_thread(chat_artifacts.artifact_response, selected, relative,
+                                               request.headers.get("range"), download)
             if operation == "tree":
                 result = await asyncio.to_thread(list_files, selected, relative)
                 if mount:

@@ -338,12 +338,15 @@ def test_chat_file_links_target_the_middle_editor_pane():
 
     static = Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static"
     chat = (static / "dashboard-chat.js").read_text(encoding="utf-8")
-    start = chat.index("async function openChatWorkspacePath")
+    start = chat.index("function isChatArtifact")
     opened = chat[start:chat.index('$("#coding-edit")', start)]
     script = """
 const assert = require("node:assert/strict");
 let currentChatSnapshot = {mode: "coding"}, chatId = "chat-1";
 let rightFile, rightCleared = false, loaded = "";
+const sideSnapshot = {mode:"coding", cwd:"other"};
+let linked;
+const openLinkedProjectFile = (...args) => { linked = args; };
 const existing = {right: true};
 const codingDocuments = new Map([["file:results/plot.png", existing]]);
 const narrowCodingLayout = {matches: false};
@@ -359,6 +362,11 @@ rightFile = existing;
   assert.equal(loaded, "results/plot.png");
   assert.equal(rightCleared, true);
   assert.equal(existing.right, false);
+  await openChatWorkspacePath("results/plot.png", true);
+  assert.equal(linked[1], "other");
+  await openChatWorkspacePath("results/plot.png", false, true);
+  assert.equal(linked[3], true);
+  assert.ok(isChatArtifact("recordings/demo.MP4"));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

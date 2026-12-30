@@ -766,7 +766,14 @@ a { color: var(--cool); }
   color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
 }
 .chat-link-dialog::backdrop { background: rgba(0,0,0,.56); }
-.chat-link-dialog button { margin-right: .6rem; }
+.chat-link-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.chat-link-dialog .chat-link-close { flex: none; width: 2rem; height: 2rem; padding: 0; background: transparent;
+  border: 0; border-radius: 5px; color: var(--text); font-size: 1.55rem; line-height: 1; cursor: pointer; }
+.chat-link-dialog .chat-link-close:hover { background: var(--line); }
+.chat-link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.chat-link-actions a { color: var(--cool); text-decoration: underline; }
+.chat-link-dialog [role=status]:not(:empty) { display: block; margin-top: .75rem; }
+.chat-link-dialog :is(video, audio) { display: block; width: 100%; max-height: 52dvh; margin-top: 1rem; }
 .chat-link-dialog input, .chat-link-dialog img { display: block; max-width: 100%; margin-top: 1rem; }
 .chat-link-dialog pre { white-space: pre-wrap; font-family: var(--mono); margin-top: 1rem; }
 

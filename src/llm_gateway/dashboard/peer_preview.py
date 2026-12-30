@@ -47,11 +47,11 @@ def roots(peer):
 
 
 def read(peer, root, path, operation):
-    if (root not in roots(peer) or operation not in ("file", "image") or len(path) > 400
+    if (root not in roots(peer) or operation not in ("file", "image", "artifact") or len(path) > 400
             or "\\" in path or "\x00" in path
             or any(not part or part.startswith(".") for part in path.split("/"))):
         raise ValueError("Invalid peer preview path")
-    limit = MAX_IMAGE_BYTES if operation == "image" else MAX_FILE_BYTES
+    limit = {"image": MAX_IMAGE_BYTES, "artifact": 32_000_000}.get(operation, MAX_FILE_BYTES)
     parts = root[1:].split("/") + path.split("/")
     def read_on_path(alias, address, network):
         command = anchors.lan_ssh(alias, address, network)
@@ -76,6 +76,8 @@ def read(peer, root, path, operation):
         raise ValueError("File unavailable on the peer. Check the path and file permissions.")
     if result.returncode:
         raise ValueError("Peer preview unavailable. Check that both Gateways share a local network.")
+    if operation == "artifact":
+        return result.stdout
     if operation == "image":
         return image_response(result.stdout)
     try:

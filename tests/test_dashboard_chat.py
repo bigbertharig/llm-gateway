@@ -1908,3 +1908,42 @@ def test_peer_preview_is_opt_in_read_only_and_uncached(tmp_path, monkeypatch):
         assert "no-store" in response.headers["cache-control"]
         assert calls == [[["home", "peer", "results", "test name.md"], 1000000]]
         assert client.get(base + "/image", params=params).status_code == 400
+
+
+def test_workspace_artifacts(tmp_path, monkeypatch):
+    from llm_gateway.app import create_app
+    from llm_gateway.settings import Settings
+    from llm_gateway.dashboard import chat_artifacts
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "demo clip.mp4").write_bytes(b"0123456789")
+    (root / "page.html").write_bytes(b"<script>alert(1)</script>")
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    monkeypatch.setenv("CODEX_CHAT_WORKSPACES", str(root))
+    monkeypatch.setenv("GATEWAY_API_KEYS_FILE", str(tmp_path / "missing"))
+    url = "/dashboard/api/chat/workspaces/artifact"
+    params = {"root": str(root), "path": "demo clip.mp4"}
+    with TestClient(create_app(Settings.from_env(), orchestration=None)) as client:
+        for value, expected in [("bytes=2-4", b"234"), ("bytes=-3", b"789"), ("bytes=6-", b"6789")]:
+            result = client.get(url, params=params, headers={"Range": value})
+            assert result.status_code == 206 and result.content == expected
+            assert result.headers["content-type"] == "video/mp4"
+            assert result.headers["content-range"].endswith("/10")
+        assert client.get(url, params=params, headers={"Range": "bytes=10-"}).status_code == 416
+        download = client.get(url, params=dict(params, download=True))
+        assert download.content == b"0123456789"
+        assert download.headers["content-disposition"].startswith("attachment;")
+        html = client.get(url, params=dict(params, path="page.html"))
+        assert html.headers["content-type"] == "application/octet-stream"
+        assert html.headers["content-disposition"].startswith("attachment;")
+        for bad in [dict(params, root=str(tmp_path)), dict(params, path="../demo clip.mp4"),
+                    dict(params, path=".env")]:
+            assert client.get(url, params=bad).status_code == 400
+        calls = []
+        monkeypatch.setattr(chat_artifacts, "reveal", lambda *args: calls.append(args))
+        reveal = url.replace("/artifact", "/reveal")
+        assert client.post(reveal, params=params, json={}).status_code == 200
+        assert client.post(reveal, params=dict(params, path="../bad"), json={}).status_code == 400
+        assert calls == [(root, "demo clip.mp4")]

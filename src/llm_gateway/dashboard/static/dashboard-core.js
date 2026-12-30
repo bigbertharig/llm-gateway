@@ -30,10 +30,15 @@ function appendChatInline(parent, text) {
         link.target = "_blank"; link.rel = "noopener noreferrer"; parent.append(link);
       } else {
         const path = document.createElement("button"); path.type = "button"; path.className = "chat-path-link";
-        path.textContent = label; path.title = "Open workspace file: " + href;
+        path.textContent = label; path.title = "Open file (right-click for options): " + href;
         path.setAttribute("aria-label", "Open " + label + " in the workspace viewer");
+        path.oncontextmenu = event => {
+          if (typeof openChatWorkspacePath !== "function") return;
+          event.preventDefault();
+          return openChatWorkspacePath(href, !!path.closest("#side-messages"), true);
+        };
         path.onclick = async () => {
-          if (typeof openChatWorkspacePath === "function") return openChatWorkspacePath(href);
+          if (typeof openChatWorkspacePath === "function") return openChatWorkspacePath(href, !!path.closest("#side-messages"));
           try { await navigator.clipboard.writeText(href); toast("Copied path: " + href, "good"); }
           catch (e) { toast("Path: " + href); }
         };

@@ -14,6 +14,7 @@ import json
 from contextlib import asynccontextmanager
 
 import httpx
+from .dashboard.chat_artifacts import relay_artifact
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
@@ -65,7 +66,7 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
+        "connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; form-action 'self'; frame-ancestors 'none'"
     ),
 }
 
@@ -106,7 +107,7 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
     if method in ("GET", "HEAD") and re.fullmatch(r"/mobile/api/transfers(?:/[0-9a-f]{32})?", path):
         return "transfer-read", path.replace("/mobile/api", "/dashboard/api", 1)
     if method in ("GET", "HEAD"):
-        if re.fullmatch(r"/mobile/api/chat/workspaces(?:/(?:tree|file|image|search))?", path):
+        if re.fullmatch(r"/mobile/api/chat/workspaces(?:/(?:tree|file|image|search|artifact))?", path):
             return "workspace-read", path.replace("/mobile/api", "/dashboard/api", 1)
         static = {
             "/mobile/api/fleet": ("observe", "/dashboard/api/fleet"),
@@ -127,6 +128,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         }
         if path in static:
             return static[path]
+    if method == "POST" and path == "/mobile/api/chat/workspaces/reveal":
+        return "workspace-write", "/dashboard/api/chat/workspaces/reveal"
     match = re.fullmatch(r"/mobile/api/(?:chat/)?conversations/([0-9a-f]{32})(?:/(.*))?", path)
     if match:
         cid, suffix = match.groups()
@@ -257,6 +260,9 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
         except (ValueError, AttributeError):
             streaming = False
         try:
+            if upstream == "/dashboard/api/chat/workspaces/artifact":
+                return await relay_artifact(request, upstream, HEADERS, {
+                    "X-Remote-Proxy-Token": proxy_token, "X-Mobile-Proxy-Token": proxy_token})
             if streaming:
                 outgoing = request.app.state.client.build_request(
                     request.method, upstream, params=request.url.query, content=body,
