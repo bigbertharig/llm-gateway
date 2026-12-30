@@ -53,3 +53,35 @@ def test_require_gateway_page():
                 assert await fleet_links.responding(client, "https://example.org/") is expected
 
     asyncio.run(run())
+
+
+def test_discovered_gateway_routes_without_topology(monkeypatch):
+    from llm_gateway.dashboard.fleet_discovery import FleetDiscovery, GATEWAY
+
+    monkeypatch.delenv("GATEWAY_FLEET_TOPOLOGY", raising=False)
+    monkeypatch.delenv("MOBILE_TAILSCALE_HOST", raising=False)
+    fleet = FleetInventory(None, None)
+    peer = FleetDiscovery.decode(GATEWAY, {b"node": b"zero", b"title": b"Pi"})
+    monkeypatch.setattr(fleet.discovery, "inventory", lambda kind: [peer] if kind == GATEWAY else [])
+    monkeypatch.setattr(fleet_links, "local_networks", lambda: [IPv4Network("10.0.0.0/24")])
+    nodes = {"zero.example.ts.net": "100.100.1.1"}
+    monkeypatch.setattr(fleet_links, "tailscale_nodes", lambda: nodes)
+    monkeypatch.setattr(fleet_links.socket, "gethostbyname", lambda name: "10.0.0.22")
+    checked = set()
+
+    async def probe(client, url):
+        checked.add(url)
+        return True
+
+    monkeypatch.setattr(fleet_links, "responding", probe)
+    [row] = asyncio.run(fleet.snapshot(None))["peers"]
+    assert row["url"] == "https://zero.example.ts.net/mobile/"
+    assert checked == {row["url"], "http://10.0.0.22:18444/dashboard/rig"}
+    checked.clear()
+    peer["node"] = "other"
+    peer["tailnode"] = "zero"
+    monkeypatch.setattr(fleet_links.socket, "gethostbyname", lambda name: "127.0.0.1")
+    assert asyncio.run(fleet.snapshot(None))["peers"][0]["url"] == row["url"]
+    assert checked == {row["url"]}
+    nodes.clear()
+    assert asyncio.run(fleet.snapshot(None))["peers"] == [{"name": "Pi", "url": ""}]

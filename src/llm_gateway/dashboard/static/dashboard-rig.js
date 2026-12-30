@@ -156,7 +156,7 @@ function renderFleetGateways(fleet) {
     routes(local) + `<a href="${esc(dashboardBase + "/cloud")}">Open Settings</a>`) +
     fleet.peers.map((peer) => card(peer.name, "Peer Gateway", peer.links ? routes(peer.links) :
       peer.url ? `<a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">Open dashboard</a>`
-        : "Discovered on this network. No dashboard link configured.")).join("");
+        : "Discovered on this network. No dashboard route verified yet.")).join("");
 }
 
 function renderFleet(fleet) {

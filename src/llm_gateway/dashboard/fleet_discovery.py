@@ -55,9 +55,13 @@ class FleetDiscovery:
             browse = mode == "browse"
             self.client = AsyncZeroconf(ip_version=IPVersion.V4Only, unicast=browse)
             if not browse:
+                properties = {"node": socket.gethostname(), "title": self.title[:120]}
+                host = os.getenv("MOBILE_TAILSCALE_HOST", "").lower().rstrip(".")
+                if host.endswith(".ts.net"):
+                    properties["tailnode"] = host.split(".", 1)[0]
                 self.info = ServiceInfo(
                     GATEWAY, f"{self.instance}.{GATEWAY}", port=0,
-                    properties={"node": socket.gethostname(), "title": self.title[:120]},
+                    properties=properties,
                     server=f"{self.instance}.local.", host_ttl=45, other_ttl=45,
                 )
                 await self.client.async_register_service(self.info)
@@ -104,6 +108,7 @@ class FleetDiscovery:
             return None
         if service_type == GATEWAY:
             return {"name": properties.get(b"title", b"").decode()[:120] or node,
+                    "node": node.lower(), "tailnode": (properties.get(b"tailnode") or b"").decode().lower(),
                     "url": ""}
         data = json.loads(properties.get(b"report", b"{}"))
         if not isinstance(data, dict):

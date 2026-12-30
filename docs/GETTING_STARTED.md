@@ -7,7 +7,8 @@ it does not need to share a database with another Gateway.
 
 Already have a running Gateway? Start with [security and handoff](#secure-an-existing-gateway).
 For a Pi without a monitor, follow [headless setup](HEADLESS_SETUP.md).
-For a new computer, jump to [Windows](#windows) or [POSIX](#posix).
+For a new computer, jump to [Linux desktop](#linux-desktop), [Windows](#windows)
+or [Raspberry Pi](HEADLESS_SETUP.md).
 
 ## Choose the deployment you want
 
@@ -49,6 +50,27 @@ recipient.
 
 Python 3.11 or newer and Git are required.
 
+### Linux desktop
+
+Use a graphical session with a default browser and Python's `venv` module
+(`python3-venv` on Ubuntu). Run as your own user.
+
+```bash
+git clone https://github.com/bigbertharig/llm-gateway.git
+cd llm-gateway
+bash tools/start-linux.sh
+```
+
+The first run downloads dependencies into `.venv-linux`, creates a private
+profile if needed and opens Settings through a one-time local browser session.
+Keep the terminal open. Press Ctrl+C to stop and run the same script to reopen.
+For an existing installation, stop its listeners before starting this launcher.
+Use `--config PATH` to select a separate profile. The PowerShell tab is Windows-only.
+
+For a [headless Pi](HEADLESS_SETUP.md), use the dedicated kit. For an SSH-only
+Linux server, use the [manual profile](#linux-and-other-posix-systems) and
+configure private remote access after checking local health.
+
 ### Windows
 
 **Step 1. Start locally.** Run these commands in PowerShell as your usual Windows user.
@@ -79,7 +101,12 @@ choose **Enable remote access**. Open the reported HTTPS URL on another
 approved device. See [Windows remote access](DESKTOP_ACCESS.md#optional-windows-network-setup)
 for the required policy and verification steps.
 
-### POSIX
+### Linux and other POSIX systems
+
+For Coding, set `CODEX_CHAT_WORKSPACES` in the Gateway process environment
+before launch. For example, use `export CODEX_CHAT_WORKSPACES="$HOME/projects"`
+for an existing projects directory. A colon separates multiple Linux paths.
+This list replaces the defaults, so include any folders you want to keep.
 
 ```bash
 git clone https://github.com/bigbertharig/llm-gateway.git
@@ -125,6 +152,20 @@ that key in a URL. Remote browser use requires an authenticated HTTPS proxy in
 front of the loopback listener. The proxy must verify the expected host and
 operator identity, apply route permissions and authenticate its upstream request
 to Gateway with a separate private token.
+
+## Optional Harness window tools
+
+In the local desktop launcher, open **Settings → Tool connections · MCP → Harness tools**
+and choose **Install Harness**. Git and internet access are required. This downloads
+reviewed Harness and Freefall revisions into a private virtual environment and
+starts a loopback service. Gateway checks its tools and starts the managed service
+again on future launches. Existing external connections stay operator-managed.
+
+Window tools require an interactive Windows or Linux X11 desktop. Wayland and
+headless sessions are unsupported. To authorize a window for a limited time,
+follow the [Harness grant instructions](https://github.com/bigbertharig/llm-harness/blob/main/docs/WINDOW_TOOLS.md#choose-a-scope-on-the-host)
+using the interpreter under `desktop-data/harness/desktop-venv` and the private
+`desktop-data/harness/connection.json` file. Keep that file private.
 
 ## Secure an existing Gateway
 
@@ -179,9 +220,14 @@ deployments set it to `browse` for queries only, `1` to advertise and browse,
 or `0` to disable. Browsing sends local mDNS queries and asks for unicast
 replies. Two browse-only machines cannot discover one another.
 
-Discovery supplies untrusted names, never permissions or login links.
-Add verified HTTPS URLs to [configured peers](DESKTOP_ACCESS.md#optional-windows-network-setup)
-for clickable links. Verify each direction separately. If a peer is missing,
+An advertising Gateway sends its title, hostname and optional Tailscale device
+label. Fleet checks the hostname on the local subnet at port 18444 and matches
+the device label against online Tailscale peers. Older devices use their hostname
+for both checks. Only responding Gateway pages get links. Discovery grants no
+permissions. Check the destination before signing in.
+
+Each refresh checks up to 32 discovered Gateways. Use [configured peers](DESKTOP_ACCESS.md#optional-windows-network-setup)
+for off-LAN devices or to override discovery by name. If a peer is missing,
 check multicast support, UDP 5353, reply traffic and service address filters.
 Avoid disabling the firewall. A working dashboard connection does not prove
 discovery works, and a Fleet card does not prove the dashboard is reachable.

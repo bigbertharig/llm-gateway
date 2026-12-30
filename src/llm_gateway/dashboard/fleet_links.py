@@ -1,8 +1,10 @@
-"""Live dashboard links for operator-configured peers only."""
+"""Verify configured and LAN-discovered Gateway dashboard routes."""
 import asyncio
 from ipaddress import IPv4Address, IPv4Network
 import json
 import os
+import re
+import socket
 import subprocess
 from urllib.parse import urlsplit
 
@@ -60,21 +62,34 @@ async def responding(client, url):
     return False
 
 
-async def live_links(peers, lan):
+HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+async def discovered_lan(node):
+    if not HOST_LABEL.fullmatch(node):
+        return None
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(socket.gethostbyname, node + ".local"), 2)
+    except (OSError, asyncio.TimeoutError):
+        return None
+
+
+async def live_links(peers, lan, discovered=None):
+    discovered = discovered or {}
     urls = dict(peers)
     host = os.getenv("MOBILE_TAILSCALE_HOST", "").strip().lower().rstrip(".")
     if host.endswith(".ts.net") and all(c.isalnum() or c in ".-" for c in host):
         urls[None] = f"https://{host}/mobile/"
     tails = {name: url for name, url in urls.items()
              if urlsplit(url).hostname.rstrip(".").endswith(".ts.net")}
-    if not tails and not lan:
+    if not tails and not lan and not discovered:
         return {}
     try:
-        networks = await asyncio.to_thread(local_networks) if lan else []
+        networks = await asyncio.to_thread(local_networks) if lan or discovered else []
     except OSError:
         networks = []
-    nodes = await asyncio.to_thread(tailscale_nodes) if tails else {}
-    links = {name: [] for name in set(tails) | set(lan)}
+    nodes = await asyncio.to_thread(tailscale_nodes) if tails or discovered else {}
+    links = {name: [] for name in set(tails) | set(lan) | set(discovered)}
     async with httpx.AsyncClient(trust_env=False, timeout=3, follow_redirects=False) as client:
         async def check(name, kind, ip, url):
             try:
@@ -84,6 +99,20 @@ async def live_links(peers, lan):
                 pass
 
         checks = []
+        async def check_lan(name, node):
+            value = await discovered_lan(node)
+            if value and lan_address(value, networks):
+                await check(name, "LAN", value, f"http://{value}:18444/dashboard/rig")
+
+        # TXT records are hints. Use only the local Tailscale client's online
+        # inventory and fixed dashboard paths, never a URL supplied over mDNS.
+        for name, peer in list(discovered.items())[:32]:
+            checks.append(check_lan(name, peer["node"]))
+            label = peer.get("tailnode") or peer["node"]
+            matches = [dns for dns in nodes if dns.endswith(".ts.net") and dns != host
+                       and dns.split(".", 1)[0] == label]
+            if HOST_LABEL.fullmatch(label) and len(matches) == 1:
+                tails[name] = f"https://{matches[0]}/mobile/"
         for name, value in lan.items():
             ip = lan_address(value, networks)
             if ip:

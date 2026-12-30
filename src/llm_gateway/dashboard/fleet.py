@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import json
 from datetime import datetime, timezone
 import os
@@ -127,13 +128,22 @@ class FleetInventory:
         node_ids = {worker["id"] for worker in workers["nodes"]}
         discovered_workers = {node["id"]: node for node in self.discovery.inventory(CPU)}
         workers["nodes"].extend(node for node_id, node in sorted(discovered_workers.items()) if node_id not in node_ids)
-        peers = {peer["name"]: peer["url"] for peer in self.discovery.inventory(GATEWAY)}
+        broadcasts = self.discovery.inventory(GATEWAY)
+        counts = Counter(peer["name"] for peer in broadcasts)
+        discovered = {}
+        for peer in broadcasts:
+            name = peer["name"]
+            if counts[name] > 1:
+                name = f"{name} ({peer['node']})"
+            if name not in self.peers and name not in self.lan_peers:
+                discovered[name] = peer
+        peers = {name: "" for name in discovered}
         peers.update(self.peers)
-        links = await live_links(self.peers, self.lan_peers)
+        links = await live_links(self.peers, self.lan_peers, discovered)
         own = links.pop(None, [])
         rows = []
         for name in sorted(peers.keys() | links.keys()):
-            if name not in links:
+            if name not in links or (name in discovered and not links[name]):
                 rows.append({"name": name, "url": peers[name]})
             elif links[name]:
                 rows.append({"name": name, "url": links[name][-1]["url"], "links": links[name]})

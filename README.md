@@ -20,8 +20,10 @@ Gateway requests outcomes and presents them.
 
 ## First setup
 
-- **New computer** — start with the [Windows launcher](docs/GETTING_STARTED.md#windows)
-  or [POSIX profile](docs/GETTING_STARTED.md#posix).
+- **Linux desktop** — run `bash tools/start-linux.sh` from the checkout.
+  See [Linux setup](docs/GETTING_STARTED.md#linux-desktop) for prerequisites.
+- **Windows** — use the [Windows launcher](docs/GETTING_STARTED.md#windows).
+- **Linux server** — use the [manual profile](docs/GETTING_STARTED.md#linux-and-other-posix-systems).
 - **Raspberry Pi** — follow the [headless guide](docs/HEADLESS_SETUP.md).
   The kit starts a passwordless HTTP dashboard on the Wi-Fi subnet.
 - **Already installed or handed to you** — [secure the host and check access](docs/GETTING_STARTED.md#secure-an-existing-gateway)

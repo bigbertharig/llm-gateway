@@ -478,7 +478,7 @@ function renderModelAvailability() {
     const names = loaded.map((m) => m.model || m.id).join(", ");
     const foreign = loaded.some((m) => !chatLoadInfo.has(m.id));
     message = foreign
-      ? `${name} is cold. ${names || "Other work"} currently uses the rig and must be released from the Rig tab first.`
+      ? `${name} is cold. ${names || "Other work"} currently uses the rig and must be released from the Fleet tab first.`
       : `${name} is cold. ${names || "Other work"} currently uses the rig; starting it will ask before replacing that load.`;
   } else message = `${name} is cold. The rig is available to load it.`;
   $("#chat-rig-summary").textContent = message;
@@ -504,7 +504,7 @@ function updateChatSwitchUI() {
   warning.hidden = !changing;
   $("#chat-switch").disabled = foreign;
   if (changing) warning.textContent = `${saved} saved ${saved === 1 ? "conversation uses" : "conversations use"} ` +
-    `${chatBoundModel}. ${foreign ? "A non-chat rig model is loaded; release it from Rig before switching. " :
+    `${chatBoundModel}. ${foreign ? "A non-chat rig model is loaded; release it from Fleet before switching. " :
       loaded.length ? `${active || "Some"} live chat ${active === 1 ? "context" : "contexts"} ` +
       `will reset when ${selected} loads. ` : ""}` +
     "Saved messages stay here; the new model receives their text on the next turn, up to its context limit.";
@@ -1215,7 +1215,6 @@ async function loadUploads() {
   const result = await api("transfers");
   uploadedFiles = result.transfers || [];
   $("#upload-connection-title").textContent = "Upload inbox ready";
-  $("#upload-setup-help").hidden = true;
   const list = $("#upload-list");
   if (!list) return;
   list.replaceChildren();
@@ -2463,7 +2462,7 @@ $("#chat-restore").onclick = async () => {
   const target = chatBoundModel;
   const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== target);
   if (loaded.some((m) => !chatLoadInfo.has(m.id))) {
-    toast("A non-chat rig model is loaded. Release it from Rig before restoring this chat.", "bad"); return;
+    toast("A non-chat rig model is loaded. Release it from Fleet before restoring this chat.", "bad"); return;
   }
   if (loaded.length && !confirm(`Reload ${target} and resume this saved conversation?\n\n` +
       `${loaded.reduce((n, m) => n + (m.live_chats || 0), 0)} live chat context(s) on ` +
@@ -2535,7 +2534,7 @@ $("#chat-new").onclick = async () => {
     const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== selected);
     if (selected !== "Claude" && loaded.length && !chatLoadInfo.get(selected)?.ready) {
       if (loaded.some((m) => !chatLoadInfo.has(m.id))) {
-        toast("A non-chat rig model is loaded. Release it from Rig before loading another chat model.", "bad"); return;
+        toast("A non-chat rig model is loaded. Release it from Fleet before loading another chat model.", "bad"); return;
       }
       const live = loaded.reduce((n, m) => n + (m.live_chats || 0), 0);
       if (!confirm(`Load ${selected} for a new chat?\n\nThis resets ${live} live chat context(s) on ` +

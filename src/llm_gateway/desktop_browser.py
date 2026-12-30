@@ -1,4 +1,4 @@
-"""Local browser entry point for an independent Windows Gateway profile."""
+"""Local browser entry point for an independent Gateway profile."""
 import argparse
 import asyncio
 import hashlib
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -17,13 +18,27 @@ import urllib.request
 import webbrowser
 
 import uvicorn
-import win32api
-import win32event
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from . import lan_dashboard, profile
-from .windows_acl import create_private_directory, require_private_acl
+from .harness_install import HarnessInstall
+if os.name == "nt":
+    import win32api
+    import win32event
+    from .windows_acl import create_private_directory, require_private_acl
+    launch_errors = (OSError, ValueError, RuntimeError, win32event.error)
+else:
+    launch_errors = (OSError, ValueError, RuntimeError)
+
+    def require_private_acl(path):
+        info = path.lstat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o077 or path.is_symlink():
+            raise PermissionError(f"Expected owner-only access to {path}")
+
+    def create_private_directory(path):
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        require_private_acl(path)
 
 HOST = "127.0.0.1:18444"
 ORIGIN = "http://" + HOST
@@ -92,7 +107,8 @@ class Listener:
                                                    timeout_graceful_shutdown=4,
                                                    access_log=False, log_config=None))
         self.socket = socket.socket()
-        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
+        self.socket.setsockopt(socket.SOL_SOCKET, option, 1)
         self.socket.bind(("127.0.0.1", port))
         self.socket.listen()
 
@@ -117,6 +133,7 @@ class Gateway:
         self.cfg = profile.load_profile(config)
         self.settings = profile.configure(self.cfg)
         self.core = self.mobile = self.login = None
+        self.harness = HarnessInstall(self.cfg["data_dir"], create_private_directory)
         self.target = f"http://127.0.0.1:{self.cfg['mobile']['port']}"
         self.upstream = f"http://127.0.0.1:{self.cfg['gateway_port']}"
         self.identity = None
@@ -136,8 +153,11 @@ class Gateway:
         await asyncio.to_thread(http_check, self.upstream + "/dashboard/", 401)
         if self.cfg["mobile"]["enabled"]:
             await self.start_mobile()
+        if self.harness.marker.exists() and self.harness.config.exists() and self.harness.python.is_file():
+            self.harness.start()
 
     async def stop(self):
+        await self.harness.stop()
         for listener in (self.mobile, self.core):
             if listener:
                 await listener.stop()
@@ -189,7 +209,7 @@ class Gateway:
         if action == "login" and state.get("action") == "login":
             self.login = subprocess.Popen(["tailscale", "up"], stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                          creationflags=subprocess.CREATE_NO_WINDOW)
+                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return {"message": "Complete sign-in in your browser, then choose Refresh."}
         if action == "enable" and state.get("action") == "enable":
             if approved != self.identity:
@@ -242,7 +262,7 @@ def create_app(gateway, ticket):
     session = secrets.token_urlsafe(32)
     expires = time.monotonic() + 120
     from .dashboard.terminal import register_terminal, terminal_assets
-    terminal_enabled = gateway.cfg["desktop_terminal"]
+    terminal_enabled = os.name == "nt" and gateway.cfg["desktop_terminal"]
     if terminal_enabled:
         register_terminal(app, session, COOKIE, HOST, ORIGIN)
 
@@ -287,6 +307,17 @@ def create_app(gateway, ticket):
             asset = terminal_assets[path]
             return Response(asset.read_bytes(), media_type="text/css" if path.endswith(".css") else "text/javascript",
                             headers=headers)
+        if path == "/dashboard/api/harness-install":
+            if request.method == "GET":
+                return JSONResponse(gateway.harness.status(), headers=headers)
+            if request.method != "POST":
+                return Response(status_code=405, headers=headers)
+            try:
+                if await request.json() != {"action": "install"}:
+                    return Response(status_code=400, headers=headers)
+            except ValueError:
+                return Response(status_code=400, headers=headers)
+            return JSONResponse(gateway.harness.start(), headers=headers)
         if path == LOCAL_API and request.method in ("GET", "POST"):
             async with lock:
                 try:
@@ -362,9 +393,17 @@ async def serve(gateway, event):
     try:
         await gateway.start_core()
         await browser.start()
+        if os.name == "posix":
+            # Stop the browser first so its upstream stays available while requests drain.
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(sig, setattr, browser.server, "should_exit", True)
         print(f"Gateway is ready at {ORIGIN}{PAGE}", flush=True)
-        webbrowser.open(ORIGIN + "/#" + ticket)
-        while not browser.task.done():
+        if not await asyncio.to_thread(webbrowser.open, ORIGIN + "/#" + ticket):
+            browser.server.should_exit = True
+            await browser.task
+            raise RuntimeError("Could not open Settings. Start from a graphical desktop with a default browser.")
+        while event is not None and not browser.task.done():
             if win32event.WaitForSingleObject(event, 0) == win32event.WAIT_OBJECT_0:
                 browser.server.should_exit = True
                 break
@@ -375,13 +414,20 @@ async def serve(gateway, event):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Start the local Windows Gateway and open Settings.")
+    parser = argparse.ArgumentParser(description="Start the local Gateway and open Settings.")
     parser.add_argument("--config", type=Path, default=profile.default_path())
     parser.add_argument("--desktop-shortcut", action="store_true", help="Create an optional desktop shortcut.")
     parser.add_argument("--restart", action="store_true", help="Stop the previous instance of this profile first.")
     args = parser.parse_args()
+    if os.name != "nt" and (args.desktop_shortcut or args.restart):
+        parser.error("--desktop-shortcut and --restart are Windows-only")
+    if os.name != "nt":
+        os.umask(0o077)
     config = args.config.expanduser().absolute()
     prepare(config)
+    if os.name != "nt":
+        asyncio.run(serve(Gateway(config), None))
+        return
     if args.desktop_shortcut:
         create_shortcut(config)
     if args.restart:
@@ -402,8 +448,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, RuntimeError, win32event.error) as exc:
-        if sys.stderr is None:
+    except launch_errors as exc:
+        if os.name == "nt" and sys.stderr is None:
             win32api.MessageBox(0, str(exc), "LLM Gateway", 0x10)
         else:
             print(str(exc), file=sys.stderr)

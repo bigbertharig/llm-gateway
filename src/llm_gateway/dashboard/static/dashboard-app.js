@@ -95,7 +95,9 @@ let fleetInstalled = false;
 function showFleetSetup() {
   fleetInstall.hidden = rigConfigured || fleetInstalled || dashboardSurface === "remote";
   showRigConnection(fleetInstalled ? "Orchestration installed" : "Fleet setup",
-    !fleetInstalled && dashboardSurface === "remote" ? "Open the local dashboard to install Orchestration." : "");
+    fleetInstalled ? "Fleet reporting is ready. See Models to connect a controller for local models. For cloud providers, open Settings." :
+    dashboardSurface === "remote" ? "Open the local dashboard to install Orchestration for Fleet reporting. For cloud providers, open Settings." :
+    "Install Orchestration to report this machine to Fleet. See Models to connect a controller for local models. For cloud providers, open Settings.");
 }
 if (dashboardSurface !== "remote" && !rigConfigured) {
   fleetInstall.hidden = false;
@@ -109,7 +111,7 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
     showFleetSetup();
     installButton.disabled = busy;
     installButton.classList.toggle("installing", busy);
-    installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware?" : "Installing?")
+    installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware..." : "Installing...")
       : "Install Orchestration";
     status.textContent = result.message || "";
     if (busy) installPoll = setTimeout(() => checkInstall(false), 1000);
@@ -222,8 +224,52 @@ if (dashboardSurface === "remote") {
   if (!hasDashboardPermission("agent-command")) $("#coding-diff").hidden = true;
   if (!hasDashboardPermission("rig-control")) $("#load-form").hidden = true;
 }
+let harnessInstaller;
 show(tab, "replace");
 setInterval(() => { if (!document.hidden && tab !== "cloud") refresh(false); }, 2500);
+
+function createHarnessInstaller() {
+  const controls = document.createElement("div");
+  const note = document.createElement("p");
+  note.className = "line";
+  note.textContent = "Installation downloads Harness and Freefall. Window access still requires a separate, time-limited grant on this computer.";
+  const button = document.createElement("button");
+  button.className = "act";
+  button.type = "button";
+  const status = document.createElement("p");
+  status.className = "line";
+  status.setAttribute("role", "status");
+  controls.append(note, button, status);
+  button.hidden = note.hidden = true;
+  let timer, pending = false, installing = false;
+  async function check(start = false) {
+    if (pending) return;
+    clearTimeout(timer);
+    pending = true;
+    button.disabled = true;
+    if (start) status.textContent = "Starting Harness…";
+    try {
+      const result = await api("harness-install", start ? {action: "install"} : undefined);
+      const finished = start || installing;
+      installing = result.state === "installing";
+      button.hidden = !["available", "error", "installing"].includes(result.state);
+      note.hidden = button.hidden;
+      button.disabled = installing;
+      button.textContent = installing ? "Installing…"
+        : result.state === "error" ? "Retry installation" : "Install Harness";
+      status.textContent = result.message || "";
+      if (installing) timer = setTimeout(check, 1500);
+      else if (finished) await loadConnections();
+    } catch (error) {
+      button.hidden = note.hidden = true;
+      status.textContent = [404, 405].includes(error.status) ? "" : error.message;
+    } finally {
+      pending = false;
+    }
+  }
+  button.onclick = () => check(true);
+  return {controls, check};
+}
 
 async function loadConnections() {
   const panel = $("#mcp-rows");
@@ -255,6 +301,11 @@ async function loadConnections() {
           : row.status === "Review required" ? "Community candidate. No tools installed."
           : (row.mobile ? "On mobile allowlist" : "Outside mobile allowlist") + " · " + row.tools.join(", ");
         details.append(description);
+        if (row.id === "harness_tools" && dashboardSurface === "local") {
+          harnessInstaller ??= createHarnessInstaller();
+          details.append(harnessInstaller.controls);
+          void harnessInstaller.check();
+        }
         for (const item of row.usage) {
           const line = document.createElement("div");
           line.className = "line";

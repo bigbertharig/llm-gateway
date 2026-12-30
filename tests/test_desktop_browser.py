@@ -1,16 +1,12 @@
-"""The Windows browser uses a private profile and a one-time local session."""
+"""The desktop browser uses a private profile and a one-time local session."""
 import asyncio
 import json
 import os
-import sys
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-
-if sys.platform != "win32":
-    pytest.skip("Windows browser launcher", allow_module_level=True)
 
 from llm_gateway import desktop_browser as browser
 
@@ -27,6 +23,7 @@ def gateway(tmp_path, monkeypatch):
 @pytest.mark.parametrize("enabled", [True, False])
 def test_desktop_terminal_switch(gateway, enabled):
     gateway.cfg["desktop_terminal"] = enabled
+    enabled = enabled and os.name == "nt"
     app = browser.create_app(gateway, "ticket")
     assert any(route.path == "/dashboard/terminal" for route in app.routes) is enabled
     with TestClient(app, base_url=browser.ORIGIN, client=("127.0.0.1", 12345)) as client:
@@ -48,6 +45,25 @@ def test_new_profile_is_local_and_reused(gateway):
     assert gateway.cfg["device"]["role"] == "manager"
     assert not gateway.cfg["mobile"]["enabled"]
     assert os.environ["CODEX_CHAT_WORKSPACES"] == str(gateway.cfg["data_dir"] / "workspace")
+
+
+def test_harness_setup_requires_local_session_and_fixed_action(gateway, monkeypatch):
+    path = "/dashboard/api/harness-install"
+    headers = {"Origin": browser.ORIGIN}
+    app = browser.create_app(gateway, "ticket")
+    monkeypatch.setattr(gateway.harness, "start", lambda: {"state": "installing"})
+    with TestClient(app, base_url=browser.ORIGIN, client=("127.0.0.1", 12345)) as client:
+        assert client.get(path).status_code == 401
+        assert client.post("/session", json={"ticket": "ticket"}, headers=headers).status_code == 204
+        assert client.post(path, json={"action": "install"}).status_code == 403
+        assert client.post(path, json={"action": "install", "url": "other"}, headers=headers).status_code == 400
+        assert client.post(path, json={"action": "install"}, headers=headers).json()["state"] == "installing"
+
+
+def test_harness_setup_preserves_external_service(gateway, monkeypatch):
+    monkeypatch.setenv("HARNESS_CONNECTION_FILE", "operator-managed.json")
+    assert gateway.harness.start()["state"] == "external"
+    assert gateway.harness.job is None
 
 
 def test_browser_authentication(gateway, monkeypatch):
