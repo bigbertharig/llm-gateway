@@ -4,6 +4,7 @@ Gateway serves the dashboard at `/dashboard/`. Its Rig view reads Gateway Manage
 
 | View | Current source | Main use |
 |---|---|---|
+| Settings | Local account and connection status | [Connect providers](CLOUD_CONNECTORS.md#first-sign-in), review limits and manage tools. |
 | Rig | Gateway Manager and `rig observe` | Hardware health, GPU use, loaded services, reservations, jobs, and operator actions. |
 | Models | Imported model catalog | Reviewed model offers, capability and placement evidence. |
 | Benchmarks | Imported model evidence | Published scores, speed, and context measurements. |
@@ -26,7 +27,7 @@ The Chat and Coding availability details show every resident chat model, includi
 
 - `src/llm_gateway/dashboard/routes.py`: dashboard API and manager actions.
 - `src/llm_gateway/dashboard/sources.py`: local imported model and benchmark summaries.
-- `src/llm_gateway/dashboard/static/`: desktop and mobile presentation. The desktop page loads ordered, versioned CSS and JavaScript assets: shared helpers and cloud settings, Rig, Models, Benchmarks, shared Chat/Coding, and tab/refresh coordination. Static assets cache across reloads; the HTML remains uncached so it can point to the current version. Hidden desktop tabs pause automatic refresh and refresh when visible again. Mobile remains a separate view.
+- `src/llm_gateway/dashboard/static/`: desktop and mobile presentation. The desktop page loads ordered, versioned CSS and JavaScript assets: shared helpers and cloud settings, Rig, Models, Benchmarks, shared Chat/Coding, and tab/refresh coordination. Static assets cache across reloads; the HTML remains uncached so it can point to the current version. Settings loads on entry and on request. Returning from a provider tab leaves pending sign-ins in place. Other views resume automatic refresh when visible.
 - `src/llm_gateway/mobile_dashboard.py`: tailnet operator forwarding and named permissions.
 - `tests/test_dashboard.py`, `tests/test_mobile_dashboard.py`: focused route and presentation contracts.
 

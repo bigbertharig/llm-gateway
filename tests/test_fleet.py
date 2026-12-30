@@ -365,3 +365,28 @@ def test_fleet_presents_recipients_separately_from_compute_and_peers(monkeypatch
     assert result["peers"] == []
     assert result["rigs"] == []
     assert result["workers"] == {"enabled": False, "nodes": [], "swarms": []}
+
+
+def test_browse_only_fleet_requests_replies_without_advertising(monkeypatch):
+    from unittest.mock import AsyncMock, patch
+    from types import SimpleNamespace
+    from llm_gateway.dashboard.fleet_discovery import FleetDiscovery, GATEWAY
+
+    async def exercise():
+        discovery = FleetDiscovery("Local")
+        with patch("zeroconf.asyncio.AsyncZeroconf") as client, patch("zeroconf.asyncio.AsyncServiceBrowser") as browser:
+            client.return_value.async_close = AsyncMock()
+            browser.return_value.async_cancel = AsyncMock()
+            await discovery.start()
+            assert client.call_args.kwargs["unicast"] is True
+            client.return_value.async_register_service.assert_not_called()
+            discovery.read = AsyncMock()
+            discovery.changed(None, GATEWAY, "peer", SimpleNamespace(name="Added"))
+            await asyncio.sleep(0)
+            discovery.read.assert_awaited_once()
+            await discovery.close()
+            client.return_value.async_unregister_service.assert_not_called()
+            client.return_value.async_close.assert_awaited_once()
+
+    monkeypatch.setenv("GATEWAY_FLEET_DISCOVERY", "browse")
+    asyncio.run(exercise())

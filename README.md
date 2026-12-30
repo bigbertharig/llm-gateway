@@ -18,9 +18,18 @@ models run. Profile selection, fit, placement, admission, leases,
 loading/unloading, context allocation and recovery all live in Orchestration;
 Gateway requests outcomes and presents them.
 
-**New installation:** start with [Getting started](docs/GETTING_STARTED.md).
+## First setup
 
-[Headless setup on a Raspberry Pi Zero 2 W](docs/HEADLESS_SETUP.md) covers a standalone Wi-Fi controller for trusted networks.
+- **New computer** — start with the [Windows launcher](docs/GETTING_STARTED.md#windows)
+  or [POSIX profile](docs/GETTING_STARTED.md#posix).
+- **Raspberry Pi** — follow the [headless guide](docs/HEADLESS_SETUP.md).
+  The kit starts a passwordless HTTP dashboard on the Wi-Fi subnet.
+- **Already installed or handed to you** — [secure the host and check access](docs/GETTING_STARTED.md#secure-an-existing-gateway)
+  before connecting accounts. Anyone who can use the local dashboard can operate Gateway.
+
+[Connect a provider](docs/CLOUD_CONNECTORS.md#first-sign-in) ·
+[Find another Gateway](docs/GETTING_STARTED.md#find-another-gateway) ·
+[Fix a connection](docs/GETTING_STARTED.md#connection-checks)
 
 ## Install and run
 

@@ -125,6 +125,13 @@ flow before adding automatic startup.
 
 ## Optional Windows network setup
 
+The launcher normally keeps Codex under the profile data directory. When
+migrating an existing installation, set `GATEWAY_CODEX_HOME` to the absolute
+path of that installation's private Codex directory before starting the launcher.
+The directory must pass the same private ACL checks. Keep each operator's
+credentials separate. See [Fleet discovery](GETTING_STARTED.md#find-another-gateway)
+for optional local browsing.
+
 Start the [local Windows dashboard](GETTING_STARTED.md#windows) first. The
 launcher opens Settings at `http://127.0.0.1:18444/dashboard/cloud` using a
 short-lived, single-use browser ticket. The browser receives a session cookie.

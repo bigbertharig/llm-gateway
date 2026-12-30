@@ -134,3 +134,27 @@ def test_listener_shutdown_with_live_dashboard_stream():
         assert listener.task.done()
 
     asyncio.run(exercise())
+
+
+def test_browser_fleet_discovery_is_opt_in(gateway, monkeypatch):
+    topology = gateway.config.parent / "fleet-topology.json"
+    monkeypatch.delenv("GATEWAY_FLEET_TOPOLOGY", raising=False)
+    monkeypatch.delenv("GATEWAY_FLEET_DISCOVERY", raising=False)
+    browser.prepare(gateway.config)
+    assert os.environ["GATEWAY_FLEET_DISCOVERY"] == "0"
+    topology.write_text('{"schema":"gateway-fleet-topology/1","discovery":"browse"}')
+    browser.prepare(gateway.config)
+    assert os.environ["GATEWAY_FLEET_DISCOVERY"] == "0"
+    monkeypatch.delenv("GATEWAY_FLEET_DISCOVERY")
+    browser.prepare(gateway.config)
+    assert os.environ["GATEWAY_FLEET_DISCOVERY"] == "browse"
+
+
+def test_existing_private_codex_home(gateway, monkeypatch):
+    home = gateway.config.parent / "existing-codex"
+    monkeypatch.setenv("GATEWAY_CODEX_HOME", str(home))
+    browser.prepare(gateway.config)
+    assert home.is_dir() and os.environ["CODEX_HOME"] == str(home)
+    monkeypatch.setenv("GATEWAY_CODEX_HOME", "relative")
+    with pytest.raises(ValueError, match="absolute private"):
+        browser.prepare(gateway.config)

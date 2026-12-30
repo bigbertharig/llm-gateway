@@ -314,13 +314,20 @@ def prepare(config):
         workspace = root / "workspace"
         workspace.mkdir(parents=True, exist_ok=True)
         os.environ["CODEX_CHAT_WORKSPACES"] = str(workspace)
-    codex_home = root / "codex"
+    # Migrated installations may already have a dedicated, ACL-protected home.
+    codex_home = Path(os.getenv("GATEWAY_CODEX_HOME") or root / "codex")
+    if not codex_home.is_absolute():
+        raise ValueError("GATEWAY_CODEX_HOME must be an absolute private directory")
     create_private_directory(codex_home)
     os.environ["CODEX_HOME"] = str(codex_home)
-    os.environ.setdefault("GATEWAY_FLEET_DISCOVERY", "0")
     topology = config.parent / "fleet-topology.json"
     if topology.is_file():
         os.environ.setdefault("GATEWAY_FLEET_TOPOLOGY", str(topology))
+    # Desktop profiles must opt in to LAN queries. Never advertise from a topology file.
+    path = os.getenv("GATEWAY_FLEET_TOPOLOGY")
+    if "GATEWAY_FLEET_DISCOVERY" not in os.environ:
+        browse = path and json.loads(Path(path).read_text(encoding="utf-8")).get("discovery") == "browse"
+        os.environ["GATEWAY_FLEET_DISCOVERY"] = "browse" if browse else "0"
 
 
 def create_shortcut(config):

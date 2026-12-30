@@ -11,6 +11,9 @@ and accessing workspace files. HTTP leaves traffic, including API keys and
 sign-in codes, unencrypted. Never forward this port from the internet. Use
 the SSH option below before entering credentials on a shared network.
 
+If the Pi already has Gateway, [secure and update the installation](GETTING_STARTED.md#secure-an-existing-gateway)
+before adding accounts. A new owner should have independent keys and a private backup.
+
 ## Add Gateway to an accessible Pi
 
 Use a 64-bit kernel, Raspberry Pi OS Lite Bookworm, Python 3, systemd, wlan0
@@ -41,8 +44,10 @@ Checksums detect damage in transit. Only install a kit from a trusted source.
    `hostname -I` on the Pi. Reserve its address in DHCP if desired.
 2. Open `http://PI_IP:18444/dashboard/coding` from the same Wi-Fi subnet.
    Replace PI_IP. For example, `http://192.168.1.42:18444/dashboard/coding`.
-3. Open **Settings** at `/dashboard/cloud`. Connect one provider. Follow its
-   device sign-in instructions or enter an API key and select a model.
+3. Confirm the dashboard title, then [secure access](#more-secure-options).
+   If you need the optional LAN-only Tailscale enrollment helper, use it on
+   an isolated network before closing the LAN listener. Follow the
+   [provider walkthrough](CLOUD_CONNECTORS.md#first-sign-in) over a protected session.
 4. Try a short message in **Chat**. Coding starts with an empty
    `/data/workspace`. Use one client at a time on a 512 MB Zero 2 W.
    Large sessions may exhaust memory. No existing account or workspace is imported.
@@ -55,12 +60,30 @@ and projects are not automatically visible inside it.
 
 ## More secure options
 
-- Restrict TCP 18444 with a firewall to a trusted computer or isolated VLAN.
-  This limits who can connect. HTTP traffic is still readable on the network.
-- For encrypted, authenticated access, run
-  `sudo systemctl disable --now gateway-lan` on the Pi, then run
-  `ssh -N -L 127.0.0.1:18444:127.0.0.1:18080 USER@PI_IP` on your computer.
-  Keep that session open and visit `http://127.0.0.1:18444/dashboard/coding`.
+For a single administrator, test a tunnel first. From the client computer run
+the following command with your own SSH username and Pi address. Verify the
+host key. The local port 18445 avoids a conflict with a desktop Gateway.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18445:127.0.0.1:18080 USER@PI_IP
+```
+
+Keep the terminal open. Check `http://127.0.0.1:18445/dashboard/cloud` and verify
+the title. In a separate SSH session on the Pi, run the following commands
+**only for the standard kit**. Custom installations can have different service
+names. Keep the backend running.
+
+```sh
+sudo systemctl disable --now gateway-lan
+systemctl is-active gateway-zero
+systemctl is-enabled gateway-lan
+```
+
+Expect `active` and `disabled` respectively. The disabled check returns a
+nonzero exit code. Confirm the tunnel still works and the former Wi-Fi URL
+fails from another device. A firewall allowlist can limit temporary LAN access
+but cannot encrypt HTTP. The SSH tunnel ends when you close its terminal.
+
 - For multiple operators use an authenticated HTTPS deployment. Review
   [remote access](REMOTE_ACCESS_SECURITY.md) and the repository's
   `deploy/pi-lan-dashboard.nginx.conf.template` for client certificates.
@@ -94,6 +117,16 @@ To retry, recreate WIFI.txt and reboot. Try `http://gateway-zero.local:18444/das
 where mDNS works, or look up gateway-zero in the router.
 
 ## Troubleshooting
+
+For a Zero 2 W, use a compatible 2.4 GHz network, the correct wireless country,
+exact SSID and a reliable supply. A blinking LED alone cannot confirm Wi-Fi or
+installation. Allow first boot and any automatic reboot to finish. Check DHCP
+leases before interrupting power. A second manual boot is not a required step.
+Use a clean shutdown before moving the card. A phone hotspot can isolate clients
+even when it lists both devices. Recheck the address on the destination network.
+The kit uses `wlan0` for its LAN checks even when Ethernet is plugged in.
+See [connection checks](GETTING_STARTED.md#connection-checks) for phone DNS,
+browser, firewall and Fleet issues. Keep logs private and redact sign-in links.
 
 Check `gateway-install.log` on bootfs for the card method. Before first boot
 only, restoring cmdline.pre-gateway and config.pre-gateway over their matching

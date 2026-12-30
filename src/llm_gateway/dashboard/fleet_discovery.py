@@ -40,7 +40,8 @@ class FleetDiscovery:
         self.tasks = set()
 
     async def start(self):
-        if os.getenv("GATEWAY_FLEET_DISCOVERY", "1") == "0":
+        mode = os.getenv("GATEWAY_FLEET_DISCOVERY", "1")
+        if mode == "0":
             return
         try:
             from zeroconf import IPVersion, ServiceInfo
@@ -48,14 +49,18 @@ class FleetDiscovery:
         except ImportError:
             log.warning("Install Gateway dependencies to enable Fleet LAN discovery")
             return
-        self.client = AsyncZeroconf(ip_version=IPVersion.V4Only)
-        self.info = ServiceInfo(
-            GATEWAY, f"{self.instance}.{GATEWAY}", port=0,
-            properties={"node": socket.gethostname(), "title": self.title[:120]},
-            server=f"{self.instance}.local.", host_ttl=45, other_ttl=45,
-        )
         try:
-            await self.client.async_register_service(self.info)
+            # A roaming laptop can receive replies on its query socket without
+            # opening inbound multicast or publishing its name to the LAN.
+            browse = mode == "browse"
+            self.client = AsyncZeroconf(ip_version=IPVersion.V4Only, unicast=browse)
+            if not browse:
+                self.info = ServiceInfo(
+                    GATEWAY, f"{self.instance}.{GATEWAY}", port=0,
+                    properties={"node": socket.gethostname(), "title": self.title[:120]},
+                    server=f"{self.instance}.local.", host_ttl=45, other_ttl=45,
+                )
+                await self.client.async_register_service(self.info)
             self.browser = AsyncServiceBrowser(self.client.zeroconf, [GATEWAY, RIG, CPU],
                                                handlers=[self.changed])
         except OSError:
@@ -63,7 +68,7 @@ class FleetDiscovery:
             await self.close()
 
     def changed(self, zeroconf, service_type, name, state_change):
-        if name == self.info.name:
+        if self.info and name == self.info.name:
             return
         if state_change.name == "Removed":
             self.rows.pop(name, None)

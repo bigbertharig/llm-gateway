@@ -5,6 +5,10 @@ door. It can be installed on a laptop, desktop, server or small controller. A
 Gateway installation owns its own data, credentials, ports and remote address;
 it does not need to share a database with another Gateway.
 
+Already have a running Gateway? Start with [security and handoff](#secure-an-existing-gateway).
+For a Pi without a monitor, follow [headless setup](HEADLESS_SETUP.md).
+For a new computer, jump to [Windows](#windows) or [POSIX](#posix).
+
 ## Choose the deployment you want
 
 | Goal | Profile mode | What to connect |
@@ -20,8 +24,9 @@ owns those decisions. Gateway owns the user interface, saved conversations,
 provider connections, approvals and authenticated ingress.
 
 Two Gateways can coexist on one private network. Give each one a different
-profile, storage directory, backend and proxy ports, credentials, machine
-identity and private HTTPS URL. Conversations continue across clients that open
+profile, storage directory, credentials, machine identity, dashboard title
+and private HTTPS URL. Choose distinct ports when sharing a host. Separate
+machines can use the same ports. Conversations continue across clients that open
 the same Gateway; separate Gateways intentionally keep separate histories.
 
 ## Choose the device role
@@ -120,6 +125,77 @@ that key in a URL. Remote browser use requires an authenticated HTTPS proxy in
 front of the loopback listener. The proxy must verify the expected host and
 operator identity, apply route permissions and authenticate its upstream request
 to Gateway with a separate private token.
+
+## Secure an existing Gateway
+
+1. **Keep a recovery path.** Verify the machine and profile, identify what starts
+   the backend and its proxy, and test a second SSH session or local console
+   before changing access. Back up configuration and data privately. Confirm
+   you can restore them. Finish pending sign-ins and jobs before restarting.
+2. **Take ownership.** Change temporary passwords with `passwd` on Linux.
+   Test your own SSH key before removing former operators' keys. Review sudo
+   access, saved Wi-Fi networks, provider sessions, API keys, tool grants,
+   Fleet peers, shared storage and tailnet membership. Remove inherited access,
+   revoke old tokens at their issuers and rotate exposed secrets. If you cannot
+   establish who controlled the image, start from a trusted clean install.
+3. **Update the host.** On Windows, run Windows Update. On Raspberry Pi OS
+   or Debian, check free space with `df -h /`, then run `sudo apt update`,
+   review `apt list --upgradable` and run `sudo apt upgrade`. Review proposed
+   changes before accepting. Reboot when required, one host at a time. Update
+   Gateway, its Python environment, bundled clients and Tailscale separately
+   as applicable. A host upgrade does not refresh a headless kit's bundled
+   runtime. Never rerun its first-install script over a working installation.
+4. **Protect the dashboard before signing in.** Keep the backend on loopback.
+   For the Pi kit, [test SSH forwarding and close the LAN listener](HEADLESS_SETUP.md#more-secure-options).
+   Use an authenticated HTTPS front door for other devices. Tailscale enrollment
+   alone leaves any existing HTTP listener open. Keep router port forwarding
+   and Funnel off. HTTPS protects traffic. Access rules decide who gets in.
+5. **Verify from two devices.** Open the intended dashboard, confirm its title
+   and wait for a fresh status. Test a device that should be denied as well.
+   Check that old links and plaintext ports are closed. Repeat after a reboot.
+   Then [connect one provider](CLOUD_CONNECTORS.md#first-sign-in), send a short
+   message and verify it reopens. Keep the recovery procedure in a
+   [private deployment note](DEPLOYMENT_NOTES.md).
+
+## Find another Gateway
+
+Give each host a distinct hostname and set `GATEWAY_DASHBOARD_TITLE` in its
+service environment. An optional `GATEWAY_DASHBOARD_THEME` of `blue`, `green`,
+`purple`, `pink` or `black` helps distinguish dashboards. Verify the title
+before signing in. The same name can collapse two entries into one Fleet card.
+
+The Windows launcher defaults to discovery off. To look for local peers without
+advertising the laptop, add `"discovery": "browse"` to the existing
+`fleet-topology.json` beside the active profile. Preserve any peers and
+controllers. For a new file use this example.
+
+```json
+{"schema":"gateway-fleet-topology/1","discovery":"browse","peers":{}}
+```
+
+Restart the launcher and open **Rig → Fleet**. An explicit
+`GATEWAY_FLEET_DISCOVERY` environment setting takes precedence. For service
+deployments set it to `browse` for queries only, `1` to advertise and browse,
+or `0` to disable. Browsing sends local mDNS queries and asks for unicast
+replies. Two browse-only machines cannot discover one another.
+
+Discovery supplies untrusted names, never permissions or login links.
+Add verified HTTPS URLs to [configured peers](DESKTOP_ACCESS.md#optional-windows-network-setup)
+for clickable links. Verify each direction separately. If a peer is missing,
+check multicast support, UDP 5353, reply traffic and service address filters.
+Avoid disabling the firewall. A working dashboard connection does not prove
+discovery works, and a Fleet card does not prove the dashboard is reachable.
+
+## Connection checks
+
+| Symptom | Next check |
+|---|---|
+| The launcher works in one browser profile only | Its single-use ticket creates a session cookie for that profile. Use the launcher to open a fresh session. Never share tickets. |
+| A phone cannot resolve a `.local` name | For the temporary Pi LAN listener, try `http://PI_IP:18444/dashboard/rig` with the current Wi-Fi IPv4 address. Reserve that address in DHCP if needed. Keep the configured hostname for HTTPS certificate checks. |
+| A page hangs on just one device | Check the client subnet, guest isolation, firewall source rules and systemd `IPAddressAllow` on the proxy. Wi-Fi bands can share a LAN. Allow only required clients and ports. |
+| 403 or 404 on a Pi | Use the exact scheme, host, port and dashboard path. The kit checks host, origin and subnet. The bare root can return 404. |
+| Tailscale shows the machine but the page times out | Confirm Serve, the approved identity and a source-to-destination TCP 443 grant. Test the reported HTTPS URL. A ping alone is insufficient. |
+| The page looks stale after an update | Finish active sign-ins, reload the page and check Settings. Restarting a proxy alone does not reload backend code. |
 
 ## Add authenticated remote ingress
 

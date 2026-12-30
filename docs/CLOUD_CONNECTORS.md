@@ -1,5 +1,26 @@
 # Cloud account connectors for dashboard chat
 
+## First sign-in
+
+Use **Settings** (`/dashboard/cloud`) on the intended Gateway through a
+protected local session. On a shared network, [secure access first](GETTING_STARTED.md#secure-an-existing-gateway).
+The remote operator view can show availability while hiding enrollment controls.
+Only connect the accounts you need.
+
+| Card | What to do | How to check |
+|---|---|---|
+| Codex | Choose **Connect ChatGPT** once. Open the verification link and enter the displayed device code there. Leave Settings open. | Wait for the account to show connected. OpenAI API billing is separate. |
+| Claude | Choose **Connect Claude** once. Follow the link, paste the returned code in the same card and choose **Complete Claude login**. | Confirm the subscription in the card. The Anthropic API key is optional and billed separately. |
+| OpenRouter | Open **Manage OpenRouter**, save the key, refresh the catalog, select models and save the selection. | Check the enabled count and choose a model in Chat. |
+| Tailscale | Where supported, sign in and approve the intended machine. Use **Refresh** to confirm its identity. | Check remote access separately. The [headless helper](HEADLESS_SETUP.md#optional-tailscale-sign-in) only enrolls the machine. |
+
+On small hosts the provider CLI can take time to start. Wait for the link or
+an error. Starting another Claude login replaces the pending attempt. Settings
+skips periodic refreshes and browser-tab return refreshes. Codex checks its own
+pending login. If the provider reports success, check the card before retrying.
+Respect any cooldown. Never send codes, authorization URLs or keys in chat.
+After connecting, send one short test message with that provider.
+
 ## Cloud tool choice
 
 Follow the [local tool priorities](LOCAL_AGENT_DELEGATION.md#local-tool-priorities). Offer useful, permitted Gateway tools alongside the client’s available tools. Keep native selection intact where the session allows it. A requirement to use a particular tool should come from the user, an access boundary or a genuine task dependency.
@@ -14,7 +35,7 @@ When comparing workflows, identify the client, mode, available tools and restric
 
 ## Desktop Cloud settings
 
-The desktop dashboard's **Cloud** tab owns direct API-provider configuration. It stores provider
+The local dashboard's **Settings** tab owns direct API-provider configuration. It stores provider
 keys in its configured Cloud data directory. Linux uses a private directory and
 `0600` key files. Windows profiles use the user's protected Cloud directory with
 an owner-only ACL.
@@ -28,8 +49,8 @@ chat and the OpenAI-compatible `/v1/models` route. Published IDs use
 do not consume rig GPUs. The initial provider path supports text and extracted documents through
 Chat Completions. Native image input and the Responses API remain outside this contract.
 
-Cloud configuration is available only through the certificate-protected desktop dashboard. The
-mobile dashboard has no credential-management routes or forms.
+The local dashboard can manage credentials, including through the headless LAN proxy.
+The authenticated remote operator dashboard has no credential-management routes or forms.
 
 ## Google Workspace
 
