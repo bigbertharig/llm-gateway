@@ -619,6 +619,10 @@ a { color: var(--cool); }
 @media (max-width: 760px) {
   .fleet-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.fleet-gateway { display: grid; align-content: start; gap: 10px; padding: 12px; overflow-wrap: anywhere; }
+.fleet-route { display: block; border-top: 1px solid var(--line); padding-top: 8px; text-decoration: none; }
+.fleet-route code { color: var(--muted); }
+.fleet-route span { display: block; margin-top: 3px; font-size: .9em; text-decoration: underline; }
 .fleet-device > summary { padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
 .fleet-device > summary::marker { color: var(--cool); }
 .fleet-device > summary .tag { margin-inline: 6px; }

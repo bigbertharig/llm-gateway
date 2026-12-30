@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from ..orchestration_client import ManagerError, OrchestrationClient, RigUnavailable
 from ..runtime_nodes import RuntimeNodeError, validate_node_descriptor
+from .fleet_links import live_links
 from .fleet_discovery import CPU, GATEWAY, RIG, FleetDiscovery, gpu_metrics
 
 
@@ -22,6 +23,7 @@ class FleetInventory:
         self.discovery = FleetDiscovery(self.title)
         self.controllers = {}
         self.peers = {}
+        self.lan_peers = {}
         config = os.getenv("GATEWAY_FLEET_TOPOLOGY")
         if config:
             path = Path(config)
@@ -36,6 +38,7 @@ class FleetInventory:
                     entry["url"], token_path.read_text(encoding="utf-8").strip(),
                     node_id=node_id, timeout=3,
                 )
+            self.lan_peers = document.get("lan_peers", {})
             for name, url in document.get("peers", {}).items():
                 parsed = urlsplit(url)
                 if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
@@ -126,5 +129,13 @@ class FleetInventory:
         workers["nodes"].extend(node for node_id, node in sorted(discovered_workers.items()) if node_id not in node_ids)
         peers = {peer["name"]: peer["url"] for peer in self.discovery.inventory(GATEWAY)}
         peers.update(self.peers)
-        return {"gateway": self.title, "recipients": recipients, "rigs": monitors, "workers": workers,
-                "peers": [{"name": name, "url": url} for name, url in sorted(peers.items())]}
+        links = await live_links(self.peers, self.lan_peers)
+        own = links.pop(None, [])
+        rows = []
+        for name in sorted(peers.keys() | links.keys()):
+            if name not in links:
+                rows.append({"name": name, "url": peers[name]})
+            elif links[name]:
+                rows.append({"name": name, "url": links[name][-1]["url"], "links": links[name]})
+        return {"gateway": self.title, "gateway_links": own, "recipients": recipients,
+                "rigs": monitors, "workers": workers, "peers": rows}

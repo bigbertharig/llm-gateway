@@ -190,6 +190,27 @@ For Fleet links, put a [topology file](FLEET_SCHEDULER_BRINGUP_20261202.md#fleet
 named `fleet-topology.json` beside the profile and restart. Peer entries open
 separate dashboards. Each Gateway keeps its own conversations and files.
 
+Use matching display names in both maps to show two routes on one Fleet card.
+Use the exact advertised name to avoid duplicate discovery entries.
+
+```json
+{
+  "schema": "gateway-fleet-topology/1",
+  "discovery": "browse",
+  "peers": {"Home Gateway": "https://home.example.ts.net/mobile/"},
+  "lan_peers": {"Home Gateway": "192.168.1.22"}
+}
+```
+
+Fleet checks the LAN dashboard on port 18444 on directly connected private IPv4
+networks. Use a DHCP reservation or update the address after a lease change.
+Only configure HTTP on a trusted LAN. Fleet checks Tailscale separately using
+the local Tailscale CLI and HTTPS. The link uses the certificate hostname and
+shows the Tailscale IP alongside it. Each route disappears on a failed check
+and returns on a successful refresh. Checks run from the Gateway host, so a
+remote browser may have different LAN access. Other configured HTTPS bookmarks
+remain static. Discovery alone never triggers a dashboard request.
+
 ## Certificate-based Windows Cloud settings
 
 Run the profile-backed admin front door after enrolling an operator certificate.

@@ -1,0 +1,55 @@
+import asyncio
+from ipaddress import IPv4Network
+import json
+
+import httpx
+
+from llm_gateway.dashboard import fleet_links
+from llm_gateway.dashboard.fleet import FleetInventory
+
+
+def test_independent_routes_and_recovery(monkeypatch, tmp_path):
+    config = tmp_path / "topology.json"
+    config.write_text(json.dumps({
+        "schema": "gateway-fleet-topology/1",
+        "peers": {"Zero": "https://zero.example.ts.net/mobile/"},
+        "lan_peers": {"Zero": "10.0.0.22", "Away": "10.0.1.10", "Invalid": "127.0.0.1"},
+    }))
+    monkeypatch.setenv("GATEWAY_FLEET_TOPOLOGY", str(config))
+    monkeypatch.setenv("MOBILE_TAILSCALE_HOST", "local.example.ts.net")
+    monkeypatch.setattr(fleet_links, "local_networks", lambda: [IPv4Network("10.0.0.0/24")])
+    nodes = {"zero.example.ts.net": "100.100.1.1", "local.example.ts.net": "100.100.1.2"}
+    monkeypatch.setattr(fleet_links, "tailscale_nodes", lambda: nodes)
+    up = {"http", "https"}
+
+    async def probe(client, url):
+        assert "127.0.0.1" not in url and "10.0.1.10" not in url
+        return url.split(":")[0] in up
+
+    monkeypatch.setattr(fleet_links, "responding", probe)
+    fleet = FleetInventory(None, None)
+    monkeypatch.setattr(fleet.discovery, "inventory", lambda kind: [])
+
+    def snapshot():
+        return asyncio.run(fleet.snapshot(None))
+
+    first = snapshot()
+    assert first["gateway_links"][0]["ip"] == "100.100.1.2"
+    assert [x["kind"] for x in first["peers"][0]["links"]] == ["LAN", "Tailscale"]
+    up.remove("http")
+    assert [x["kind"] for x in snapshot()["peers"][0]["links"]] == ["Tailscale"]
+    nodes.clear()
+    assert snapshot()["peers"] == []
+    up.add("http")
+    assert snapshot()["peers"][0]["url"] == "http://10.0.0.22:18444/dashboard/rig"
+
+
+def test_require_gateway_page():
+    async def run():
+        for code, body, expected in [(200, "fleet-gateways", True), (200, "Router", False),
+                                     (302, "fleet-gateways", False), (503, "", False)]:
+            transport = httpx.MockTransport(lambda req: httpx.Response(code, text=body))
+            async with httpx.AsyncClient(transport=transport) as client:
+                assert await fleet_links.responding(client, "https://example.org/") is expected
+
+    asyncio.run(run())

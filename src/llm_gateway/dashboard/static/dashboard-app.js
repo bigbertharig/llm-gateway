@@ -126,7 +126,13 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
   checkInstall(false);
 }
 async function refreshRig() {
-  const fleet = await api("fleet");
+  let fleet;
+  try {
+    fleet = await api("fleet");
+  } catch (error) {
+    $("#fleet-gateways").textContent = "Gateway status unavailable";
+    throw error;
+  }
   renderFleet(fleet);
   if (!fleet.primary_rig) {
     if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");

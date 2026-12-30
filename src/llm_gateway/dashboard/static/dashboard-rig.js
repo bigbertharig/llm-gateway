@@ -142,19 +142,25 @@ function renderRig(s, health = {}) {
 }
 
 
-function renderFleet(fleet) {
-  const gateways = $("#fleet-gateways");
-  const openGateways = new Set(Array.from(gateways.querySelectorAll("details[open]"), (card) => card.dataset.gateway));
-  const gatewayCard = (key, name, label, content) =>
-    `<details class="fleet-device" data-gateway="${esc(key)}" ${openGateways.has(key) ? "open" : ""}>
-      <summary><strong>${esc(name)}</strong> <span class="tag">${label}</span></summary>
-      <div class="fleet-device-body line">${content}</div>
-    </details>`;
-  gateways.innerHTML = gatewayCard("local", fleet.gateway, "This Gateway",
-    `<a href="${esc(dashboardBase + "/cloud")}">Open Settings</a>`) +
-    fleet.peers.map((peer) => gatewayCard("peer:" + peer.name, peer.name, "Peer Gateway",
+function renderFleetGateways(fleet) {
+  const local = [...(fleet.gateway_links || [])];
+  if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+    local.unshift({kind: "This computer", ip: location.hostname, url: location.origin + dashboardBase + "/rig"});
+  }
+  const routes = (links) => links.map(({kind, ip, url}) =>
+    `<a class="fleet-route" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+      <strong>${esc(kind)}</strong> <code>${esc(ip)}</code><span>${esc(url)}</span></a>`).join("");
+  const card = (name, label, content) =>
+    `<section class="fleet-device fleet-gateway"><div><strong>${esc(name)}</strong> <span class="tag">${label}</span></div>${content}</section>`;
+  $("#fleet-gateways").innerHTML = card(fleet.gateway, "This Gateway",
+    routes(local) + `<a href="${esc(dashboardBase + "/cloud")}">Open Settings</a>`) +
+    fleet.peers.map((peer) => card(peer.name, "Peer Gateway", peer.links ? routes(peer.links) :
       peer.url ? `<a href="${esc(peer.url)}" target="_blank" rel="noopener noreferrer">Open dashboard</a>`
         : "Discovered on this network. No dashboard link configured.")).join("");
+}
+
+function renderFleet(fleet) {
+  renderFleetGateways(fleet);
   const recipients = $("#fleet-recipients");
   const openRecipients = new Set(Array.from(
     recipients.querySelectorAll("details[open]"), (card) => card.dataset.recipient));
