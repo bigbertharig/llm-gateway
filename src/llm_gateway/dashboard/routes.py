@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shlex
+import httpx
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from ..orchestration_client import OrchestrationClient as Manager
-from ..model_library import display_summary
+from ..model_library import display_summary, install_export
 from ..orchestration_client import ManagerError
 from ..fleet import FleetError
 from . import sources
@@ -126,9 +127,12 @@ def _model_catalog(manager, evidence=None) -> dict[str, Any]:
 def router(manager: Manager, fleet: FleetInventory,
            installer: OrchestrationInstall, library_path: str = "") -> APIRouter:
     evidence = None
-    if library_path:
+    managed = installer.root.parent / "benchmarking" / "model_library_export.json"
+    can_install = not library_path and manager is None
+    install_lock = asyncio.Lock()
+    if library_path or (can_install and managed.is_file()):
         try:
-            evidence = display_summary(Path(library_path))
+            evidence = display_summary(Path(library_path) if library_path else managed)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             evidence = {"error": "Cannot read the configured Benchmarking export. Check GATEWAY_MODEL_LIBRARY and its version and hash."}
     r = APIRouter(prefix="/dashboard")
@@ -296,8 +300,27 @@ def router(manager: Manager, fleet: FleetInventory,
     @r.get("/api/benchmarks")
     async def benchmarks():
         try:
-            return sources.benchmark_evidence_summary(_model_catalog(manager, evidence))
+            summary = sources.benchmark_evidence_summary(_model_catalog(manager, evidence))
+            summary["can_install"] = can_install and (evidence is None or "error" in evidence)
+            return summary
         except (OSError, ValueError) as exc:
             return _unavailable(exc)
+
+    @r.post("/api/benchmarks/install")
+    async def install_benchmarks(request: Request):
+        nonlocal evidence
+        if getattr(request.state, "surface", "local") != "local" or not can_install:
+            raise HTTPException(403, "This catalog is managed separately.")
+        if request.headers.get("content-type", "").split(";")[0] != "application/json":
+            raise HTTPException(415, "Expected JSON")
+        if await _body(request) != {}:
+            raise HTTPException(400, "Unexpected install options")
+        async with install_lock:
+            if evidence is None or "error" in evidence:
+                try:
+                    evidence = await asyncio.to_thread(install_export, managed)
+                except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    raise ManagerError(502, "Could not download and verify the benchmark catalog. Check connectivity and retry.") from exc
+        return await benchmarks()
 
     return r

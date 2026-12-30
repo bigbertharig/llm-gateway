@@ -112,7 +112,7 @@ if (dashboardSurface !== "remote" && !rigConfigured) {
     installButton.disabled = busy;
     installButton.classList.toggle("installing", busy);
     installButton.textContent = busy ? (result.state === "scanning" ? "Scanning hardware..." : "Installing...")
-      : "Install Orchestration";
+      : result.state === "error" ? "Retry Orchestration setup" : "Install Orchestration";
     status.textContent = result.message || "";
     if (busy) installPoll = setTimeout(() => checkInstall(false), 1000);
   }
@@ -139,7 +139,11 @@ async function refreshRig() {
   if (!fleet.primary_rig) {
     if (rigConfigured) showRigConnection("Rig status unavailable", "Gateway could not read the primary Orchestration controller.");
     else {
-      if (fleet.local_orchestration_installed) fleetInstalled = true;
+      if (fleetInstalled && fleet.local_orchestration_installed === false && dashboardSurface !== "remote") {
+        $("#fleet-install-orchestration").textContent = "Retry Orchestration setup";
+        $("#fleet-install-status").textContent = "Fleet reporting stopped. Retry to start it again.";
+      }
+      fleetInstalled = !!fleet.local_orchestration_installed;
       showFleetSetup();
     }
     return false;

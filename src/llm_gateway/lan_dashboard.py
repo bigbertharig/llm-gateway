@@ -78,7 +78,7 @@ def _allowed(method: str, path: str) -> bool:
     if path in ("/dashboard/api/chat/loaded-model/reset", "/dashboard/api/chat/loaded-model/unload"):
         return True
     if path in ("/dashboard/api/fleet/swarms", "/dashboard/api/fleet/swarms/dissolve",
-                "/dashboard/api/fleet/install-orchestration"):
+                "/dashboard/api/fleet/install-orchestration", "/dashboard/api/benchmarks/install"):
         return True
     if path == "/v1/manager/agent-routes/release":
         return True

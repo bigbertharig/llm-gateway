@@ -74,6 +74,26 @@ def test_installer_repairs_a_current_marker_with_an_old_package(tmp_path, monkey
     assert commands[1][-1] == "--once"
 
 
+def test_installer_recovers_from_unwritable_directory(monkeypatch, tmp_path):
+    from llm_gateway.dashboard.orchestration_install import OrchestrationInstall
+
+    installer = OrchestrationInstall()
+    installer.root = tmp_path / "blocked"
+    installer.root.touch()
+
+    async def check():
+        installer.start()
+        await installer.job
+        assert installer.status()["state"] == "error"
+        installer.root.unlink()
+        monkeypatch.setattr(installer, "install", lambda: setattr(installer, "state", "scanning"))
+        installer.start()
+        await installer.job
+        assert installer.status()["state"] == "scanning"
+
+    asyncio.run(check())
+
+
 def test_only_local_proxy_forwards_orchestration_installer():
     path = "/dashboard/api/fleet/install-orchestration"
     assert _allowed("GET", path)

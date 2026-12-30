@@ -1,5 +1,23 @@
 // ---------------------------------------------------------------- benchmarks
 function renderBenchmarks(d) {
+  const download = $("#benchmark-download");
+  download.hidden = dashboardSurface !== "local" || !d.can_install;
+  download.onclick = async () => {
+    const status = $("#benchmark-download-status");
+    download.disabled = true;
+    status.textContent = "Downloading and verifying published results…";
+    try {
+      const catalog = await api("benchmarks/install", {});
+      renderBenchmarks(catalog);
+      last.models = 0;
+      status.textContent = "Verified " + catalog.models.length + " models. The catalog is also available in Models.";
+    } catch (error) {
+      status.textContent = error.message;
+      download.textContent = "Retry catalog download";
+    } finally {
+      download.disabled = false;
+    }
+  };
   const models = d.models || [], tested = models.filter((m) => Object.keys(m.scores || {}).length);
   const characterized = models.filter((m) => m.runtime && Number.isFinite(m.runtime.decode_tps));
   const hasCatalog = models.length > 0;

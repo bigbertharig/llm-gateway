@@ -153,6 +153,21 @@ front of the loopback listener. The proxy must verify the expected host and
 operator identity, apply route permissions and authenticate its upstream request
 to Gateway with a separate private token.
 
+## Optional Fleet and benchmark setup
+
+On a local cloud Gateway, choose **Fleet → Install Orchestration** to install
+the reviewed reporter and advertise hardware on your LAN. The installer
+checks the package revision and runs a hardware scan before reporting.
+Use **Retry Orchestration setup** if the reporter stops. Model control
+requires a configured Orchestration controller.
+
+Choose **Benchmarking → Download benchmark catalog** to load published
+scores and runtime measurements into Benchmarking and Models. Gateway
+checks the download and model inventory before saving the snapshot under
+`desktop-data/benchmarking`. The snapshot is available after restart.
+This downloads evidence only. Existing controllers and explicitly configured
+`GATEWAY_MODEL_LIBRARY` files keep supplying their own catalog.
+
 ## Optional Harness window tools
 
 In the local desktop launcher, open **Settings → Tool connections · MCP → Harness tools**

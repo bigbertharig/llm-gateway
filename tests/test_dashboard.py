@@ -442,6 +442,41 @@ assert.equal(target.kids[0].kids[2].attachments[0], image);
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
 
+def test_catalog_download_and_recovery(tmp_path, monkeypatch):
+    import hashlib
+    import httpx
+    from contextlib import contextmanager
+    from llm_gateway import model_library
+    from llm_gateway.mobile_dashboard import operation
+
+    monkeypatch.setenv("CHAT_DATA_ROOT", str(tmp_path / "chat"))
+    monkeypatch.setenv("GATEWAY_MODE", "cloud")
+    monkeypatch.delenv("GATEWAY_MODEL_LIBRARY", raising=False)
+    path = "/dashboard/api/benchmarks/install"
+    assert operation("POST", "/mobile/api/benchmarks/install") is None
+    payload = {"schema": "gpu-rig-model-library/2", "registry": {"models": {}},
+               "summary": {"models": [], "key_tests": []}}
+    payload["source_sha256"] = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    content = json.dumps(payload).encode()
+    received = b"invalid"
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        yield httpx.Response(200, content=received, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(model_library.httpx, "stream", download)
+    monkeypatch.setattr(model_library, "EXPORT_SHA256", hashlib.sha256(content).hexdigest())
+    with TestClient(create_app(Settings.from_env())) as client:
+        assert client.post(path, json={"url": "other"}).status_code == 400
+        assert client.post(path, json={}).status_code == 502
+        assert not (tmp_path / "benchmarking/model_library_export.json").exists()
+        received = content
+        assert client.post(path, json={}).json()["can_install"] is False
+        assert client.get("/dashboard/api/models").json()["source_sha256"] == payload["source_sha256"]
+    with TestClient(create_app(Settings.from_env())) as client:
+        assert client.get("/dashboard/api/benchmarks").json()["source_sha256"] == payload["source_sha256"]
+
+
 def test_direct_library_is_display_only_and_rejects_tampering(tmp_path, monkeypatch):
     import hashlib
     path = tmp_path / "library.json"
@@ -455,6 +490,7 @@ def test_direct_library_is_display_only_and_rejects_tampering(tmp_path, monkeypa
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     path.write_text(json.dumps({**payload, "source_sha256": digest}))
     with TestClient(create_app(Settings.from_env())) as client:
+        assert client.post("/dashboard/api/benchmarks/install", json={}).status_code == 403
         for tab in ("models", "benchmarks"):
             result = client.get("/dashboard/api/" + tab).json()
             assert result["source"] == "benchmarking_export"

@@ -32,10 +32,18 @@ class OrchestrationInstall:
         if self.state == "ready" and self.process.poll() is None:
             return self.status()
         if not self.job or self.job.done():
-            self.message = ""
+            self.message = "Checking the local package and installing the reviewed revision if needed."
             self.state = "installing"
-            self.job = asyncio.create_task(asyncio.to_thread(self.install))
+            self.job = asyncio.create_task(self.run_install())
         return self.status()
+
+    async def run_install(self):
+        try:
+            await asyncio.to_thread(self.install)
+        except OSError:
+            log.exception("Could not prepare the Orchestration installation directory")
+            self.state = "error"
+            self.message = "Check write access to the profile data directory and retry."
 
     def restore(self):
         if self.marker.is_file() and self.python.is_file():
@@ -75,11 +83,12 @@ class OrchestrationInstall:
                     if self.installed_revision(env, flags) != ORCHESTRATION_REVISION:
                         raise RuntimeError("The installed Orchestration revision did not match the requested source.")
                 self.state = "scanning"
+                self.message = "Checking the Fleet reporter on this machine…"
                 subprocess.run([*reporter, "--once"], stdout=output, stderr=output, check=True,
                                timeout=20, creationflags=flags, env=env)
+                self.marker.write_text(ORCHESTRATION)
                 self.process = subprocess.Popen(reporter, stdout=output, stderr=output, stdin=subprocess.DEVNULL,
                                                 creationflags=flags, env=env)
-                self.marker.write_text(ORCHESTRATION)
                 self.state = "ready"
                 self.message = "Orchestration is installed. It is advertising this machine to Gateways on your network."
             except (OSError, RuntimeError, subprocess.SubprocessError):

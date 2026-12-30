@@ -1,7 +1,34 @@
 """Read Benchmarking evidence without importing runtime configuration."""
 import hashlib
 import json
+import tempfile
 from pathlib import Path
+
+import httpx
+
+
+EXPORT_REVISION = "c2a76574e20f67dfe6f83b30cd5efffaf6eef2a6"
+EXPORT_SHA256 = "5ffebe374c860afd7b8fdf53ffbc3e8e5100183174f85c96188e5a0ce03b235b"
+
+
+def install_export(target: Path) -> dict:
+    """Only publish the reviewed snapshot after both file and inventory checks."""
+    url = f"https://raw.githubusercontent.com/bigbertharig/benchmarking/{EXPORT_REVISION}/model_library_export.json"
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=target.parent) as work:
+        staged = Path(work) / target.name
+        with httpx.stream("GET", url, timeout=15, follow_redirects=False) as response:
+            response.raise_for_status()
+            with staged.open("xb") as output:
+                for chunk in response.iter_bytes():
+                    if output.tell() + len(chunk) > 4 * 1024 * 1024:
+                        raise ValueError("Benchmark export exceeds the expected size")
+                    output.write(chunk)
+        if hashlib.sha256(staged.read_bytes()).hexdigest() != EXPORT_SHA256:
+            raise ValueError("Unexpected Benchmarking revision")
+        summary = display_summary(staged)
+        staged.replace(target)
+        return summary
 
 
 def _unique(pairs):
