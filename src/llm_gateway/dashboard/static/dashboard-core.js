@@ -300,6 +300,11 @@ async function updateTailscale(action) {
   try {
     const state = await api("tailscale", action ? {action} : undefined);
     card.hidden = false;
+    if (state.pending && !link.hidden && link.dataset.signin === "true") {
+      status.textContent = "Finish signing in, then select Refresh.";
+      return;
+    }
+    link.dataset.signin = String(Boolean(state.login_url));
     status.textContent = state.url ? state.message + " Open the link below from another device." : state.message;
     button.hidden = !state.action;
     button.textContent = state.label || "";

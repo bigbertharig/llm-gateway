@@ -8,13 +8,20 @@ import sys
 import time
 
 
-def status():
+def status(*, pending=False, reveal=False):
     result = subprocess.run(
         ["/usr/bin/tailscale", "status", "--json"],
         capture_output=True, timeout=6,
     )
-    state = json.loads(result.stdout)["BackendState"]
+    info = json.loads(result.stdout)
+    state = info["BackendState"]
     if state == "NeedsLogin":
+        if pending:
+            url = info.get("AuthURL") or ""
+            if reveal and re.fullmatch(r"https://login\.tailscale\.com/a/[a-zA-Z0-9_-]+", url):
+                return dict(message="Finish signing in, then select Refresh.", login_url=url)
+            return dict(message="Sign-in is waiting for you.", pending=True,
+                        action="login", label="Show sign-in link")
         return dict(message="Sign in to Tailscale on this Pi.", action="login",
                     label="Log in to Tailscale")
     return dict(message={
@@ -47,14 +54,16 @@ def main():
     action = sys.stdin.buffer.readline(16)
     if action not in (b"status\n", b"login\n"):
         return reply(error="Unsupported request")
-    state = status()
-    if action == b"status\n" or state.get("action") != "login":
-        return reply(**state)
     with open("/run/gateway-zero-login.lock", "a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if action == b"status\n" else fcntl.LOCK_EX
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
         except BlockingIOError:
-            return reply(error="Sign-in already started. Finish it or retry in three minutes.")
+            return reply(**status(pending=True, reveal=action == b"login\n"))
+        if action == b"status\n":
+            # A slow status check must not look like an active login to another tab.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return reply(**status())
         # Only first enrollment. Never reauthenticate or change a signed-in node.
         state = status()
         if state.get("action") != "login":

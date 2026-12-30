@@ -19,6 +19,25 @@ def load(name):
 
 
 class HeadlessTests(unittest.TestCase):
+    def test_pending_login(self):
+        import json
+        helper = load("tailscale_login")
+        url = "https://login.tailscale.com/a/test"
+        with patch.object(helper.subprocess, "run") as command:
+            info = {"BackendState": "NeedsLogin", "AuthURL": url}
+            command.return_value.stdout = json.dumps(info)
+            self.assertNotIn("login_url", helper.status())
+            pending = helper.status(pending=True)
+            self.assertTrue(pending["pending"])
+            self.assertNotIn("login_url", pending)
+            self.assertEqual(helper.status(pending=True, reveal=True)["login_url"], url)
+            info["AuthURL"] = "https://example.org/a/test"
+            command.return_value.stdout = json.dumps(info)
+            self.assertNotIn("login_url", helper.status(pending=True, reveal=True))
+            info.update(BackendState="Running", AuthURL=url)
+            command.return_value.stdout = json.dumps(info)
+            self.assertNotIn("login_url", helper.status(pending=True, reveal=True))
+
     def test_login_boundary(self):
         lan = load("lan")
         base = "http://192.168.1.55:18444"
