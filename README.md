@@ -18,6 +18,14 @@ models run. Profile selection, fit, placement, admission, leases,
 loading/unloading, context allocation and recovery all live in Orchestration;
 Gateway requests outcomes and presents them.
 
+## Adding or replacing a device
+
+To use existing chats from a new device, open the current Gateway's private
+URL. Install another Gateway only if the device needs its own workspace or
+local tools. A model host can keep serving requests while its dashboard moves.
+
+[Move a Gateway and verify each connection](docs/PORTABILITY.md#replace-a-gateway-host)
+
 ## First setup
 
 - **Linux desktop** — run `bash tools/start-linux.sh` from the checkout.

@@ -1,9 +1,16 @@
 # Headless setup
 
-Start with a Raspberry Pi Zero 2 W that already boots Raspberry Pi OS, connects
-to Wi-Fi and accepts SSH. Gateway runs independently. No other Gateway, model
-server, desktop session or Tailscale account is required. Internet access is
-needed for cloud accounts. The Pi runs the controller while providers run the models.
+This kit targets a Raspberry Pi Zero 2 W running Raspberry Pi OS. For other
+Linux hosts, start with the [Linux setup options](GETTING_STARTED.md).
+The kit assumes working Wi-Fi and SSH for the existing-host procedure.
+Gateway can use cloud providers without a local model server or another Gateway.
+
+**Replacing a device?** Follow the [host replacement checklist](PORTABILITY.md#replace-a-gateway-host).
+The kit deploys a source archive under `/opt/gateway-zero/app`. Keep its
+revision with your deployment notes and back up `/opt/gateway-zero/data`
+privately. The first-install script refuses an existing service. On a small
+board, check `free -h`, `vmstat 1 5` and service restart counts after startup
+and during a request. The kit enables [lightweight mode](GETTING_STARTED.md#lightweight-mode).
 
 **Trusted network only.** Anyone on the Pi's Wi-Fi subnet who can reach this
 dashboard can operate it, including changing settings, using linked accounts
