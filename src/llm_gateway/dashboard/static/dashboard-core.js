@@ -300,12 +300,24 @@ async function updateTailscale(action) {
   try {
     const state = await api("tailscale", action ? {action} : undefined);
     card.hidden = false;
+    if (state.pending && !link.hidden && link.dataset.signin === "true") {
+      status.textContent = "Finish signing in, then select Refresh.";
+      return;
+    }
+    link.dataset.signin = String(Boolean(state.login_url));
     status.textContent = state.url ? state.message + " Open the link below from another device." : state.message;
     button.hidden = !state.action;
     button.textContent = state.label || "";
     button.onclick = () => updateTailscale(state.action);
     refresh.onclick = () => updateTailscale();
-    link.hidden = !state.url;
+    link.hidden = !state.url && !state.login_url;
+    link.removeAttribute("href");
+    if (state.login_url) {
+      link.textContent = "Sign in to Tailscale";
+      link.rel = "noopener noreferrer";
+      link.href = state.login_url;
+      return;
+    }
     link.textContent = state.url ? "Open Gateway · " + state.url : "";
     if (state.url) link.href = state.url;
   } catch (error) {

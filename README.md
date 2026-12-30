@@ -20,6 +20,8 @@ Gateway requests outcomes and presents them.
 
 **New installation:** start with [Getting started](docs/GETTING_STARTED.md).
 
+[Headless setup on a Raspberry Pi Zero 2 W](docs/HEADLESS_SETUP.md) covers a standalone Wi-Fi controller for trusted networks.
+
 ## Install and run
 
 ```bash
