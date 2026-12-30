@@ -14,7 +14,7 @@ import tempfile
 from .harness_client import tool_status
 
 
-HARNESS = "llm-harness[window] @ git+https://github.com/bigbertharig/llm-harness.git@a7f5c9eb1930e9abe44def297eb52c7d4211050e"
+HARNESS = "llm-harness[window] @ git+https://github.com/bigbertharig/llm-harness.git@e56b09d7e0e227f90a38046f74a1a170df6fd669"
 FREEFALL = "freefall @ git+https://github.com/walidboulanouar/freefall.git@a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a"
 REVISION = HARNESS.rsplit("@", 1)[1]
 

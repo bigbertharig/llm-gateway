@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 log = logging.getLogger(__name__)
-ORCHESTRATION_REVISION = "2ef5bfc6f02be0519db424f6b77d28613febca42"
+ORCHESTRATION_REVISION = "a72092e0f66e8df59b0120f67d25984d25745480"
 ORCHESTRATION = f"git+https://github.com/bigbertharig/llm_orchestration.git@{ORCHESTRATION_REVISION}"
 
 
