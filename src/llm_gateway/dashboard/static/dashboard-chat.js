@@ -1631,29 +1631,51 @@ function chatProviderChanged() {
   if ($("#chat-model").value === "Codex API" || isClaudeCode($("#chat-model").value) || (cloud && codexConnected))
     loadCodexModels();
 }
-async function loadCodexAccount() {
+async function loadCodexAccount(attempt = codexLoginAttempt) {
   try {
     const state = await api("chat/codex/account");
-    renderCodexAccount(state);
+    if (attempt !== codexLoginAttempt) return;
+    if (state.connected || $("#chat-device-code").hidden || state.login?.success === false) renderCodexAccount(state);
     if ($("#chat-model").value === "Codex API" ||
         (codexConnected && $("#chat-model").value === "Codex")) loadCodexModels();
     if (state.login && state.login.success) $("#chat-device-code").hidden = true;
     if (state.login && state.login.success === false) $("#chat-device-code").textContent = "Sign-in failed: " + state.login.error;
     if ($("#chat-model").value === "Codex" && chatId && !busyChats.has(chatId))
       $("#chat-send").disabled = !codexConnected;
-  } catch (e) { $("#chat-account-state").textContent = e.message; }
+    return state;
+  } catch (e) { if (attempt === codexLoginAttempt) $("#chat-account-state").textContent = e.message; }
 }
-$("#chat-connect").onclick = async () => {
-  try {
+let codexLoginAttempt = 0;
+$("#chat-connect").onclick = (event) => signInAction(
+  event.currentTarget, "Starting Codex…", $("#chat-account-state"), async () => {
+    const attempt = ++codexLoginAttempt;
+    const box = $("#chat-device-code");
+    box.hidden = true;
     const result = await cloudRequest("codex/login", "POST", {});
-    const box = $("#chat-device-code"); box.replaceChildren(); box.hidden = false;
+    box.replaceChildren(); box.hidden = false;
     const link = document.createElement("a"); link.href = result.verification_url;
     link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = result.verification_url;
     box.append("Open ", link, " and enter code " + result.user_code + ".");
-    const poll = setInterval(async () => { await loadCodexAccount(); if (codexConnected) clearInterval(poll); }, 3000);
-    setTimeout(() => clearInterval(poll), 600000);
-  } catch (e) { toast("Sign-in could not start: " + e.message, "bad"); }
-};
+    $("#chat-account-state").textContent = "Waiting for authorization…";
+    const deadline = Date.now() + 600000;
+    async function poll() {
+      if (attempt !== codexLoginAttempt) return;
+      if (Date.now() >= deadline) {
+        $("#chat-account-state").textContent = "Sign-in check timed out. Refresh to check your account.";
+        return;
+      }
+      const state = await loadCodexAccount(attempt);
+      if (attempt !== codexLoginAttempt || state?.login?.success === false) return;
+      if (state?.connected) {
+        box.hidden = true;
+        last.chat = last.coding = 0;
+        await loadSubscriptionLimits("codex");
+        return;
+      }
+      setTimeout(poll, 3000);
+    }
+    setTimeout(poll, 3000);
+  });
 $("#chat-disconnect").onclick = async () => {
   try { await cloudRequest("codex/logout", "POST", {}); await loadCodexAccount(); }
   catch (e) { toast("Sign-out failed: " + e.message, "bad"); }

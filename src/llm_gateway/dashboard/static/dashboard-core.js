@@ -177,9 +177,9 @@ function renderCodexAccount(state) {
   codexConnected = !!state.connected;
   $("#chat-account-state").textContent = state.error || (state.connected
     ? "Connected" + (state.email ? ": " + state.email : "") + (state.plan ? " (" + state.plan + ")" : "")
-    : "ChatGPT subscription is not connected.");
+    : "Not connected");
   $("#chat-connect").hidden = false;
-  $("#chat-connect").textContent = state.connected ? "Reconnect ChatGPT account" : "Connect ChatGPT account";
+  if (!$("#chat-connect").disabled) $("#chat-connect").textContent = state.connected ? "Reconnect ChatGPT" : "Connect ChatGPT";
   $("#chat-disconnect").hidden = !state.connected;
 }
 function renderOpenRouterModels() {
@@ -306,7 +306,7 @@ async function updateTailscale(action) {
     button.onclick = () => updateTailscale(state.action);
     refresh.onclick = () => updateTailscale();
     link.hidden = !state.url;
-    link.textContent = state.url ? "Open Laptop Gateway · " + state.url : "";
+    link.textContent = state.url ? "Open Gateway · " + state.url : "";
     if (state.url) link.href = state.url;
   } catch (error) {
     if (error.status === 404) card.hidden = true;
@@ -319,7 +319,7 @@ async function updateTailscale(action) {
   }
 }
 async function loadCloud() {
-  if (dashboardSurface === "local") await updateTailscale();
+  if (dashboardSurface === "local") void updateTailscale();
   if (dashboardSurface === "remote") {
     const providers = [
       ["chat-account-state", (options) => options.codex_subscription_available],
@@ -335,7 +335,7 @@ async function loadCloud() {
         throw error;
       });
       for (const [id, available] of providers) $("#" + id).textContent = available(options) ? "Available" : "Unavailable";
-      showSetupReady("settings", providers.some(([, available]) => available(options)) ? "Cloud accounts connected" : "");
+      showSetupReady("settings", providers.some(([, available]) => available(options)) ? "Cloud access configured" : "");
     } catch (_) {
       for (const [id] of providers) $("#" + id).textContent = "Could not check availability.";
     }
@@ -349,23 +349,25 @@ async function loadCloud() {
       ? `API key configured · ${openrouter.models.length} model${openrouter.models.length === 1 ? "" : "s"} enabled`
       : "API key not configured";
     $("#cloud-claude-status").textContent = claude.api_key_configured
-      ? "API key configured" : "API key not configured";
+      ? "Configured" : "Not configured";
     $("#cloud-claude-model").value = claude.model || "";
+    $("#cloud-claude-clear").hidden = !claude.api_key_configured;
+    $("#cloud-openrouter-clear").hidden = !openrouter.api_key_configured;
     const claudeCode = cloudSettings.claude_code || {};
     $("#cloud-claude-code-status").textContent = claudeCode.connected
       ? `Connected: ${claudeCode.email || "Claude account"}${claudeCode.subscription ? " (" + claudeCode.subscription + ")" : ""}`
-      : (claudeCode.error || "Claude Code subscription is not connected.");
+      : (claudeCode.error || "Not connected");
     $("#cloud-claude-code-logout").hidden = !claudeCode.connected;
-    $("#cloud-claude-code-login").textContent = claudeCode.connected
-      ? "Connect a different Claude account" : "Connect Claude account";
+    if (!$("#cloud-claude-code-login").disabled) $("#cloud-claude-code-login").textContent = claudeCode.connected
+      ? "Switch Claude account" : "Connect Claude";
     renderCodexAccount(cloudSettings.codex_subscription || {});
     const codexApi = cloudSettings.codex_api || {};
     $("#cloud-codex-api-status").textContent = codexApi.connected
-      ? "OpenAI API key configured for Codex" : (codexApi.error || "Codex API key is not configured.");
+      ? "Configured" : (codexApi.error || "Not configured");
     $("#cloud-codex-api-logout").hidden = !codexApi.connected;
     const connected = openrouter.api_key_configured || claude.api_key_configured || claudeCode.connected ||
       codexApi.connected || cloudSettings.codex_subscription?.connected;
-    showSetupReady("settings", connected ? "Cloud accounts connected" : "");
+    showSetupReady("settings", connected ? "Cloud access configured" : "");
     renderOpenRouterModels();
   } catch (error) {
     $("#cloud-openrouter-status").textContent = "Could not load Cloud settings: " + error.message;
@@ -394,7 +396,7 @@ $("#cloud-openrouter-key").oninput = () => {
 $("#cloud-claude-key").oninput = () => {
   if ($("#cloud-claude-key").value) $("#cloud-claude-status").textContent = "Key entered — save to configure.";
   else if (cloudSettings) $("#cloud-claude-status").textContent = cloudSettings.claude.api_key_configured
-    ? "API key configured" : "API key not configured";
+    ? "Configured" : "Not configured";
 };
 $("#cloud-openrouter-search").oninput = renderOpenRouterModels;
 $("#cloud-openrouter-select-visible").onclick = () => {
@@ -464,23 +466,42 @@ $("#cloud-codex-api-logout").onclick = async () => {
   catch (error) { toast("Codex API sign-out failed: " + error.message, "bad"); }
 };
 $("#cloud-claude-code-refresh").onclick = () => loadCloud().catch(() => {});
-$("#cloud-claude-code-login").onclick = async () => {
+// Give slow provider CLIs immediate feedback and serialize each sign-in action.
+async function signInAction(button, label, status, action) {
+  if (button.disabled) return;
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = label;
   try {
-    const result = await cloudRequest("claude-code/login", "POST", {});
+    await action();
+  } catch (error) {
+    status.textContent = "Sign-in failed: " + error.message;
+  } finally {
+    button.disabled = false;
+    if (button.textContent === label) button.textContent = original;
+  }
+}
+$("#cloud-claude-code-login").onclick = (event) => signInAction(
+  event.currentTarget, "Starting Claude…", $("#cloud-claude-code-status"), async () => {
     const box = $("#cloud-claude-code-auth"), link = $("#cloud-claude-code-auth-link");
-    link.href = result.verification_url; box.hidden = false; link.focus();
-    toast("Open Claude authorization, then paste the returned code.", "good");
-  } catch (error) { toast("Claude Code sign-in failed: " + error.message, "bad"); }
-};
-$("#cloud-claude-code-complete").onclick = async () => {
-  const input = $("#cloud-claude-code-auth-code");
-  if (!input.value.trim()) { toast("Paste the Claude authorization code.", "bad"); return; }
-  try {
+    box.hidden = true;
+    $("#cloud-claude-code-auth-code").value = "";
+    const result = await cloudRequest("claude-code/login", "POST", {});
+    link.href = result.verification_url;
+    box.hidden = false;
+    $("#cloud-claude-code-status").textContent = "Open the link below, then paste the code here.";
+    link.focus({preventScroll: true});
+  });
+$("#cloud-claude-code-complete").onclick = (event) => signInAction(
+  event.currentTarget, "Verifying…", $("#cloud-claude-code-status"), async () => {
+    const input = $("#cloud-claude-code-auth-code");
+    if (!input.value.trim()) { toast("Paste the Claude authorization code.", "bad"); return; }
     await cloudRequest("claude-code/login/complete", "POST", {code: input.value});
-    input.value = ""; $("#cloud-claude-code-auth").hidden = true; await loadCloud();
-    last.chat = last.coding = 0; toast("Claude subscription connected.", "good");
-  } catch (error) { toast("Claude Code sign-in failed: " + error.message, "bad"); }
-};
+    input.value = ""; $("#cloud-claude-code-auth").hidden = true;
+    last.chat = last.coding = 0;
+    $("#cloud-claude-code-status").textContent = "Claude subscription connected.";
+    await Promise.allSettled([loadCloud(), loadSubscriptionLimits("claude")]);
+  });
 $("#cloud-claude-code-logout").onclick = async () => {
   if (!confirm("Sign Claude Code out on the Gateway?")) return;
   try { await cloudRequest("claude-code/logout", "POST", {}); await loadCloud();

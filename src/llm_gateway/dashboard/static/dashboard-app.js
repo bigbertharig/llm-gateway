@@ -68,8 +68,9 @@ function show(name, navigation = "push") {
 }
 document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
 window.addEventListener("popstate", () => show(tabFromPath() || tab, "none"));
+// Settings contains live authorization links and unsaved edits. Refresh on entry or by request.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refresh(true);
+  if (!document.hidden && tab !== "cloud") refresh(true);
 });
 $("#load-form").onsubmit = (e) => {
   e.preventDefault();
@@ -78,7 +79,7 @@ $("#load-form").onsubmit = (e) => {
                 args: f.get("args"), force: f.get("force") === "on"};
   act(`Load ${body.model}`, "rig/load", body, body.force ? `Kill whatever runs on cards ${body.gpu_ids} and load ${body.model}?` : "");
 };
-const every = {rig: 5000, models: 60000, benchmarks: 15000, upload: 10000, cloud: 30000, chat: 10000, coding: 10000};
+const every = {rig: 5000, models: 60000, benchmarks: 15000, upload: 10000, chat: 10000, coding: 10000};
 let last = {};
 const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
   hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
@@ -162,7 +163,7 @@ async function refresh(now) {
       if (refreshTab === "models" && due("models")) { renderModels(await api("models")); last.models = Date.now(); }
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
       if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
-      if (refreshTab === "cloud" && due("cloud")) {
+      if (refreshTab === "cloud" && now) {
         await Promise.all([loadConnections(), loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
         last.cloud = Date.now();
       }
@@ -217,7 +218,7 @@ if (dashboardSurface === "remote") {
   if (!hasDashboardPermission("rig-control")) $("#load-form").hidden = true;
 }
 show(tab, "replace");
-setInterval(() => { if (!document.hidden) refresh(false); }, 2500);
+setInterval(() => { if (!document.hidden && tab !== "cloud") refresh(false); }, 2500);
 
 async function loadConnections() {
   const panel = $("#mcp-rows");

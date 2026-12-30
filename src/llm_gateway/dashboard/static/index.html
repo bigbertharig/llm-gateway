@@ -159,114 +159,140 @@
   </section>
 
   <section id="tab-cloud" hidden>
-    <details class="setup-panel" id="mcp-settings">
-      <summary>Tool connections · MCP</summary>
-      <p class="line">Allowed connections still require a configured service and permission for this conversation. Changes apply to new sessions.</p>
-      <div id="mcp-rows" aria-live="polite">Loading connections…</div>
-    </details>
-    <p id="settings-setup-ready" class="setup-panel setup-compact setup-ready" role="status" hidden></p>
+    <div class="connections-heading">
+      <h2>Accounts &amp; connections</h2>
+      <p id="settings-setup-ready" role="status" hidden></p>
+    </div>
+    <div id="cloud-provider-forms" class="connections-list">
+      <section class="cloud-card cloud-card-full">
+        <div class="connection-name">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>
+          <div><h2>Codex</h2><p>ChatGPT subscription</p></div>
+        </div>
+        <div id="chat-account" class="connection-summary">
+          <div id="chat-account-state" role="status">Checking Codex login...</div>
+          <div class="connection-actions" data-local-provider-control>
+            <button class="act" id="chat-connect" data-local-provider-control type="button">Connect ChatGPT</button>
+            <button class="act danger" id="chat-disconnect" data-local-provider-control type="button" hidden>Sign out Codex</button>
+          </div>
+          <div id="chat-device-code" data-local-provider-control hidden></div>
+        </div>
+        <details class="connection-options">
+          <summary>OpenAI API key <span id="cloud-codex-api-status" role="status">Checking…</span></summary>
+          <p class="line">API usage is billed separately from your ChatGPT subscription.</p>
+          <form id="cloud-codex-api-form" data-local-provider-control class="cloud-form">
+            <label>OpenAI API key
+              <span class="cloud-secret"><input id="cloud-codex-api-key" type="password" autocomplete="new-password" placeholder="sk-...">
+                <button class="act" type="button" data-secret-toggle="cloud-codex-api-key" aria-label="Show OpenAI API key" title="Show API key">◉</button></span>
+            </label>
+            <div class="chat-actions">
+              <button class="act" type="submit">Save Codex API key</button>
+              <button class="act danger" id="cloud-codex-api-logout" type="button" hidden>Remove Codex API key</button>
+            </div>
+          </form>
+        </details>
+        <details class="connection-options">
+          <summary>Subscription limits</summary>
+          <div id="codex-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
+        </details>
+      </section>
+      <section class="cloud-card cloud-card-full">
+        <div class="connection-name">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 16l18-8M3 8l18 8M8 21l8-18"/></svg>
+          <div><h2>Claude</h2><p>Claude Code subscription</p></div>
+        </div>
+        <div class="connection-summary">
+          <div id="cloud-claude-code-status" role="status" class="line">Checking Claude Code login...</div>
+          <div class="connection-actions" data-local-provider-control>
+            <button class="act" id="cloud-claude-code-login" type="button">Connect Claude</button>
+            <button class="act" id="cloud-claude-code-refresh" type="button">Refresh</button>
+            <button class="act danger" id="cloud-claude-code-logout" type="button" hidden>Sign out Claude Code</button>
+          </div>
+          <div id="cloud-claude-code-auth" data-local-provider-control hidden>
+            <a id="cloud-claude-code-auth-link" target="_blank" rel="noopener noreferrer">Open Claude authorization</a>
+            <label>One-time authorization code
+              <input id="cloud-claude-code-auth-code" type="text" autocomplete="one-time-code" placeholder="Paste the code returned by Claude">
+            </label>
+            <button class="act" id="cloud-claude-code-complete" type="button">Complete Claude login</button>
+          </div>
+        </div>
+        <details class="connection-options">
+          <summary>Anthropic API key <span id="cloud-claude-status" role="status">Checking…</span></summary>
+          <form id="cloud-claude-form" class="cloud-form" data-local-provider-control>
+            <label>API key
+              <span class="cloud-secret"><input id="cloud-claude-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
+                <button class="act" type="button" data-secret-toggle="cloud-claude-key" aria-label="Show Claude API key" title="Show API key">◉</button></span>
+            </label>
+            <label>Model ID
+              <input id="cloud-claude-model" type="text" placeholder="claude-..." maxlength="240">
+            </label>
+            <div class="chat-actions">
+              <button class="act" type="submit">Save Claude settings</button>
+              <button class="act danger" hidden id="cloud-claude-clear" type="button">Remove stored key</button>
+            </div>
+          </form>
+        </details>
+        <details class="connection-options">
+          <summary>Subscription limits</summary>
+          <div id="claude-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
+        </details>
+      </section>
+      <section class="cloud-card cloud-card-full">
+        <div class="connection-name">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h5c5 0 5-7 10-7h3m-3-3 3 3-3 3M8 12c5 0 5 7 10 7h3m-3-3 3 3-3 3"/></svg>
+          <div><h2>OpenRouter</h2><p>API key · Multiple model providers</p></div>
+        </div>
+        <div id="cloud-openrouter-status" class="line" role="status">Loading configuration...</div>
+        <details class="connection-options catalog-options" data-local-provider-control>
+          <summary>Manage OpenRouter</summary>
+          <form id="cloud-openrouter-form" class="cloud-form" data-local-provider-control>
+            <label>API key
+              <span class="cloud-secret"><input id="cloud-openrouter-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
+                <button class="act" type="button" data-secret-toggle="cloud-openrouter-key" aria-label="Show OpenRouter API key" title="Show API key">◉</button></span>
+            </label>
+            <div class="cloud-model-toolbar">
+              <button class="act" id="cloud-openrouter-discover" type="button">Refresh model catalog</button>
+              <input id="cloud-openrouter-search" type="search" placeholder="Filter models" aria-label="Filter OpenRouter models">
+              <button class="act" id="cloud-openrouter-select-visible" type="button">Select visible</button>
+              <button class="act" id="cloud-openrouter-clear-visible" type="button">Clear visible</button>
+              <span id="cloud-openrouter-selection-count" class="line">0 models selected</span>
+            </div>
+            <div id="cloud-openrouter-models" class="cloud-model-list">Save an API key, then refresh the catalog.</div>
+            <div class="chat-actions">
+              <button class="act" type="submit">Save OpenRouter settings</button>
+              <button class="act danger" hidden id="cloud-openrouter-clear" type="button">Remove stored key</button>
+            </div>
+          </form>
+        </details>
+      </section>
+      <section id="tailscale-settings" class="cloud-card cloud-card-full" data-local-provider-control hidden>
+        <div class="connection-name">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h.1M12 5h.1M21 5h.1M3 12h.1M12 12h.1M21 12h.1M3 19h.1M12 19h.1M21 19h.1"/></svg>
+          <div><h2>Tailscale</h2><p>Private network · Optional</p></div>
+        </div>
+        <div class="connection-summary">
+          <p id="tailscale-status" class="line" role="status"></p>
+          <div class="connection-actions">
+            <button id="tailscale-action" class="act" type="button">Log in to Tailscale</button>
+            <button id="tailscale-refresh" class="act" type="button">Refresh</button>
+          </div>
+          <a id="tailscale-url" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+      </section>
+    </div>
+    <p id="cloud-key-info" class="line" data-local-provider-control>Keys are stored on this Gateway. Saved keys are never shown here.</p>
     <details id="settings-setup-help" class="setup-panel setup-compact">
-      <summary>Settings setup · Install instructions</summary>
+      <summary>Account setup help</summary>
       <ol>
         <li><a href="https://github.com/bigbertharig/llm-gateway/blob/main/docs/CLOUD_CONNECTORS.md">How to connect cloud accounts or API keys</a>.</li>
         <li>Refresh Settings to check provider availability and subscription limits.</li>
       </ol>
     </details>
-    <p id="cloud-key-info" class="line" data-local-provider-control>Gateway stores provider keys in private files on the controller. Keys are accepted on save and are never returned to this page.</p>
-    <div id="cloud-provider-forms" class="cloud-grid">
-      <section id="tailscale-settings" class="cloud-card cloud-card-full" data-local-provider-control hidden>
-        <h2>Tailscale</h2>
-        <p class="line">Optional. Use Tailscale to open this Gateway from another device on your private network.</p>
-        <p id="tailscale-status" class="line" role="status"></p>
-        <div class="cloud-model-toolbar">
-          <button id="tailscale-action" class="act" type="button">Log in to Tailscale</button>
-          <button id="tailscale-refresh" class="act" type="button">Refresh</button>
-          <a id="tailscale-url" target="_blank" rel="noopener noreferrer" hidden></a>
-        </div>
-      </section>
-      <section class="cloud-card cloud-card-full">
-        <h2>OpenRouter</h2>
-        <div id="cloud-openrouter-status" class="line">Loading configuration...</div>
-        <form id="cloud-openrouter-form" class="cloud-form" data-local-provider-control>
-          <label>API key
-            <span class="cloud-secret"><input id="cloud-openrouter-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
-              <button class="act" type="button" data-secret-toggle="cloud-openrouter-key" aria-label="Show OpenRouter API key" title="Show API key">◉</button></span>
-          </label>
-          <div class="cloud-model-toolbar">
-            <button class="act" id="cloud-openrouter-discover" type="button">Refresh model catalog</button>
-            <input id="cloud-openrouter-search" type="search" placeholder="Filter models" aria-label="Filter OpenRouter models">
-            <button class="act" id="cloud-openrouter-select-visible" type="button">Select visible</button>
-            <button class="act" id="cloud-openrouter-clear-visible" type="button">Clear visible</button>
-            <span id="cloud-openrouter-selection-count" class="line">0 models selected</span>
-          </div>
-          <div id="cloud-openrouter-models" class="cloud-model-list">Save an API key, then refresh the catalog.</div>
-          <div class="chat-actions">
-            <button class="act" type="submit">Save OpenRouter settings</button>
-            <button class="act danger" id="cloud-openrouter-clear" type="button">Remove stored key</button>
-          </div>
-        </form>
-      </section>
-      <section class="cloud-card">
-        <h2>Claude</h2>
-        <h3>Anthropic API</h3>
-        <div id="cloud-claude-status" class="line">Loading configuration...</div>
-        <form id="cloud-claude-form" class="cloud-form" data-local-provider-control>
-          <label>API key
-            <span class="cloud-secret"><input id="cloud-claude-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the stored key">
-              <button class="act" type="button" data-secret-toggle="cloud-claude-key" aria-label="Show Claude API key" title="Show API key">◉</button></span>
-          </label>
-          <label>Model ID
-            <input id="cloud-claude-model" type="text" placeholder="claude-..." maxlength="240">
-          </label>
-          <div class="chat-actions">
-            <button class="act" type="submit">Save Claude settings</button>
-            <button class="act danger" id="cloud-claude-clear" type="button">Remove stored key</button>
-          </div>
-        </form>
-        <h3>Claude subscription</h3>
-        <div id="cloud-claude-code-status" class="line">Checking Claude Code login...</div>
-        <p class="line">Claude subscription access runs through Claude Code on the Gateway.</p>
-        <div id="cloud-claude-code-auth" data-local-provider-control hidden>
-          <a id="cloud-claude-code-auth-link" target="_blank" rel="noopener noreferrer">Open Claude authorization</a>
-          <label>One-time authorization code
-            <input id="cloud-claude-code-auth-code" type="text" autocomplete="one-time-code" placeholder="Paste the code returned by Claude">
-          </label>
-          <button class="act" id="cloud-claude-code-complete" type="button">Complete Claude login</button>
-        </div>
-        <div class="chat-actions" data-local-provider-control>
-          <button class="act" id="cloud-claude-code-login" type="button">Connect Claude account</button>
-          <button class="act" id="cloud-claude-code-refresh" type="button">Refresh login status</button>
-          <button class="act danger" id="cloud-claude-code-logout" type="button" hidden>Sign out Claude Code</button>
-        </div>
-        <h3>Subscription limits</h3>
-        <div id="claude-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
-      </section>
-      <section class="cloud-card">
-        <h2>Codex</h2>
-        <p class="line" data-local-provider-control>ChatGPT subscription and OpenAI API billing are independent. Configure either one or both.</p>
-        <h3>ChatGPT subscription</h3>
-        <div id="chat-account" class="chat-account">
-          <div id="chat-account-state">Checking Codex login...</div>
-          <button class="act" id="chat-connect" data-local-provider-control type="button">Connect ChatGPT account</button>
-          <button class="act danger" id="chat-disconnect" data-local-provider-control type="button" hidden>Sign out Codex</button>
-          <div id="chat-device-code" data-local-provider-control hidden></div>
-        </div>
-        <h3>OpenAI API</h3>
-        <div id="cloud-codex-api-status" class="line">Checking Codex API login...</div>
-        <form id="cloud-codex-api-form" data-local-provider-control class="cloud-form">
-          <label>OpenAI API key
-            <span class="cloud-secret"><input id="cloud-codex-api-key" type="password" autocomplete="new-password" placeholder="sk-...">
-              <button class="act" type="button" data-secret-toggle="cloud-codex-api-key" aria-label="Show OpenAI API key" title="Show API key">◉</button></span>
-          </label>
-          <div class="chat-actions">
-            <button class="act" type="submit">Save Codex API key</button>
-            <button class="act danger" id="cloud-codex-api-logout" type="button" hidden>Remove Codex API key</button>
-          </div>
-        </form>
-        <h3>Subscription limits</h3>
-        <div id="codex-subscription-limits" class="scroll" role="status">Loading usage limits…</div>
-      </section>
-    </div>
+    <details class="setup-panel" id="mcp-settings">
+      <summary>Tool connections · MCP</summary>
+      <p class="line">Allowed connections still require a configured service and permission for this conversation. Changes apply to new sessions.</p>
+      <div id="mcp-rows" aria-live="polite">Loading connections…</div>
+    </details>
   </section>
 
   <section id="tab-chat" hidden>

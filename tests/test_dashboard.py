@@ -870,12 +870,46 @@ async function api(path) {
 """], check=True)
 
 
-def test_pink_dashboard_and_fallback(monkeypatch):
+def test_dashboard_themes_and_fallback(monkeypatch):
     from llm_gateway.dashboard.routes import STATIC, dashboard_html
 
-    monkeypatch.setenv("GATEWAY_DASHBOARD_THEME", "Pink")
-    for surface in ("local", "remote"):
-        assert 'data-dashboard-theme="pink"' in dashboard_html(surface=surface)
-    assert ':root[data-dashboard-theme="pink"]' in (STATIC / "dashboard.css").read_text(encoding="utf-8")
+    for theme in ("pink", "black"):
+        monkeypatch.setenv("GATEWAY_DASHBOARD_THEME", theme.title())
+        for surface in ("local", "remote"):
+            assert f'data-dashboard-theme="{theme}"' in dashboard_html(surface=surface)
+        assert f':root[data-dashboard-theme="{theme}"]' in (STATIC / "dashboard.css").read_text(encoding="utf-8")
     monkeypatch.setenv("GATEWAY_DASHBOARD_THEME", "unknown")
     assert 'data-dashboard-theme="blue"' in dashboard_html()
+
+def test_settings_sign_in_actions_serialize_delayed_clicks():
+    import shutil
+    import subprocess
+    from llm_gateway.dashboard.routes import STATIC
+
+    if not shutil.which("node"):
+        pytest.skip("Node required for dashboard JavaScript")
+    source = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    helper = source[source.index("async function signInAction"):source.index('$("#cloud-claude-code-login").onclick')]
+    subprocess.run(["node", "-e", helper + """
+const assert = require("node:assert/strict");
+(async () => {
+  const button = {textContent: "Connect", disabled: false}, status = {};
+  let calls = 0, finish;
+  const start = () => signInAction(button, "Starting", status, () => {
+    calls++;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const pending = start();
+  await start();
+  assert.equal(calls, 1);
+  assert.equal(button.textContent, "Starting");
+  assert.equal(button.disabled, true);
+  finish();
+  await pending;
+  assert.equal(button.textContent, "Connect");
+  assert.equal(button.disabled, false);
+  await signInAction(button, "Starting", status, async () => { throw Error("offline"); });
+  assert.match(status.textContent, /offline/);
+  assert.equal(button.disabled, false);
+})().catch(error => { console.error(error); process.exit(1); });
+"""], check=True)
