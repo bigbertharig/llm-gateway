@@ -191,6 +191,21 @@ follow the [Harness grant instructions](https://github.com/bigbertharig/llm-harn
 using the interpreter under `desktop-data/harness/desktop-venv` and the private
 `desktop-data/harness/connection.json` file. Keep that file private.
 
+## Read a failed Coding action
+
+Expand the action in the conversation to check the reported outcome and
+exit code. A decline recorded in Gateway means someone declined a matching
+approval in this dashboard. A Codex decline alone does not identify the
+reviewer. A policy block without a rule name leaves the enforcing rule unknown.
+Check the selected workspace and approval settings before changing permissions.
+
+For an SSH authentication failure, check the remote account and selected
+public key. For a permission error, check the account running the tool and
+its access to the target. A nonzero exit code by itself only establishes
+that the command failed. Gateway classifies the failure from the events it
+receives and leaves raw command output out of the diagnostic. A nested tool
+error may be invisible if the outer tool reports success.
+
 ## Lightweight mode
 
 The headless installer enables lightweight mode. Gateway also enables it

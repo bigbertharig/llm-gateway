@@ -933,7 +933,7 @@ function renderChatActivity(target, events, active = false, label = "") {
       (Array.isArray(item.changes) ? item.changes : []).map((change) => change.path).join(", ") ||
       (event.method === "turn/completed" ? "Turn " + (turn.status || "completed") : item.type || "Working");
     target.append(chatToolDisclosure(event,
-      (event.method === "item/started" ? "Working: " : item.status === "failed" ? "Failed: " : "Done: ") +
+      activityOutcome(event) + ": " +
         String(detail).slice(0, 800), item.output || ""));
   }
   if (items.some((event) => event.item?.type === "fileChange" || event.item?.changes?.length)) {
@@ -943,6 +943,14 @@ function renderChatActivity(target, events, active = false, label = "") {
     target.append(review);
   }
   target.open = true;
+}
+function activityOutcome(event) {
+  const item = event.item || {};
+  if (event.method === "item/started") return "Working";
+  const exit = Number.isInteger(item.exitCode) && item.exitCode !== 0 ? " (exit " + item.exitCode + ")" : "";
+  if (item.diagnostic) return item.diagnostic + exit;
+  if (item.status === "declined") return "Declined";
+  return item.status === "failed" || exit ? "Failed" + exit : "Done";
 }
 function orderedChatActivity(events) {
   const byId = new Map();
@@ -974,7 +982,7 @@ function codexActivityLine(event) {
     " · " + (item.status || (event.method === "item/started" ? "running" : "completed"));
   const detail = item.command || item.text ||
     (Array.isArray(item.changes) ? item.changes.map((change) => change.path).join(", ") : "") || item.type;
-  return detail ? (event.method === "item/started" ? "Working · " : "Done · ") + String(detail).slice(0, 800) : "";
+  return detail ? activityOutcome(event) + " · " + String(detail).slice(0, 800) : "";
 }
 function renderCodexTurnTimeline(target, turn, events) {
   if (!target || !turn) return;
@@ -3089,7 +3097,8 @@ async function updateCodexAgent(id) {
     renderAgentApprovals(box, id, state, () => refreshCodexApprovals(id));
     const last = (state.events || []).at(-1);
     if (busyChats.has(id) && last && last.item && chatId === id)
-      $("#chat-progress").textContent = "Codex: " + last.item.type + (last.item.command ? " — " + last.item.command : "");
+      $("#chat-progress").textContent = "Codex: " + (last.item.diagnostic || last.item.status === "failed"
+        ? codexActivityLine(last) : last.item.type + (last.item.command ? " — " + last.item.command : ""));
     syncChatLive();
     restoreTranscriptPosition(transcript, position);
   } catch (e) { /* A turn request reports failures. */ }

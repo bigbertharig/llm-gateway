@@ -28,6 +28,39 @@ def _safe_app_server_log(line: str) -> str:
     return _APP_SERVER_SECRET.sub(r"\1[redacted]", line.replace("\x00", ""))[:2000]
 
 
+def _execution_diagnostic(item: dict, declined_here: bool = False) -> dict:
+    """Expose bounded failure categories, never stderr, raw errors or policy text."""
+    status = item.get("status")
+    code = item.get("exitCode")
+    result = {"exitCode": code} if type(code) is int else {}
+    if declined_here:
+        return {"status": "declined", "diagnostic": "Approval declined in Gateway"}
+    if status == "declined":
+        return {"status": "declined", "diagnostic": "Codex reported a declined request"}
+    if (status not in ("failed", "rejected", "blocked") and not result.get("exitCode")
+            and not item.get("error")):
+        return result
+    result["status"] = "failed"
+    error = item.get("error")
+    if isinstance(error, dict):
+        error = error.get("message")
+    evidence = " ".join(s[:512] + "\n" + s[-1024:] for s in (error, item.get("aggregatedOutput"))
+                        if isinstance(s, str)).lower()
+    if "auto-review rejected" in evidence or "automatic approval review rejected" in evidence:
+        result["diagnostic"] = "Automatic approval review rejected the request"
+    elif "blocked by policy" in evidence or "rejected by policy" in evidence:
+        result["diagnostic"] = "Execution policy block reported (rule unknown)"
+    elif any(marker in evidence for marker in (
+            "permission denied (publickey", "permission denied (password")):
+        result["diagnostic"] = "SSH authentication failed"
+    elif any(marker in evidence for marker in (
+            "winerror 5]", "errno 13]", "eacces:", "access is denied", "permission denied")):
+        result["diagnostic"] = "Permission error reported by the tool"
+    elif status in ("blocked", "rejected"):
+        result["diagnostic"] = "Request rejected (source unknown)"
+    return result
+
+
 class CodexBridgeError(RuntimeError):
     pass
 
@@ -117,6 +150,7 @@ class CodexBridge:
         self.rate_limits: dict = {}
         self.rate_limits_read_at = float('-inf')
         self.approvals: dict[str, dict] = {}
+        self._declines: deque[tuple[str, str]] = deque(maxlen=RECENT_EVENT_LIMIT)
         self.login_event: dict | None = None
         self.account_state: dict | None = None
         self.compaction_listener = None
@@ -293,7 +327,9 @@ class CodexBridge:
             self.pending.pop(request_id, None)
         if "error" in response:
             error = response["error"]
-            raise CodexBridgeError(str(error.get("message", error)))
+            message = str(error.get("message", error))
+            reason = _execution_diagnostic({"status": "failed", "error": message})
+            raise CodexBridgeError(reason.get("diagnostic") or message)
         return response.get("result") or {}
 
     async def _read(self) -> None:
@@ -498,6 +534,7 @@ class CodexBridge:
         events = self.recent.get(thread_id, ())
         public_events = []
         pending = []
+        declined = {i for thread, i in self._declines if thread == thread_id}
         for event in list(events):
             method, params = event.get("method"), event.get("params") or {}
             item = params.get("item") or {}
@@ -514,6 +551,10 @@ class CodexBridge:
                 if not isinstance(item, dict):
                     item = {}
                 public_item = {key: item[key] for key in ("id", "type", "phase") if key in item}
+                if method == "item/completed" and item.get("type") in ("commandExecution", "fileChange"):
+                    item_id = item.get("id")
+                    public_item.update(_execution_diagnostic(
+                        item, isinstance(item_id, str) and item_id in declined))
                 if item.get("type") == "mcpToolCall":
                     for key in ("server", "tool", "status"):
                         if isinstance(item.get(key), str):
@@ -523,7 +564,7 @@ class CodexBridge:
                         if child:
                             public_item["child"] = child
                 if isinstance(item.get("command"), str):
-                    public_item["command"] = item["command"][:800]
+                    public_item["command"] = _safe_app_server_log(item["command"][:800])
                 if isinstance(item.get("text"), str):
                     # Commentary is rendered as a live assistant message and is
                     # persisted with the completed turn.  The former shared
@@ -585,6 +626,9 @@ class CodexBridge:
         if approval is None or approval["thread_id"] != thread_id:
             raise CodexBridgeError("Approval is no longer pending")
         await self._write({"id": int(request_id), "result": {"decision": decision}})
+        item_id = approval["params"].get("itemId")
+        if decision == "decline" and isinstance(item_id, str) and item_id:
+            self._declines.append((thread_id, item_id))
         self.approvals.pop(request_id, None)
 
     async def turn(self, thread_id: str | None, prompt: str, cwd: str, on_thread=None,
@@ -685,7 +729,8 @@ class CodexBridge:
                             raise CodexTurnInterrupted(message)
                         if isinstance(error, dict) and error.get("codexErrorInfo") == "usageLimitExceeded":
                             raise CodexUsageLimitError(str(error.get("message") or message), error)
-                        raise CodexBridgeError(message)
+                        reason = _execution_diagnostic({"status": "failed", "error": error})
+                        raise CodexBridgeError(reason.get("diagnostic") or message)
                     final = [text for phase, text in answer if phase == "final_answer" and text.strip()]
                     content = "\n\n".join(final or [text for _, text in answer if text.strip()]).strip()
                     if not content:
