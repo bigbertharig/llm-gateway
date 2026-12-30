@@ -2842,7 +2842,8 @@ $("#chat-form").onsubmit = async (event) => {
   progress.hidden = false;
   syncChatLive();
   const modelReady = isClaudeCode(model) || !!chatLoadInfo.get(model)?.ready;
-  progress.textContent = cloud ? "Starting Codex agent..." : modelReady ? "Generating with " + model + "..." : loadingText(model, started);
+  const resuming = chatId && currentChatSnapshot?.id === chatId && currentChatSnapshot.thread_id;
+  progress.textContent = cloud ? (resuming ? "Resuming Codex conversation..." : "Sending to Codex...") : modelReady ? "Generating with " + model + "..." : loadingText(model, started);
   requestAnimationFrame(() => {
     if (pending.isConnected) scrollChatToEnd();
   });

@@ -21,6 +21,34 @@ def test_unused_isolated_profile_waits_for_login(tmp_path, monkeypatch):
     call.assert_awaited_once()
 
 
+def test_file_profile_defers_probes_but_allows_login(tmp_path, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from llm_gateway.dashboard.codex_bridge import CodexBridge
+
+    monkeypatch.setenv("GATEWAY_CODEX_API_FILE_AUTH", "1")
+    bridge = CodexBridge(auth_home=tmp_path)
+    call = AsyncMock(return_value={"account": {"type": "apiKey"}})
+    monkeypatch.setattr(bridge, "_call", call)
+    assert not asyncio.run(bridge.account())["connected"]
+    assert asyncio.run(bridge.models()) == []
+    call.assert_not_awaited()
+
+    async def login(method, params):
+        if method == "account/login/start":
+            bridge.process = object()
+            return {}
+        return {"account": {"type": "apiKey"}}
+
+    call.side_effect = login
+    assert asyncio.run(bridge.login_api_key("test"))["connected"]
+    assert [c.args[0] for c in call.await_args_list] == ["account/login/start", "account/read"]
+    (tmp_path / "auth.json").touch()
+    restarted = CodexBridge(auth_home=tmp_path)
+    monkeypatch.setattr(restarted, "_call", call)
+    assert asyncio.run(restarted.account())["connected"]
+
+
 class Account:
     def __init__(self, connected=False):
         self.reads = 0

@@ -440,11 +440,20 @@ class CodexBridge:
             for queue in self.events.values():
                 queue.put_nowait({"method": "bridge/exited", "params": {}})
 
+    def _unused_profile(self) -> bool:
+        if self.auth_home is None or self.process is not None:
+            return False
+        # Headless file storage can leave an empty profile after a status probe.
+        # Other installations may store credentials in a system keyring.
+        if os.getenv("GATEWAY_CODEX_API_FILE_AUTH") == "1":
+            return not (self.auth_home / "auth.json").exists()
+        return not self.auth_home.exists()
+
     async def account(self) -> dict:
         if self.account_state is not None:
             return {**self.account_state, "login": self.login_event}
         # A fresh isolated API profile has never signed in. Leave startup to login.
-        if self.auth_home is not None and self.process is None and not self.auth_home.exists():
+        if self._unused_profile():
             return {"connected": False, "auth_method": None, "email": None,
                     "plan": None, "login": self.login_event}
         result = await self._call("account/read", {"refreshToken": False})
@@ -513,6 +522,8 @@ class CodexBridge:
         await self._call("thread/compact/start", {"threadId": thread_id})
 
     async def models(self) -> list[dict]:
+        if self._unused_profile():
+            return []
         result = await self._call("model/list", {"includeHidden": False, "limit": 100})
         return [item for item in result.get("data", []) if not item.get("hidden")]
 

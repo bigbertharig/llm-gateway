@@ -59,7 +59,7 @@ WorkingDirectory=/data
 Environment=PATH=/usr/local/bin:/usr/bin:/bin HOME=/data PYTHONPATH=/app/src:/app GATEWAY_MODE=cloud GATEWAY_PORT=18080 GATEWAY_BIND=127.0.0.1
 Environment=CHAT_DATA_ROOT=/data/chat CLOUD_SETTINGS_ROOT=/data/cloud DASHBOARD_TRANSFER_ROOT=/data/transfers
 Environment=CODEX_CHAT_WORKSPACES=/data/workspace CODEX_CHAT_RESEARCH_ROOT=/data/research
-Environment=PYTHONDONTWRITEBYTECODE=1 GATEWAY_RESTART_ENABLED=0 GATEWAY_LIGHTWEIGHT=1
+Environment=PYTHONDONTWRITEBYTECODE=1 GATEWAY_RESTART_ENABLED=0 GATEWAY_LIGHTWEIGHT=1 GATEWAY_CODEX_API_FILE_AUTH=1
 ExecStart=/usr/local/bin/python3 $run
 Restart=always
 RestartSec=8
