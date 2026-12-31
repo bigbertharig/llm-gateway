@@ -31,15 +31,12 @@ print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}))
     monkeypatch.setenv("CODEX_LOCAL_AGENT_RECEIPTS", str(tmp_path / "receipts"))
     monkeypatch.delenv("CODEX_SEARCH_MCP_SCRIPT", raising=False)
     advertised, dispatch = tool_runtime.available("gpu-rig/example", frozenset({"local_agents"}))
-    assert [item["function"]["name"] for item in advertised] == ["list_local_agents", "delegate_task"]
-    assert tool_runtime.call(dispatch, "delegate_task", {"agent_type": "coding", "task": "7 times 6"}) == {
-        "structuredContent": {"answer": "42"}}
-    try:
-        tool_runtime.call(dispatch, "delegate_task", {"agent_type": "coding", "task": "x", "extra": 1})
-    except tool_runtime.DashboardToolError:
-        pass
-    else:
-        raise AssertionError("unpublished tool argument was accepted")
+    assert [item["function"]["name"] for item in advertised] == ["list_local_agents"]
+    with pytest.raises(tool_runtime.DashboardToolError):
+        tool_runtime.call(dispatch, "delegate_task", {"agent_type": "coding", "task": "7 times 6"})
+    assert tool_runtime.call(dispatch, "list_local_agents", {})["structuredContent"]["answer"] == "42"
+    with pytest.raises(tool_runtime.DashboardToolError):
+        tool_runtime.call(dispatch, "list_local_agents", {"extra": 1})
 
 
 def test_mcp_tool_error_keeps_bounded_reason(monkeypatch):

@@ -679,7 +679,10 @@ function renderComposerControls(prefix, {model, bound, id, chatBusy, localAccess
     button.setAttribute("aria-checked", button.dataset.localAccess === localAccessChoice ? "true" : "false");
     button.disabled = chatBusy || localAccessSaving;
   });
-  get("access-picker").hidden = get("local-access-picker").hidden = !hasDashboardPermission("settings");
+  const guarded = !claudeCode && !get("local-controls").hidden;
+  get("read-only").hidden = !guarded;
+  get("access-picker").hidden = !hasDashboardPermission("settings");
+  get("local-access-picker").hidden = guarded || !hasDashboardPermission("settings");
   get("permission-picker").hidden = !hasDashboardPermission("settings") || tab === "chat" || codexAccessChoice !== "workspace";
   if (isClaudeCode(model)) {
     // Access lives in the local picker; only model and effort apply. No choice keeps the CLI default.

@@ -822,6 +822,8 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
         assert client.post(base, json={"model": "local-chat", "mode": "coding", "cwd": str(tmp_path)}).status_code == 400
         coding = client.post(base, json={"model": "local-chat", "mode": "coding", "cwd": str(workspace)}).json()
         assert (coding["model"], coding["mode"], coding["cwd"]) == ("local-chat", "coding", str(workspace))
+        for unsafe in ("local", "full"):
+            assert client.post(base + f"/{coding['id']}/local/access", json={"access": unsafe}).status_code == 403
         assert client.post(base + f"/{coding['id']}/local/access", json={"access": "workspace"}).status_code == 200
         assert client.get(base + f"/{coding['id']}/workspace/file", params={"path": "example.py"}).json()["content"] == "answer = 42\n"
         image = client.get(base + f"/{coding['id']}/workspace/image", params={"path": "preview.png"})
@@ -855,7 +857,7 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
         assert (blocked_event["name"], blocked_event["path"], blocked_event["result"]) == (
             "read_workspace_file", str(sibling), "blocked by workspace scope")
         assert blocked_event["elapsed_ms"] >= 0
-    assert seen == [("gpu-rig/local-chat", frozenset({"rig_info", "local_agents", "workspace_read", "workspace_git", "harness_tools"}), workspace)] * 5
+    assert seen == [("gpu-rig/local-chat", frozenset({"rig_info", "local_agents", "workspace_read", "workspace_git"}), workspace)] * 5
 
 
 def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypatch):
@@ -1474,7 +1476,7 @@ def test_local_coding_dropdown_uses_optional_harness(tmp_path, monkeypatch):
     task = requests[1][2]
     assert (task['route'], task['expected_model'], task['workspace_root'],
             task['tool_profile']) == ('gpu-rig/local-chat', 'local-test',
-                                      str(workspace), 'workspace_coding')
+                                      str(workspace), 'workspace_read')
 
 
 def test_local_conversation_checkpoint_persists_and_replays_same_for_chat_and_coding(tmp_path):

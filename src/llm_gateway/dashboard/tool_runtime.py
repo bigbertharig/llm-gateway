@@ -12,10 +12,36 @@ from pathlib import Path
 from . import dashboard_mcp_servers
 
 
+# Only these reviewed server/tool pairs may be used by local dashboard models.
+# A new connector or tool does not implicitly gain local-model access.
+LOCAL_READS = {
+    "rig_info": {"get_rig_status", "get_model_status", "get_benchmark_status"},
+    "rig_search": {"search_web", "fetch_page", "fetch_pdf_text"},
+    "github_public": {"inspect_github_repo", "list_github_directory", "find_github_files",
+                      "read_github_file", "get_github_commit", "compare_github_revisions",
+                      "get_github_file_history"},
+    "workspace_read": {"list_workspace_files", "find_workspace_files", "read_workspace_file",
+                       "read_workspace_document_chunk", "search_workspace_text"},
+    "workspace_git": {"get_workspace_git_status", "get_workspace_git_log", "get_workspace_git_diff",
+                      "get_workspace_git_commit", "compare_workspace_git_revisions",
+                      "read_workspace_file_at_revision", "get_workspace_file_history"},
+    "local_agents": {"list_local_agents"},
+}
+
+
 class Dispatch(dict):
-    def __init__(self):
+    def __init__(self, *, local_model=False, workspace=False):
         super().__init__()
         self.owners = {}
+        self.local_model = local_model
+        self.workspace = workspace
+
+    def permits(self, server, name):
+        if not self.local_model:
+            return True
+        if server in ("workspace_read", "workspace_git") and not self.workspace:
+            return False
+        return name in LOCAL_READS.get(server, ())
 
 
 class DashboardToolError(RuntimeError):
@@ -53,10 +79,14 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
         catalog = dashboard_mcp_servers.catalog_servers()
     except ValueError as exc:
         raise DashboardToolError("Dashboard tool catalog is unavailable") from exc
-    advertised, dispatch = [], Dispatch()
+    advertised = []
+    dispatch = Dispatch(local_model=parent_route.startswith(("gpu-rig/", "fleet/")),
+                        workspace=workspace is not None)
     allowed_servers = allowed_servers or frozenset()
     for server, entry in catalog.items():
         if allowed_servers is not None and server not in allowed_servers:
+            continue
+        if dispatch.local_model and server not in LOCAL_READS:
             continue
         if server == 'local_agents':
             if parent_route in ("cloud/codex", "cloud/claude-code", "cloud/claude", "cloud/openrouter"):
@@ -80,6 +110,8 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
             if server == "harness_tools" and name not in schemas:
                 if any(item.startswith(name + "=") for item in command):
                     raise DashboardToolError("Harness tool contract changed; refresh the reviewed catalog")
+                continue
+            if not dispatch.permits(server, name):
                 continue
             if name not in schemas or name in dispatch:
                 raise DashboardToolError(f"Catalog and MCP tools disagree on {server}.{name}")
@@ -108,6 +140,8 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
 
 def call(dispatch: dict, name: str, arguments: dict) -> dict:
     server = getattr(dispatch, "owners", {}).get(name)
+    if isinstance(dispatch, Dispatch) and not dispatch.permits(server, name):
+        raise DashboardToolError("Local models can only use approved read-only tools")
     if not server or server in connections.OFFICIAL:
         return _invoke(dispatch, name, arguments)
     if not connections.enabled(server):

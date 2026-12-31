@@ -2313,6 +2313,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         access = body.get("access")
         if access not in ("workspace", "local", "full"):
             raise ManagerError(400, "Choose Workspace bound, Local, or Full")
+        if conversation["provider"] == "local" and access != "workspace":
+            raise ManagerError(403, "Local models have read-only tools. Operator access is unchanged.")
         return await asyncio.to_thread(get_store(cid).set_local_access, cid, access)
 
     @r.post("/conversations/{cid}/codex/model-effort")
@@ -2995,7 +2997,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             prior_turn = getattr(request.state, 'previous_local_turn', None) or {}
             prior_activity = next(
                 (event for event in prior_turn.get('activity') or []
-                 if event.get('name') == 'harness_run' and isinstance(event.get('request_id'), str)),
+                 if event.get('name') == 'harness_run' and event.get('tool_profile') == 'workspace_read'
+                 and isinstance(event.get('request_id'), str)),
                 {})
             prior_request_id = prior_activity.get('request_id')
             reuse_prior = (prior_turn.get('state') in ('failed', 'interrupted')
@@ -3018,11 +3021,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                     'request_id': prior_request_id if reuse_prior else 'coding-' + request.state.local_turn_id,
                     'prompt': objective, 'agent_type': 'coding', 'context_policy': 'conversation',
                     'conversation_id': cid,
-                    'tool_profile': 'workspace_coding', 'route': route,
+                    'tool_profile': 'workspace_read', 'route': route,
                     'expected_model': expected_model, 'workspace_root': str(workspace_root)}
             if parent_run_id:
                 task['parent_run_id'] = parent_run_id
-            activity = [{'name': 'harness_run', 'result': 'submitting',
+            activity = [{'name': 'harness_run', 'result': 'submitting', 'tool_profile': 'workspace_read',
                          'request_id': task['request_id'], 'parent_run_id': parent_run_id}]
             client = HarnessClient(endpoint, token)
             request.state.local_tool_activity = activity
@@ -3174,18 +3177,19 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             if handoff:
                 messages[-1]["content"] = handoff + current
         tool_parent_route = f"gpu-rig/{prepared['route']}" if model in SHARED_PROFILES else f"gpu-rig/{model}"
-        control = dashboard_mcp_servers.surface_control_servers(
-            surface, conversation["local_access"])
+        # This branch is exclusively local inference. Legacy access preferences
+        # must never enable command servers, even after installing a connector.
+        read_servers = frozenset(tool_runtime.LOCAL_READS)
         try:
             if conversation['mode'] == 'coding':
                 tools, dispatch = await asyncio.to_thread(
                     tool_runtime.available, tool_parent_route,
-                    dashboard_mcp_servers.surface_servers("coding", surface) | control, workspace_root)
+                    dashboard_mcp_servers.surface_servers("coding", surface) & read_servers, workspace_root)
             else:
                 tools, dispatch = await asyncio.to_thread(
                     tool_runtime.available, tool_parent_route,
                     (chat_tool_servers(prompt) if surface == "local" else
-                     chat_tool_servers(prompt) & dashboard_mcp_servers.surface_servers("chat", surface)) | control)
+                     chat_tool_servers(prompt) & dashboard_mcp_servers.surface_servers("chat", surface)) & read_servers)
         except tool_runtime.DashboardToolError as exc:
             raise ManagerError(503, str(exc)) from exc
         if finish_saved_work:

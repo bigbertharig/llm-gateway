@@ -37,6 +37,9 @@ def test_real_launcher(parent, coding, tmp_path, monkeypatch):
     monkeypatch.delenv("GATEWAY_ALLOW_AGENT_MODEL_SWAP", raising=False)
     workspace = tmp_path if coding else None
     _, dispatch = tool_runtime.available(parent, frozenset({"local_agents"}), workspace)
+    if parent.startswith("gpu-rig/"):
+        assert set(dispatch) == {"list_local_agents"}
+        return
     assert set(dispatch) == {"list_local_agents", "delegate_task"}
     command, schema = dispatch["delegate_task"]
     assert parent in command
@@ -58,6 +61,7 @@ def test_launcher_schema_drift_rejected(monkeypatch):
     monkeypatch.setattr(tool_runtime, "_launch", lambda *args: ["unused"])
     rows = servers.catalog_servers()["local_agents"]["tools"]
     live = [{"name": r["name"], "inputSchema": r["input_schema"]} for r in rows]
+    next(row for row in live if row["name"] == "list_local_agents")["inputSchema"] = {"type": "integer"}
     monkeypatch.setattr(tool_runtime, "_request", lambda *args: {"tools": live})
     with pytest.raises(tool_runtime.DashboardToolError, match="schemas disagree"):
         tool_runtime.available("gpu-rig/example", frozenset({"local_agents"}))
