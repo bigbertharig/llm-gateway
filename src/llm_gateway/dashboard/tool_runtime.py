@@ -86,6 +86,11 @@ def available(parent_route: str, allowed_servers: frozenset[str] | None = None,
             schema = schemas[name]
             digest = hashlib.sha256(json.dumps(schema.get('inputSchema'),sort_keys=True,separators=(',',':')).encode()).hexdigest()
             expected = row.get('input_schema_sha256')
+            if server == "rig_search" and name == "search_web":
+                # search_surface checks the full upstream contract before narrowing it.
+                from .search_surface import exposed
+                view = exposed({"name": name, "inputSchema": row["input_schema"]})
+                expected = connections.digest(view["inputSchema"])
             if server == 'local_agents' and name == 'delegate_task':
                 variants = row.get('launcher_schemas')
                 if not isinstance(variants, dict) or variants.get('version') != 1 or not isinstance(variants.get('sha256'), dict):

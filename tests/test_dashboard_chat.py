@@ -855,7 +855,7 @@ def test_local_model_uses_coding_workspace_and_coding_tools(tmp_path, monkeypatc
         assert (blocked_event["name"], blocked_event["path"], blocked_event["result"]) == (
             "read_workspace_file", str(sibling), "blocked by workspace scope")
         assert blocked_event["elapsed_ms"] >= 0
-    assert seen == [("gpu-rig/local-chat", frozenset({"rig_info", "local_agents", "workspace_read", "workspace_git"}), workspace)] * 5
+    assert seen == [("gpu-rig/local-chat", frozenset({"rig_info", "local_agents", "workspace_read", "workspace_git", "harness_tools"}), workspace)] * 5
 
 
 def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypatch):

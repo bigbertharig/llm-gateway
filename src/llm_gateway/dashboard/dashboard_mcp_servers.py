@@ -10,6 +10,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 TOOL_CATALOG = Path(__file__).with_name("tool_catalog.json")
+
+
+def readonly_script(filename):
+    """Opt-in headless deployment. Only the read-only subset is installed here."""
+    root = Path.home() / ".local/share/llm-gateway/readonly-e56b09d"
+    path = root / filename
+    if filename in {"public.py", "status.py", "workspace_read_mcp.py", "workspace_git_mcp.py",
+                    "github_public_mcp.py"} and path.is_file():
+        return path
+    return None
+
+
 def harness_tool_script(override: str, filename: str) -> Path:
     """Resolve a Harness server without binding Gateway to one user's home."""
     configured = os.getenv(override)
@@ -22,7 +34,7 @@ def harness_tool_script(override: str, filename: str) -> Path:
         from llm_harness.tools import script
         return script(filename.removesuffix('.py'))
     except (ImportError, ValueError):
-        return None
+        return readonly_script(filename)
 
 
 
@@ -122,9 +134,11 @@ def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,
                  if workspace is not None else [])
         return [sys.executable, str(script), *parent, "--receipt-dir", str(receipts), *scope]
     if server == "rig_search":
+        adapter = [sys.executable, str(Path(__file__).with_name("search_surface.py")), sys.executable]
         configured = os.getenv("CODEX_SEARCH_MCP_SCRIPT")
         if not configured:
-            return None
+            script = readonly_script("public.py")
+            return [*adapter, str(script)] if script else None
         script = Path(configured).resolve()
         env_file = os.getenv("CODEX_SEARCH_MCP_ENV_FILE")
         if not script.is_file() or not env_file or not Path(env_file).is_file():
@@ -133,14 +147,15 @@ def launch(server: str, parent_route: str | None = None, *, cloud: bool = False,
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost"):
             raise ValueError("Search MCP endpoint must be Pi loopback HTTP")
-        return [sys.executable, str(script), "--env-file", env_file, "--endpoint", endpoint]
+        return [*adapter, str(script), "--env-file", env_file, "--endpoint", endpoint]
     if server == "rig_info":
         configured = os.getenv("CODEX_RIG_INFO_MCP_SCRIPT")
         if not configured and os.getenv("CODEX_LOCAL_AGENT_MCP_SCRIPT"):
             sibling = Path(os.environ["CODEX_LOCAL_AGENT_MCP_SCRIPT"]).with_name("rig_info_mcp.py")
             configured = str(sibling) if sibling.is_file() else None
         if not configured:
-            return None
+            script = readonly_script("status.py")
+            return [sys.executable, str(script)] if script else None
         script = Path(configured).resolve()
         if not script.is_file():
             raise ValueError("Rig information MCP script is unavailable")
