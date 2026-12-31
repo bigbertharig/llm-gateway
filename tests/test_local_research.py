@@ -14,7 +14,10 @@ def test_lookup_scope():
                  "/search token=secret", "my private notes /search example"]:
         assert chat.explicit_lookup(text) is None
     assert "rig_search" in chat.chat_tool_servers("can you use the internet?")
-    assert {"rig_search","rig_info","github_public"} <= chat.chat_tool_servers("what tools do you have?")
+    for question in ("what tools do you have?", "Which capabilities are available?",
+                     "What is Harness, and which tools can you currently access?"):
+        assert {"rig_search", "rig_info", "github_public"} <= chat.chat_tool_servers(question)
+    assert not chat.chat_tool_servers("What is Harness?")
     for text in ["/rig", "/models", "/benchmarks"]:
         assert "rig_info" in chat.chat_tool_servers(text)
         assert chat.explicit_lookup(text)[1] == {}

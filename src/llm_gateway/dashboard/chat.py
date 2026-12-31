@@ -407,7 +407,8 @@ def requests_local_agents(prompt: str) -> bool:
 def chat_tool_servers(prompt: str) -> frozenset[str]:
     """Keep ordinary Chat turns conversational; expose tools for explicit needs."""
     servers = set()
-    if re.search(r"\b(?:your (?:tools|capabilities|access)|what (?:can you (?:access|do)|tools)|"
+    if re.search(r"\b(?:your (?:tools|capabilities|access)|what can you (?:access|do)|"
+                 r"(?:what|which) (?:tools|capabilities)|"
                  r"what (?:are you|is this) connected to|system access)\b", prompt, re.I):
         servers.update({"rig_info", "rig_search", "github_public"})
     if re.search(r"\b(?:desktop|window|screenshot|click|harness tools)\b", prompt, re.I):
