@@ -541,6 +541,17 @@ function loadingText(model, started) {
   return "Loading " + model + " - " + loadDuration(elapsed) + " elapsed - Est. ~" +
     loadDuration(estimate) + " total" + (remaining > 0 ? " (~" + loadDuration(remaining) + " left)" : " (longer than estimate)");
 }
+function bootText(name, elapsed, estimate, sample) {
+  const phases = {queued: "Queued", waiting: "Waiting for capacity", starting: "Starting runtime",
+    loading: "Loading model", preparing_tables: "Preparing tables", ready: "Confirming chat readiness"};
+  const label = phases[sample?.state] || "Waiting for Orchestration";
+  const measured = sample?.percent;
+  const percent = Number.isFinite(measured) && measured >= 0 && measured < 100
+    ? " · " + Math.floor(measured) + "%"
+    : estimate > 0 && elapsed < estimate ? " · estimated " + Math.floor(100 * elapsed / estimate) + "%"
+    : estimate > 0 ? " · longer than estimated" : "";
+  return name + " · " + label + percent + " · " + loadDuration(elapsed) + " elapsed";
+}
 let chatBoundModel = "";
 const isCodexChoice = (value) => value === "Codex" || value === "Codex API";
 const canStopAgent = (model) => (isCodexChoice(model) || model === "Claude Code") &&
@@ -2518,30 +2529,51 @@ async function prepareChat(id, model) {
   progress.hidden = false;
   syncChatLive();
   const wasReady = !!chatLoadInfo.get(model)?.ready;
-  progress.textContent = wasReady ? "Attaching chat to " + model + "..." : loadingText(model, started);
-  if (chatId === id) $("#chat-status").textContent = wasReady
-    ? "Attaching a chat to the loaded " + model + " service..."
-    : "Waiting for the manager to make " + model + " ready...";
-  const timer = setInterval(() => {
-    if (chatId === id) progress.textContent = wasReady
-      ? "Attaching chat to " + model + " - " + loadDuration((Date.now() - started) / 1000) + " elapsed"
-      : loadingText(model, started);
-  }, 1000);
-  let ready = false;
+  const info = chatLoadInfo.get(model);
+  const name = info?.model || model;
+  const estimate = wasReady ? null : loadEstimate(model);
+  let ready = false, finished = false, sample = null, nextPoll;
+  function renderBoot() {
+    if (finished || chatId !== id) return;
+    const elapsed = Math.floor((Date.now() - started) / 1000);
+    progress.textContent = wasReady ? "Connecting to " + name + " · " + loadDuration(elapsed)
+      : bootText(name, elapsed, estimate, sample);
+  }
+  async function pollBoot() {
+    if (finished) return;
+    if (!document.hidden && chatId === id) {
+      try {
+        sample = await api("chat/load-status?profile=" + encodeURIComponent(model), undefined, 35000);
+      } catch { sample = null; }
+      renderBoot();
+    }
+    if (!finished) nextPoll = setTimeout(pollBoot, 6000);
+  }
+  if (chatId === id) $("#chat-status").textContent = wasReady ? "Connecting to the loaded model…" :
+    "Requesting model load from Orchestration…";
+  renderBoot();
+  if (!wasReady && info && !info.rig && rigConfigured) nextPoll = setTimeout(pollBoot, 2500);
+  const timer = setInterval(renderBoot, 1000);
   try {
     const result = await api("chat/conversations/" + encodeURIComponent(id) + "/prepare", {});
     if (result.state !== "ready") throw new Error("manager did not report ready");
     ready = true;
     if (!wasReady) recordLoadTime(model, (Date.now() - started) / 1000);
-    if (chatId === id) await loadChat();
-    if (chatId === id) $("#chat-status").textContent = model + " ready. Loaded context: " +
-      (Number.isInteger(result.context_length) ? result.context_length.toLocaleString() + " tokens" : "unavailable") +
-      ". Usage appears after a measured reply.";
+    if (chatId === id) {
+      const context = Number.isInteger(result.context_length)
+        ? " · " + result.context_length.toLocaleString() + " tokens" : "";
+      const cards = result.gpu_ids?.length ? " · GPU " + result.gpu_ids.join(", ") : "";
+      const greeting = "Hello! " + name + " is ready" + cards + context;
+      $("#chat-status").textContent = greeting;
+      toast(greeting);
+    }
   } catch (e) {
     if (chatId === id) { $("#chat-status").textContent = "Model load failed: " + e.message;
       $("#chat-retry").hidden = false; }
     toast("Model load failed: " + e.message, "bad");
   } finally {
+    finished = true;
+    clearTimeout(nextPoll);
     clearInterval(timer);
     if (chatId === id) progress.hidden = true;
     syncChatLive();
@@ -2581,6 +2613,7 @@ $("#chat-new").onclick = async () => {
     const mode = tab === "coding" ? "coding" : "chat";
     const cwd = mode === "coding" ? $("#chat-workspace").value : undefined;
     if (mode === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
+    if (chatLoadInfo.has(selected)) toast("Creating a new chat with " + chatLoadInfo.get(selected).model + "…");
     const c = await api("chat/conversations", {model: selected, mode, cwd});
     await openChat(c.id);
     if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");

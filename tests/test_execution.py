@@ -139,3 +139,38 @@ def test_worker_rejects_modified_input(tmp_path):
     receipt = json.loads((tmp_path / 'bad.result.json').read_text())
     assert receipt['error'] == 'ValueError'
     assert not Path(receipt['log_path']).exists()
+
+
+def test_boot_progress_read_only(monkeypatch):
+    from types import SimpleNamespace
+    from llm_gateway.dashboard import chat
+    manager = SimpleNamespace(rig=SimpleNamespace(status=AsyncMock()), prepare_chat_profile=AsyncMock())
+    from llm_gateway.orchestration_client import Profiles
+    profiles = Profiles()
+    profiles.chat_offers = {'flash': {'model': 'q2'}}
+    app = FastAPI()
+    app.include_router(chat.router(manager, profiles, None))
+    url = '/dashboard/api/chat/load-status?profile=flash'
+    row = dict(id='flash', model='q2', state='loading', progress_percent=37, port=123)
+    with TestClient(app) as c:
+        manager.rig.status.return_value = dict(profiles=[row])
+        assert c.get(url).json() == dict(state='loading', percent=37)
+        row.update(state='preparing_tables', progress_percent=100)
+        assert c.get(url).json() == dict(state='preparing_tables', percent=None)
+        row.update(model='wrong')
+        assert c.get(url).json() == dict(state='unknown')
+    manager.prepare_chat_profile.assert_not_awaited()
+
+
+def test_boot_text():
+    if not shutil.which('node'):
+        pytest.skip('node unavailable')
+    js = (work.ROOT / 'src/llm_gateway/dashboard/static/dashboard-chat.js').read_text()
+    helper = js[js.index('function bootText('):js.index('let chatBoundModel =')]
+    subprocess.run(['node', '-e', helper + """
+    const loadDuration = n => n + 's', assert = require('assert');
+    assert(!bootText('flash', 5, null, null).includes('%'));
+    assert(bootText('flash', 5, 10, null).includes('estimated 50%'));
+    assert(bootText('flash', 5, 10, {state:'preparing_tables', percent:61}).includes('Preparing tables · 61%'));
+    assert(!bootText('flash', 10, 10, {state:'ready'}).includes('100%'));
+    """], check=True)

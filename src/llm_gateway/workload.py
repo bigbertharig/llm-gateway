@@ -31,6 +31,10 @@ def api(path, body=None):
     url = os.getenv('RIGCTL_URL', 'http://127.0.0.1:' + os.getenv('GATEWAY_PORT', '8080')).rstrip('/')
     headers = {'Content-Type':'application/json'}
     key = os.getenv('RIGCTL_KEY')
+    if not key and not os.getenv('RIGCTL_URL') and os.getenv('GATEWAY_API_KEYS_FILE'):
+        # Only the local service may receive its own key.
+        keys = Path(os.environ['GATEWAY_API_KEYS_FILE']).read_text().splitlines()
+        key = next((k.strip() for k in keys if k.strip() and not k.strip().startswith('#')), None)
     if key:
         headers['Authorization'] = 'Bearer ' + key
     req = urllib.request.Request(url + path, headers=headers,

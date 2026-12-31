@@ -1744,6 +1744,27 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             result["fleet_chat"] = True
         return result
 
+    @r.get("/load-status")
+    async def load_status(profile: str):
+        spec = offered().get(profile)
+        if spec is None:
+            raise ManagerError(404, "Unknown chat profile")
+        status = await manager.rig.status()
+        if status.get("from_copy") or status.get("reachable") is False:
+            return {"state": "unknown"}
+        rows = status.get("profiles") or []
+        if isinstance(rows, dict):
+            rows = [dict(v, id=k) for k, v in rows.items() if isinstance(v, dict)]
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("id") != profile
+                    or row.get("model") != spec["model"]):
+                continue
+            state = row.get("state")
+            if state in ("loading", "starting", "preparing_tables", "ready", "queued", "waiting"):
+                pct = row.get("progress_percent")
+                return {"state": state, "percent": pct if type(pct) in (float, int) and 0 <= pct < 100 else None}
+        return {"state": "unknown"}
+
     @r.get("/options")
     async def options(include_providers: bool = True):
         try:
