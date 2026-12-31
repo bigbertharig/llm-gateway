@@ -11,6 +11,8 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from .harness_context import local_messages
+
 import httpx
 from fastapi import APIRouter, Request
 
@@ -163,7 +165,7 @@ def publisher(manager, profiles, forward):
         if not generate:
             return result
         history = context_history(messages[:-1], cap)
-        raw = json.dumps(dict(model='gpu-rig/' + pid, messages=history + messages[-1:],
+        raw = json.dumps(dict(model='gpu-rig/' + pid, messages=local_messages(history + messages[-1:], model=body["model"]),
                               stream=False, max_tokens=768)).encode()
         response = await forward(request, '/v1/chat/completions', raw,
                                  prepared['runtime_route'], False, pid)

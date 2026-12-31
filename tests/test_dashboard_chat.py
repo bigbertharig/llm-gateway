@@ -1052,7 +1052,9 @@ def test_chat_api_uses_ready_manager_profile_and_saves_reply(tmp_path, monkeypat
         assert client.post(f"/dashboard/api/chat/conversations/{c['id']}/prepare", json={}).status_code == 409
         assert len(client.get(f"/dashboard/api/chat/conversations/{c['id']}").json()["messages"]) == 4
         manager.busy = False
-        assert requests[0]["messages"] == [{"role": "user", "content": "Hi"}]
+        initial, user = requests[0]["messages"]
+        assert initial["role"] == "system" and "Harness" in initial["content"]
+        assert user == {"role": "user", "content": "Hi"}
         delegated = client.post(f"/dashboard/api/chat/conversations/{c['id']}/turn",
                                 json={"model": profile["id"], "message": "Delegate this"}).json()
         assert delegated["conversation"]["messages"][-1]["content"] == "The child answered 42."

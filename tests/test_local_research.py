@@ -21,6 +21,7 @@ def test_lookup_scope():
 
 
 def test_readonly_install(tmp_path,monkeypatch):
+    monkeypatch.setattr(servers.Path, 'home', lambda: tmp_path)
     root = tmp_path/'.local/share/llm-gateway/readonly-e56b09d'
     root.mkdir(parents=True)
     for file in ['public.py','status.py','host_control_mcp.py']:
@@ -51,6 +52,7 @@ def test_lookup_in_chat(tmp_path,monkeypatch,enabled):
     async def forward(request,path,raw,route,stream,model):
         payload=json.loads(raw)
         assert not payload.get('tools')
+        assert 'request: none' in payload['messages'][0]['content']
         assert ('https://example.org/' if enabled else 'unavailable') in payload['messages'][-1]['content']
         return JSONResponse({'choices':[{'message':{'content':'ok'}}]})
     app=FastAPI()
@@ -95,3 +97,13 @@ def test_search_has_one_model_contract(monkeypatch):
     assert seen[-1]['params']['arguments']==dict(query='test',max_results=2,min_results=2)
     assert 'provider' not in json.dumps(reply)
     assert reply['result']['structuredContent']['results'][0]['url']=='https://example.org'
+
+def test_harness_context_follows_turn_grants():
+    from llm_gateway.dashboard.harness_context import local_messages
+    history = [{"role": "user", "content": "can you see the harness?"}]
+    first = local_messages(history, [{"function": {"name": "get_model_status"}}])
+    assert "Harness" in first[0]["content"] and "get_model_status" in first[0]["content"]
+    followup = local_messages(history + [{"role": "user", "content": "try again?"}])
+    assert "Harness" in followup[0]["content"] and "request: none" in followup[0]["content"]
+    assert "get_model_status" not in followup[0]["content"]
+    assert history == [{"role": "user", "content": "can you see the harness?"}]

@@ -91,7 +91,9 @@ def test_bridge(monkeypatch, tmp_path):
                 r = client.post(chat_url + '/turn', json={'message':'hello', 'model':key})
                 assert r.status_code == 200, r.text
                 assert r.json()['conversation']['messages'][-1]['content'] == 'answer'
-            assert len(json.loads(forward.await_args.args[2])['messages']) == 3
+            sent = json.loads(forward.await_args.args[2])['messages']
+            assert [m['role'] for m in sent] == ['system', 'user', 'assistant', 'user']
+            assert 'Harness' in sent[0]['content'] and 'request: none' in sent[0]['content']
             assert forward.await_args.args[3] == {'port':1234}
             manager.prepare_chat_profile.side_effect = ManagerError(409, 'busy')
             assert client.post(chat_url + '/prepare', json={}).status_code == 409
