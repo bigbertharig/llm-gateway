@@ -27,6 +27,8 @@ def test_independent_routes_and_recovery(monkeypatch, tmp_path):
         return url.split(":")[0] in up
 
     monkeypatch.setattr(fleet_links, "responding", probe)
+    # These tests expect immediate reprobes after each network change.
+    monkeypatch.setenv("GATEWAY_LIGHTWEIGHT", "0")
     fleet = FleetInventory(None, None)
     monkeypatch.setattr(fleet.discovery, "inventory", lambda kind: [])
 
@@ -60,6 +62,8 @@ def test_discovered_gateway_routes_without_topology(monkeypatch):
 
     monkeypatch.delenv("GATEWAY_FLEET_TOPOLOGY", raising=False)
     monkeypatch.delenv("MOBILE_TAILSCALE_HOST", raising=False)
+    # These tests expect immediate reprobes after each network change.
+    monkeypatch.setenv("GATEWAY_LIGHTWEIGHT", "0")
     fleet = FleetInventory(None, None)
     peer = FleetDiscovery.decode(GATEWAY, {b"node": b"zero", b"title": b"Pi"})
     monkeypatch.setattr(fleet.discovery, "inventory", lambda kind: [peer] if kind == GATEWAY else [])
@@ -85,3 +89,19 @@ def test_discovered_gateway_routes_without_topology(monkeypatch):
     assert checked == {row["url"]}
     nodes.clear()
     assert asyncio.run(fleet.snapshot(None))["peers"] == [{"name": "Pi", "url": ""}]
+
+
+def test_lightweight_caches_until_discovery_changes(monkeypatch):
+    from unittest.mock import AsyncMock
+    from llm_gateway.dashboard import fleet as module
+    monkeypatch.setenv("GATEWAY_LIGHTWEIGHT", "1")
+    probe = AsyncMock(return_value=[])
+    monkeypatch.setattr(module, "live_links", probe)
+    fleet = FleetInventory(None, None)
+
+    async def check():
+        await asyncio.gather(fleet.dashboard_links([]), fleet.dashboard_links([]))
+        assert probe.await_count == 1
+        await fleet.dashboard_links([{"node": "new"}])
+        assert probe.await_count == 2
+    asyncio.run(check())

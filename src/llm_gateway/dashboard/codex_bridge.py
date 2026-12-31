@@ -671,6 +671,11 @@ class CodexBridge:
             raise CodexBridgeError(str(exc)) from exc
         config = {"approvals_reviewer": reviewer if mode == "coding" else "user",
                   "web_search": "disabled"}
+        if mode == "coding":
+            from ..execution import guidance
+            policy = guidance()
+            if policy:
+                config["developer_instructions"] = policy
         if tool_config["mcp_servers"]:
             config.update(tool_config)
         # Match selectedCodexModel in both dashboard panes. Omitting model

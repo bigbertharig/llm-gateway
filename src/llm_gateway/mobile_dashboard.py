@@ -79,6 +79,10 @@ def mobile_permissions() -> set[str]:
 
 def operation(method: str, path: str) -> tuple[str, str] | None:
     """Return (permission, upstream path) for an exact mobile operation."""
+    if method == "GET" and path == "/mobile/api/fleet/chat/offers":
+        return "observe", "/dashboard/api/fleet/chat/offers"
+    if method == "POST" and path in ("/mobile/api/fleet/chat/prepare", "/mobile/api/fleet/chat/turn"):
+        return "model-control", path.replace("/mobile/api", "/dashboard/api", 1)
     if path == "/mobile/api/manager/recipients" and method == "GET":
         return "settings", "/v1/manager/recipients"
     if path == "/mobile/api/manager/recipients/invitations" and method == "POST":
@@ -93,6 +97,8 @@ def operation(method: str, path: str) -> tuple[str, str] | None:
         r"/mobile/api/recipients/(gateway_[a-f0-9]{32})/heartbeat", path)
     if method == "POST" and heartbeat:
         return "device-connect", f"/v1/recipients/{heartbeat.group(1)}/heartbeat"
+    if path == "/mobile/api/execution" and method in ("GET", "POST"):
+        return "settings", "/dashboard/api/execution"
     if path == "/mobile/api/connections" and method in ("GET", "POST"):
         return ("observe" if method == "GET" else "mcp-manage"), "/dashboard/api/connections"
     if method == "POST" and path in ("/mobile/api/fleet/swarms", "/mobile/api/fleet/swarms/dissolve"):
@@ -228,6 +234,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
         enabled = mobile_permissions()
         if upstream.endswith("/claude/settings") and "settings" in enabled:
             permission = "settings"
+        if route.startswith("/mobile/api/fleet/chat/") and not {"observe", "model-control", "continue", "create"} <= enabled:
+            return JSONResponse({"error": "Fleet chat unavailable"}, status_code=403, headers=HEADERS)
         if permission not in enabled:
             return JSONResponse({"error": "remote permission denied", "permission": permission},
                                 status_code=403, headers=HEADERS)
@@ -290,7 +298,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None, *, gateway_key
                          **({"X-Gateway-Recipient-Credential": device_credential}
                             if permission == "device-connect" and device_credential else {}),
                          **({"content-type": "application/json"} if body else {})},
-                timeout=3600 if upstream.endswith("/turn") else 35)
+                timeout=3600 if upstream.endswith(("/turn", "/prepare")) else (90 if upstream.endswith(("/offers", "/options", "/models")) else 35))
         except httpx.RequestError:
             return JSONResponse({"error": "gateway unavailable"}, status_code=503, headers=HEADERS)
         headers = dict(HEADERS)

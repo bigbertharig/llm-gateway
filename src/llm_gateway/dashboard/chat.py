@@ -1569,7 +1569,7 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
            codex: CodexBridge | None = None, shared_inference=None,
            cloud_settings: CloudSettings | None = None,
            claude_code: ClaudeCodeBridge | None = None,
-           codex_api: CodexBridge | None = None) -> APIRouter:
+           codex_api: CodexBridge | None = None, fleet_chat=None) -> APIRouter:
     root = Path(os.getenv("CHAT_DATA_ROOT") or (Path.home() / ".local/share/llm-gateway/chat"))
     store: ChatStore | None = None
     test_store: ChatStore | None = None
@@ -1739,7 +1739,10 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
     @r.get("/providers")
     async def providers():
         """Cloud choices do not depend on Orchestration or rig reachability."""
-        return await provider_options()
+        result = await provider_options()
+        if fleet_chat is not None:
+            result["fleet_chat"] = True
+        return result
 
     @r.get("/options")
     async def options(include_providers: bool = True):
@@ -1748,6 +1751,14 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
             rig_available = True
         except (ManagerError, RigUnavailable):
             availability, rig_available = {"busy": True, "reason": "rig unavailable", "ready_profiles": []}, False
+        if fleet_chat is not None:
+            rows = await fleet_chat.offers()
+            providers = await provider_options() if include_providers else {}
+            return {**providers, "rig_available": bool(rows), "rig_busy": False,
+                    "busy_reason": "" if rows else "No connected Fleet chat provider",
+                    "models": rows, "loaded_models": [], "chat_placements": [],
+                    "hot_chats": [], "chat_reservations": [], "loaded_shared_model": None,
+                    "chat_reservation_only": False}
         ready = set(availability["ready_profiles"])
         choices = offered()
         chat_placements = []
@@ -1982,6 +1993,11 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 except (CodexBridgeError, TypeError, ValueError) as exc:
                     raise ManagerError(400, str(exc)) from exc
             return await asyncio.to_thread(target.create, model, "openrouter", cwd, mode)
+        if fleet_chat and isinstance(model, str) and model.startswith("fleet/"):
+            if mode != "chat":
+                raise ManagerError(400, "Fleet models support text Chat only")
+            await fleet_chat.resolve(model)
+            return await asyncio.to_thread(target.create, model, "local", None, mode)
         if model not in offered():
             raise ManagerError(400, "choose a listed chat model")
         cwd = None
@@ -2403,6 +2419,8 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
         if is_codex(conversation):
             raise ManagerError(400, "Codex sessions do not load rig models")
         model = conversation["model"]
+        if fleet_chat and model.startswith("fleet/"):
+            return await fleet_chat.invoke(model, cid)
         spec = offered().get(model)
         if spec is None:
             raise ManagerError(409, "conversation model is no longer offered")
@@ -2845,6 +2863,27 @@ def router(manager: Manager, profiles: Profiles, forward_inference,
                 compact=body.get("compact_response") is True)
         if images:
             raise ManagerError(400, "image attachments are currently available only for Codex conversations")
+        if fleet_chat and conversation["model"].startswith("fleet/"):
+            if model != conversation["model"] or conversation["mode"] != "chat":
+                raise ManagerError(409, "Start a new chat to use a different Fleet model")
+            if files or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_MESSAGE:
+                raise ManagerError(400, "Fleet chat requires a text message without attachments")
+            history = context_history(conversation["messages"], None)
+            messages = [dict(role=m["role"], content=_message_content(m)) for m in history
+                        if m["role"] in ("user", "assistant")]
+            messages.append({"role": "user", "content": prompt.strip()})
+            result = await fleet_chat.invoke(model, cid, messages)
+            answer = result.get("answer")
+            if not isinstance(answer, str) or not answer.strip():
+                raise ManagerError(502, "Fleet returned no text answer")
+            saved = await asyncio.to_thread(get_store(cid).append_exchange, cid, len(conversation["messages"]),
+                                            model, prompt.strip(), answer, result.get("context_length"),
+                                            turn_id=request.state.local_turn_id,
+                                            duration_ms=round((time.monotonic() - request.state.local_turn_started) * 1000))
+            if on_delta:
+                await on_delta(answer)
+            return {"conversation": saved, "history_sent": result.get("history_sent", 0),
+                    "history_available": len(conversation["messages"]), "history_limit": None}
         choices = offered()
         if model not in choices:
             raise ManagerError(400, "choose a listed chat model")

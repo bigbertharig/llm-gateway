@@ -22,6 +22,7 @@ from .dashboard.fleet import FleetInventory
 from .dashboard.orchestration_install import OrchestrationInstall
 from .dashboard.transfers import router as transfers_router
 from .dashboard.chat import router as chat_router
+from .dashboard.fleet_chat import FleetChat, publisher
 from .dashboard.codex_bridge import CodexBridge
 from .dashboard.claude_code import ClaudeCodeBridge
 from .dashboard.cloud import router as cloud_router
@@ -123,8 +124,8 @@ def create_app(
         s.validate()
         if manager is not None:
             try:
-                await manager.refresh()
-            except (ManagerError, RigUnavailable):
+                await asyncio.wait_for(manager.refresh(), 3)
+            except (ManagerError, RigUnavailable, asyncio.TimeoutError):
                 pass  # Cloud access does not require a reachable local runtime.
         timeout = httpx.Timeout(s.request_timeout_seconds, connect=10.0)
         app.state.http = httpx.AsyncClient(timeout=timeout, transport=upstream_transport)
@@ -386,7 +387,10 @@ def create_app(
         return StreamingResponse(relay(), response.status_code, media_type=content_type,
                                  headers={"Cache-Control": "no-cache"})
 
+    if manager is not None:
+        app.include_router(publisher(manager, profiles, forward))
     chat_routes = chat_router(manager, profiles, forward, codex_bridge,
+                              fleet_chat=FleetChat(fleet_inventory) if manager is None else None,
                               shared_inference=lambda pid, body: shared_completion(pid, body),
                               cloud_settings=cloud_settings, claude_code=claude_code_bridge,
                               codex_api=codex_api_bridge)

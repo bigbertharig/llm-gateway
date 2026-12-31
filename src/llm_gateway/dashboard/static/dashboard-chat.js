@@ -469,6 +469,7 @@ function renderModelAvailability() {
   else if (selected === "Claude") message = "Claude is ready through its API connection.";
   else if (selected.startsWith("local-endpoint/")) message = "Use an Orchestration model in a new conversation.";
   else if (selected.startsWith("openrouter/")) message = "OpenRouter is ready through its configured API connection.";
+  else if (info?.rig) message = `${name} on ${info.rig} via ${info.host.split(".")[0]}. Text only. ${info.ready ? "Ready." : "The rig checks capacity when you start a chat."}`;
   else if (selectedLoaded?.kind === "shared")
     message = free === null ? `${name} is loaded. New chat capacity is unconfirmed.` :
       `${name} is loaded. ${free} more chats at ${selectedLoaded.capacity_context_tokens.toLocaleString()} tokens each. Placement is checked on request.`;
@@ -1630,7 +1631,7 @@ function chatProviderChanged() {
     : openrouter ? "OpenRouter cloud chat uses the reviewed harness tools. No rig GPU load is needed."
     : "Text and files supported. Images require Codex or Claude.";
   $("#chat-attach-row").hidden = false;
-  $("#chat-attach").hidden = !readsImages($("#chat-model").value) || !hasDashboardPermission("transfer-write");
+  $("#chat-attach").hidden = $("#chat-model").value.startsWith("fleet/") || !readsImages($("#chat-model").value) || !hasDashboardPermission("transfer-write");
   renderCodexControls();
   renderPendingChatImages();
   if (tab === "coding" && $("#chat-workspace").disabled) loadCodingWorkspace().catch(() => {});
@@ -1832,7 +1833,7 @@ function refreshConversationSetup(mode) {
 let claudeNativeAccess = false;
 function applyChatOptions(opts, mode) {
   claudeNativeAccess = opts.claude_code_native === true;
-  const choices = opts.models || [];
+  const choices = (opts.models || []).filter(m => !m.rig || mode === "chat");
   chatLoadInfo = new Map(choices.map((m) => [m.id, m]));
   chatPlacements = opts.chat_placements || [];
   renderLoadedChatModels();
@@ -1844,7 +1845,7 @@ function applyChatOptions(opts, mode) {
     (opts.claude_api_available ? '<option value="Claude">Claude (API)</option>' : '') +
     (opts.claude_code_available ? '<option value="Claude Code">Claude (Subscription)</option>' : '') +
     (opts.cloud_models || []).map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (OpenRouter)</option>`).join("") +
-    choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${esc(m.id)})</option>`).join("");
+    choices.map((m) => `<option value="${esc(m.id)}">${esc(m.model)} (${esc(m.rig ? m.rig + " via " + m.host.split(".")[0] : m.id)})</option>`).join("");
   refreshConversationSetup(mode);
   const current = visible.find((c) => c.id === chatId);
   // A prepare or park can change the live binding without reopening the conversation.
@@ -1869,12 +1870,12 @@ function applyChatOptions(opts, mode) {
 
 function refreshChatOptions() {
   refreshChatProviders();
-  // A cloud-only gateway has neither rig options nor local agent capacity.
-  if (!rigConfigured || chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
+  if ((!rigConfigured && !(chatProviders?.fleet_chat && tab === "chat")) || chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
   chatOptionsRequest = api("chat/options?include_providers=false").then((options) => {
     chatOptions = {...options, ...(chatProviders || {})};
     chatOptionsAt = Date.now();
     if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
+    if (!rigConfigured) return;
     managerApi("local-agent-capabilities").then(renderAgentCapacity)
       .catch(() => { $("#chat-agent-capacity").innerHTML =
         '<div class="chat-loaded-item"><b>Local agents</b><small>Status unavailable</small></div>'; });
@@ -1901,6 +1902,7 @@ function refreshChatProviders() {
   }).then((providers) => {
     if (chatProvidersRequest !== request) return;
     chatProviders = providers;
+    if (!rigConfigured && providers.fleet_chat && tab === "chat") refreshChatOptions();
     chatProvidersAt = Date.now();
     chatOptions = {...(chatOptions || {
       rig_available: false, rig_busy: true, busy_reason: "Local model status unavailable",
@@ -2472,6 +2474,9 @@ $("#chat-model").onchange = () => {
 $("#chat-switch").onclick = async () => {
   if (!chatId || busyChats.has(chatId) || isCodexChoice(chatBoundModel)) return;
   const selected = $("#chat-model").value;
+  if (selected.startsWith("fleet/") || chatBoundModel.startsWith("fleet/")) {
+    toast("Start a new conversation to change Fleet models.", "bad"); return;
+  }
   if (!selected || selected === chatBoundModel) return;
   const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== selected);
   const live = loaded.reduce((n, m) => n + (m.live_chats || 0), 0);

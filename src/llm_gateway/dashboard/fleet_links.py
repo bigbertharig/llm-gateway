@@ -28,7 +28,7 @@ def lan_address(value, networks):
         return str(ip)
 
 
-def tailscale_nodes():
+def tailscale_nodes(*, same_owner=False):
     try:
         result = subprocess.run(
             ["tailscale", "status", "--json"], capture_output=True, timeout=1.5,
@@ -37,6 +37,9 @@ def tailscale_nodes():
         if status.get("BackendState") != "Running":
             return {}
         nodes = [status.get("Self") or {}, *(status.get("Peer") or {}).values()]
+        if same_owner:
+            uid = (status.get("Self") or {}).get("UserID")
+            nodes = [n for n in nodes if uid and n.get("UserID") == uid and not n.get("Tags")]
         return {node["DNSName"].rstrip(".").lower(): ip for node in nodes
                 if node.get("Online") and node.get("DNSName")
                 for ip in node.get("TailscaleIPs") or [] if ":" not in ip}

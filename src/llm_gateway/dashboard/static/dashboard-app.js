@@ -178,6 +178,7 @@ async function refresh(now) {
       if (refreshTab === "benchmarks" && due("benchmarks")) { renderBenchmarks(await api("benchmarks")); last.benchmarks = Date.now(); }
       if (refreshTab === "upload" && due("upload")) { await loadUploads(); last.upload = Date.now(); }
       if (refreshTab === "cloud" && now) {
+        void executionSettings();
         if ($("#component-settings").open) void checkComponents();
         if ($("#mcp-settings").open) void loadConnections();
         await Promise.all([loadCloud(), loadSubscriptionLimits("codex"), loadSubscriptionLimits("claude")]);
@@ -235,6 +236,28 @@ if (dashboardSurface === "remote") {
   if (!hasDashboardPermission("agent-command")) $("#coding-diff").hidden = true;
   if (!hasDashboardPermission("rig-control")) $("#load-form").hidden = true;
 }
+let executionPending = false;
+async function executionSettings(mode) {
+  if (executionPending || !hasDashboardPermission("settings")) return;
+  const select = $("#execution-mode"), status = $("#execution-status");
+  $("#execution-panel").hidden = false;
+  select.disabled = executionPending = true;
+  try {
+    const d = await api("execution", mode ? {mode} : undefined);
+    select.value = d.mode;
+    select.dataset.saved = d.mode;
+    status.textContent = (mode ? "Saved. " : "") + (d.mode === "local" ? "Runs on this device." :
+      d.rig_configured || d.fleet_configured ? "Worker availability is checked at submission." :
+      "No execution worker configured. Chat discovery does not grant job access.");
+  } catch (error) {
+    select.value = select.dataset.saved || "";
+    status.textContent = "Could not access execution preference. " + error.message;
+  } finally {
+    executionPending = false;
+    select.disabled = !select.dataset.saved;
+  }
+}
+$("#execution-mode").onchange = event => executionSettings(event.target.value);
 const componentPanel = $("#component-settings");
 const componentLabels = {
   orchestration: "Orchestration · Fleet reporter",

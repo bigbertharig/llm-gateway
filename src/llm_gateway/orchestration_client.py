@@ -1,5 +1,6 @@
 """Request-only client for Orchestration's local-runtime authority."""
 from __future__ import annotations
+import asyncio
 import json
 from contextvars import ContextVar
 from uuid import uuid4
@@ -59,6 +60,7 @@ class OrchestrationClient:
         self.endpoint, self.token, self.timeout, self.transport = endpoint.rstrip('/'), token, timeout, transport
         self.model_prefix = model_prefix
         self.node_id = node_id
+        self._refresh_task = None
         self.node = None
         self.profiles = Profiles()
         self.rig = RuntimeView(self)
@@ -108,7 +110,13 @@ class OrchestrationClient:
         return result
 
     async def refresh(self):
-        snapshot = await self.call('snapshot', timeout=min(self.timeout, 3))
+        # Share in-flight reads only. Never reuse old authority after a failed read.
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = asyncio.create_task(self._refresh())
+        await asyncio.shield(self._refresh_task)
+
+    async def _refresh(self):
+        snapshot = await self.call('snapshot', timeout=min(self.timeout, 50))
         try:
             node = validate_node_descriptor(snapshot.get('node'))
         except RuntimeNodeError as exc:

@@ -196,6 +196,22 @@ def router(manager: Manager, fleet: FleetInventory,
                 raise ManagerError(502, "Could not download and verify the benchmark catalog. Check connectivity and retry.") from exc
     r = APIRouter(prefix="/dashboard")
 
+    @r.api_route("/api/execution", methods=["GET", "POST"])
+    async def execution_settings(request: Request):
+        from .. import execution
+        try:
+            if request.method == "POST":
+                body = await _body(request)
+                if set(body) != {"mode"}:
+                    raise HTTPException(400, "Expected only an execution mode")
+                execution.save(body["mode"])
+            return {"mode": execution.preference(), "default": execution.default_mode(),
+                    "rig_configured": manager is not None, "fleet_configured": fleet.scheduler is not None}
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(400, "Invalid execution preference") from exc
+        except OSError as exc:
+            raise HTTPException(503, "Cannot access execution preference") from exc
+
     @r.api_route("/api/components", methods=["GET", "POST"])
     async def components(request: Request):
         if getattr(request.state, "surface", "local") != "local":
@@ -351,7 +367,7 @@ def router(manager: Manager, fleet: FleetInventory,
     @r.get("/api/fleet")
     async def fleet_status():
         try:
-            primary = await asyncio.wait_for(rig_status(), timeout=5) if manager else None
+            primary = await asyncio.wait_for(rig_status(), timeout=15) if manager else None
         except (ManagerError, TimeoutError):
             primary = None
         return {**await fleet.snapshot(primary), "primary_rig": primary,

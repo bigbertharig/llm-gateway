@@ -165,6 +165,17 @@
       <h2>Accounts &amp; connections</h2>
       <p id="settings-setup-ready" role="status" hidden></p>
     </div>
+    <section id="execution-panel" class="cloud-card" hidden>
+      <h2>Execution</h2>
+      <label for="execution-mode">Heavy jobs on this Gateway</label>
+      <select id="execution-mode" disabled>
+        <option value="local">Local</option>
+        <option value="prefer_remote">Prefer remote</option>
+        <option value="remote_only">Remote only</option>
+      </select>
+      <p>Chat, edits and supervision stay here. Prefer remote asks before a heavy local fallback. Remote only blocks the job if no worker is available.</p>
+      <p id="execution-status" role="status"></p>
+    </section>
     <div id="cloud-provider-forms" class="connections-list">
       <section class="cloud-card cloud-card-full">
         <div class="connection-name">

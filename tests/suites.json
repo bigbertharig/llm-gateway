@@ -1,4 +1,8 @@
 {
+  "placement_and_fleet_chat": {
+    "purpose": "Execution preferences, admission and Fleet chat handoff",
+    "tests": ["tests/test_execution.py", "tests/test_fleet_chat.py"]
+  },
   "gateway_api": {
     "purpose": "OpenAI and Claude-compatible HTTP APIs, authentication, streaming, and upstream failures",
     "tests": [

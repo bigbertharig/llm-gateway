@@ -4,7 +4,6 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 
@@ -16,6 +15,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="*")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--allow-local-once", action="store_true")
     args = parser.parse_args()
     suites = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if args.list:
@@ -32,7 +32,11 @@ def main() -> int:
                     for test in selected)):
             parser.error(f"suite {name} contains an invalid test selector")
         tests.extend(test for test in selected if test not in tests)
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", *tests], cwd=ROOT).returncode
+    sys.path.insert(0, str(ROOT / "src"))
+    from llm_gateway.workload import dispatch, job_share
+    return dispatch("tests", ["@python", "-m", "pytest", "-q", *tests],
+                    job_share(),
+                    confirm=args.allow_local_once)
 
 
 if __name__ == "__main__":
