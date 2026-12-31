@@ -62,3 +62,18 @@ eval(part("function bootText(", "let chatBoundModel =") + bootCode + "\nfunction
   console.log("PASS pending refresh, duplicate prevention, persistent greeting, late ready, refusal, reload");
 })().catch(error=>{console.error(error);process.exitCode=1});
 `);
+
+{
+  const progress = {textContent: "Generating flash-next-q2 - 30s elapsed"};
+  const $ = () => progress, bootPending = () => false, isClaudeCode = () => false;
+  const sync = eval("(" + part("function syncTurnProgress(", "function showChatSnapshot(") + ")");
+  sync({id:"coding",model:"Codex"},true,true);
+  assert.equal(progress.textContent,"Codex is working");
+  progress.textContent = "Codex: reading";
+  sync({id:"coding",model:"Codex"},true,false);
+  assert.equal(progress.textContent,"Codex: reading");
+  sync({id:"chat",model:"flash-next-q2"},false,true);
+  assert.equal(progress.textContent,"");
+  assert.equal(progress.hidden,true);
+  console.log("PASS progress follows the selected conversation");
+}

@@ -633,7 +633,7 @@ let tab="chat", chatId="", displayedChatId="", currentChatSnapshot=null, chatOpe
  chatListOpening=0, chatNoSelection=false, chatListCached=false, chatOptions=null,
  chatSavedConversations=[], chatVisibleToolRows=0, sideSnapshot=null, version=1, reads=0;
 let anchorRefreshes = 0;
-const refreshChatAnchor = () => { anchorRefreshes++; };
+const bootPending = () => false, refreshChatAnchor = () => { anchorRefreshes++; };
 const chatSnapshots=new Map(), selectedChats=new Map(), chatScrollPositions=new Map(), busyChats=new Set();
 const $=()=>({hidden:true}), saveChatScroll=()=>{}, showChatCommandOutput=()=>{}, showChatComposer=()=>{},
  showChatModeLoading=()=>{}, connectChatActivity=()=>{}, refreshChatOptions=()=>{},

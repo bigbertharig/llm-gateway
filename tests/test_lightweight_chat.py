@@ -116,3 +116,25 @@ function applyChatOptions() {}
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(["node", "-e", script], check=True)
+
+
+def test_claude_file_only_probe(tmp_path, monkeypatch):
+    import asyncio
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+    from llm_gateway.dashboard.claude_code import ClaudeCodeBridge
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                 "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GATEWAY_CLAUDE_FILE_AUTH", "1")
+    bridge = ClaudeCodeBridge()
+    run = AsyncMock(return_value=(0, '{"loggedIn":true}', ''))
+    monkeypatch.setattr(bridge, "_run", run)
+    assert not asyncio.run(bridge._account())["connected"]
+    run.assert_not_awaited()
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").touch()
+    assert asyncio.run(bridge._account())["connected"]
+    run.assert_awaited_once()

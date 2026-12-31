@@ -128,7 +128,8 @@ def test_repeat_and_corrupt_preference(tmp_path, monkeypatch):
     assert 'Never run heavy work locally' in ex.guidance()
 
 
-def test_worker_rejects_modified_input(tmp_path):
+def test_worker_rejects_modified_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     from llm_gateway import job_worker
     import os
     for name in ['CLAUDE_CODE_COMMAND', 'CODEX_CHAT_COMMAND']:
@@ -165,7 +166,7 @@ def test_boot_progress_read_only(monkeypatch):
 def test_boot_text():
     if not shutil.which('node'):
         pytest.skip('node unavailable')
-    js = (work.ROOT / 'src/llm_gateway/dashboard/static/dashboard-chat.js').read_text()
+    js = (work.ROOT / 'src/llm_gateway/dashboard/static/dashboard-chat.js').read_text(encoding='utf-8')
     helper = js[js.index('function bootText('):js.index('let chatBoundModel =')]
     subprocess.run(['node', '-e', helper + """
     const loadDuration = n => n + 's', assert = require('assert');

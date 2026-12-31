@@ -266,6 +266,14 @@ class ClaudeCodeBridge:
             return result
 
     async def _account(self) -> dict:
+        # File-only home installations can skip a large CLI startup on every
+        # account refresh. Other credential stores still need the CLI probe.
+        if (os.getenv("GATEWAY_CLAUDE_FILE_AUTH") == "1"
+                and not any(os.getenv(k) for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+                                                  "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR",
+                                                  "CLAUDE_SECURESTORAGE_CONFIG_DIR"))
+                and not (Path.home() / ".claude" / ".credentials.json").exists()):
+            return {"connected": False, "error": "Claude Code is not signed in"}
         try:
             code, stdout, stderr = await self._run("auth", "status", "--json", timeout=20)
             value = json.loads(stdout or "{}")

@@ -80,7 +80,7 @@ $("#load-form").onsubmit = (e) => {
 };
 const every = {rig: 5000, models: 60000, benchmarks: 15000, upload: 10000, chat: 10000, coding: 10000};
 const lightweight = document.body.dataset.lightweight === "true";
-if (lightweight) Object.assign(every, {rig: 15000, benchmarks: 60000, upload: 30000});
+if (lightweight) Object.assign(every, {chat: 30000, coding: 30000, rig: 15000, benchmarks: 60000, upload: 30000});
 let last = {};
 const localClock = (stamp) => new Intl.DateTimeFormat(undefined, {
   hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"

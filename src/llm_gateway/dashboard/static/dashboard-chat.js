@@ -2254,6 +2254,22 @@ function earlierMessagesButton(box, c, load) {
     box.append(more);
   }
 }
+function syncTurnProgress(c, busy, switched) {
+  const progress = $("#chat-progress");
+  progress.hidden = !busy || bootPending(c.id);
+  if (progress.hidden) {
+    progress.textContent = "";
+    return;
+  }
+  if (isClaudeCode(c.model)) return updateClaudeProgress(c.last_turn);
+  if (switched || !progress.textContent) {
+    const started = Date.parse(c.last_turn?.created_at);
+    const elapsed = Number.isFinite(started)
+      ? " - " + loadDuration(Math.max(0, Date.now() - started) / 1000) + " elapsed" : "";
+    progress.textContent = c.model + " is working" + elapsed;
+  }
+}
+
 function showChatSnapshot(c, preserveSelection = false) {
   const id = c.id;
   const refreshingDisplayedChat = displayedChatId === id;
@@ -2294,8 +2310,8 @@ function showChatSnapshot(c, preserveSelection = false) {
   if (c.last_turn?.state === "running" || bootPending(id)) busyChats.add(id);
   else busyChats.delete(id);
   chatBusy = busyChats.has(id);
-  $("#chat-progress").hidden = !chatBusy || bootPending(id);
-  if (chatBusy && isClaudeCode(c.model)) updateClaudeProgress(c.last_turn);
+  syncTurnProgress(c, chatBusy, !refreshingDisplayedChat || prior?.model !== c.model ||
+    prior?.last_turn?.id !== c.last_turn?.id);
   $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
     (c.provider === "codex" && !codexConnected);
   $("#chat-send").title = (c.provider === "codex" || isClaudeCode(c.model)) && chatBusy ? "Steer active turn" : "Send message";
@@ -2951,12 +2967,16 @@ $("#chat-form").onsubmit = async (event) => {
     if (pending.isConnected) scrollChatToEnd();
   });
   let phase = cloud ? "Working" : modelReady ? "Generating" : "Loading";
+  let checking = false, finished = false;
   const timer = setInterval(async () => {
+    if (finished || checking || document.hidden || chatId !== sendingId || tab !== sendingMode) return;
+    checking = true;
     try {
-      if (phase === "Loading" && !document.hidden && !isClaudeCode(model)) { const opts = await api("chat/options?include_providers=false");
+      if (phase === "Loading" && !isClaudeCode(model)) { const opts = await api("chat/options?include_providers=false");
         if ((opts.models || []).some((m) => m.id === model && m.ready)) phase = "Generating"; }
     } catch (e) { /* The turn request reports the actual failure. */ }
-    if (chatId === sendingId) progress.textContent = phase === "Loading" ? loadingText(model, started) :
+    finally { checking = false; }
+    if (!finished && chatId === sendingId && tab === sendingMode) progress.textContent = phase === "Loading" ? loadingText(model, started) :
       phase + " " + model + " - " + loadDuration((Date.now() - started) / 1000) + " elapsed";
   }, 5000);
   $("#chat-status").textContent = cloud ? (tab === "coding" ? "Codex is working in the selected workspace..." :
@@ -3049,7 +3069,7 @@ $("#chat-form").onsubmit = async (event) => {
     if (chatId === sendingId) $("#chat-status").textContent = e.message;
     restoreUnsentText(sendingId || draftKey, pendingPrompt, e);
     if (cloud || isClaudeCode(model)) toast(e.unconfirmed ? e.message : "Chat failed: " + e.message, "bad"); }
-  finally { clearInterval(timer); if (!agentAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
+  finally { finished = true; clearInterval(timer); if (!agentAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
     if (chatId === sendingId && !agentAccepted) { progress.hidden = true; syncChatLive();
       $("#chat-send").disabled = false; $("#chat-model").disabled = false; }
     loadChat().catch(() => {}); }
@@ -3258,10 +3278,11 @@ function recoverChat(resume = false) {
 }
 let nextRecovery = 0;
 setInterval(() => {
-  if (Date.now() < nextRecovery && !(busyChats.has(chatId) && (isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel)))) return;
+  if (document.hidden || !chatId || (tab !== "chat" && tab !== "coding")) return;
+  if (Date.now() < nextRecovery && (lightweight || !(busyChats.has(chatId) && (isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel))))) return;
   // A connected stream already signals changes. Keep a slower idle safety poll.
   const streaming = codexEventChat === chatId && codexEventSource?.readyState === EventSource.OPEN;
-  nextRecovery = Date.now() + (streaming && !busyChats.has(chatId) ? 30000 : 10000);
+  nextRecovery = Date.now() + (streaming && (lightweight || !busyChats.has(chatId)) ? 30000 : 10000);
   recoverChat();
 }, 2500);
 document.addEventListener("visibilitychange", () => recoverChat(true));
@@ -4492,7 +4513,7 @@ async function refreshSideChat(opening = false) {
       if (sideRequest === request && id === sideId && state.turn?.id === c.last_turn.id)
         renderSideChat(c, state);
     }
-    sideRefreshAt = Date.now() + (running ? 2000 : 9500);
+    sideRefreshAt = Date.now() + (lightweight ? (running ? 5000 : 30000) : (running ? 2000 : 9500));
   } catch (error) {
     if (sideId !== id || sideRequest !== request) return;
     if ([401, 403, 404].includes(error.status)) {
