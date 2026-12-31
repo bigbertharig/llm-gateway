@@ -473,6 +473,7 @@ function renderModelAvailability() {
   else if (selectedLoaded?.kind === "shared")
     message = free === null ? `${name} is loaded. New chat capacity is unconfirmed.` :
       `${name} is loaded. ${free} more chats at ${selectedLoaded.capacity_context_tokens.toLocaleString()} tokens each. Placement is checked on request.`;
+  else if (selected === chatBoundModel && bootPending(chatId)) message = "Waiting for Orchestration to confirm readiness.";
   else if (selectedLoaded || info?.ready) message = `${name} is loaded and ready.`;
   else if (!chatOptions?.rig_available) message = `${name} is cold. The rig is currently unavailable.`;
   else if (chatOptions?.rig_busy) {
@@ -1838,7 +1839,7 @@ function refreshConversationSetup(mode) {
   if (mode !== "chat" && mode !== "coding") return;
   const modelReady = Array.from($("#chat-model").options).some((option) => !!option.value);
   showSetupReady(mode, modelReady && (mode === "chat" || !$("#chat-workspace").disabled)
-    ? (mode === "chat" ? "Chat ready" : "Coding ready") : "");
+    ? (mode === "chat" ? "Chat connected" : "Coding ready") : "");
 }
 
 let claudeNativeAccess = false;
@@ -1883,6 +1884,14 @@ function refreshChatOptions() {
   refreshChatProviders();
   if ((!rigConfigured && !(chatProviders?.fleet_chat && tab === "chat")) || chatOptionsRequest || Date.now() - chatOptionsAt < 30000) return;
   chatOptionsRequest = api("chat/options?include_providers=false").then((options) => {
+    // Reconcile a late success after a failed control request, using a fresh rig response.
+    const boot = boots.get(chatId);
+    if (boot?.state === "failed" && boot.model === chatBoundModel && !busyChats.has(chatId) &&
+        options.rig_available && options.models?.some(m => m.id === boot.model && m.ready && !m.rig)) {
+      boot.state = "ready";
+      boot.text = "Hello! " + boot.name + " is ready";
+      renderBoot(chatId);
+    }
     chatOptions = {...options, ...(chatProviders || {})};
     chatOptionsAt = Date.now();
     if (tab === "chat" || tab === "coding") applyChatOptions(chatOptions, tab);
@@ -1963,7 +1972,7 @@ async function loadChat() {
     }
     if (sideSnapshot?.id === c.id) setChatHeading($("#side-chat-title"), sideSnapshot);
     updateCachedConversationName(c.id, c.display_name);
-    if (c.last_turn_state === "running") busyChats.add(c.id);
+    if (c.last_turn_state === "running" || bootPending(c.id)) busyChats.add(c.id);
     else busyChats.delete(c.id);
   }
   renderSavedConversationList(mode);
@@ -2282,10 +2291,10 @@ function showChatSnapshot(c, preserveSelection = false) {
   }
   selectedChats.set(c.mode || "chat", id);
   $("#chat-retry").hidden = true;
-  if (c.last_turn?.state === "running") busyChats.add(id);
+  if (c.last_turn?.state === "running" || bootPending(id)) busyChats.add(id);
   else busyChats.delete(id);
   chatBusy = busyChats.has(id);
-  $("#chat-progress").hidden = !chatBusy;
+  $("#chat-progress").hidden = !chatBusy || bootPending(id);
   if (chatBusy && isClaudeCode(c.model)) updateClaudeProgress(c.last_turn);
   $("#chat-send").disabled = ((c.provider === "local" || c.provider === "claude") && chatBusy) ||
     (c.provider === "codex" && !codexConnected);
@@ -2394,6 +2403,7 @@ function showChatSnapshot(c, preserveSelection = false) {
     ? chatContextStatus(c)
     : "This conversation uses " + c.model + ". Continue with the selected model, or start a new conversation.";
   displayedChatId = c.id;
+  restoreBoot(c);
   restoreChatScroll(c.id);
 }
 
@@ -2520,66 +2530,119 @@ $("#chat-restore").onclick = async () => {
     await prepareChat(chatId, target);
   } catch (e) { toast("Chat restore failed: " + e.message, "bad"); }
 };
-async function prepareChat(id, model) {
-  if (busyChats.has(id) || !id) return;
-  busyChats.add(id); chatBusy = true;
-  if (chatId === id) { $("#chat-send").disabled = true; $("#chat-model").disabled = true; }
-  $("#chat-retry").hidden = true;
-  const started = Date.now(), progress = $("#chat-progress");
-  progress.hidden = false;
-  syncChatLive();
-  const wasReady = !!chatLoadInfo.get(model)?.ready;
+// A cold start has no message turn. Conversation refreshes must not end it.
+const boots = new Map();
+const bootPending = id => boots.get(id)?.state === "pending";
+function renderBoot(id) {
+  const boot = boots.get(id);
+  if (!boot || chatId !== id || chatBoundModel !== boot.model) return;
+  let line = $("#chat-boot");
+  if (!line) {
+    line = document.createElement("div");
+    line.id = "chat-boot";
+    line.setAttribute("role", "status");
+    $("#chat-live").before(line);
+    if (boot.state === "pending") scrollChatToEnd();
+  }
+  line.className = "chat-placement " + (boot.state === "failed" ? "bad" : boot.state === "ready" ? "good" : "");
+  if (line.textContent !== boot.text) line.textContent = boot.text;
+  $("#chat-retry").hidden = boot.state !== "failed";
+  $("#chat-send").disabled = boot.state !== "ready" || busyChats.has(id);
+  $("#chat-model").disabled = busyChats.has(id);
+}
+function restoreBoot(c) {
+  const boot = boots.get(c.id);
+  if (boot && boot.model !== c.model) boots.delete(c.id);
+  if (boots.has(c.id)) { renderBoot(c.id); return; }
+  // After a browser reload, observe the original request without submitting it again.
+  if (c.provider !== "local" || !rigConfigured || busyChats.has(c.id)) return;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("chat-boot-" + c.id));
+    if (saved?.model === c.model && Date.now() - saved.started < 900000)
+      void prepareChat(c.id, c.model, saved.started);
+  } catch { /* Session storage can be disabled. */ }
+}
+async function prepareChat(id, model, resumeStarted = null) {
+  if (!id || busyChats.has(id) || bootPending(id)) return;
+  const started = resumeStarted ?? Date.now();
   const info = chatLoadInfo.get(model);
+  const watch = rigConfigured && !info?.rig && !model.startsWith("fleet/") &&
+    (resumeStarted !== null || !!info);
   const name = info?.model || model;
+  const wasReady = !!info?.ready;
   const estimate = wasReady ? null : loadEstimate(model);
-  let ready = false, finished = false, sample = null, nextPoll;
-  function renderBoot() {
-    if (finished || chatId !== id) return;
+  const key = "chat-boot-" + id;
+  const boot = {state: "pending", model, name, text: ""};
+  boots.set(id, boot);
+  busyChats.add(id);
+  chatBusy = busyChats.has(chatId);
+  if (watch) {
+    try { sessionStorage.setItem(key, JSON.stringify({model, started})); } catch {}
+  }
+  let sample, nextPoll, timer, deadline, observing = resumeStarted !== null;
+  function tick() {
+    if (boot.state !== "pending") return;
     const elapsed = Math.floor((Date.now() - started) / 1000);
-    progress.textContent = wasReady ? "Connecting to " + name + " · " + loadDuration(elapsed)
+    boot.text = wasReady ? "Connecting to " + name + " · " + loadDuration(elapsed)
       : bootText(name, elapsed, estimate, sample);
+    if (observing) boot.text = "Checking the original load · " + boot.text;
+    renderBoot(id);
+  }
+  function finish(result, error) {
+    if (boot.state !== "pending") return;
+    clearTimeout(nextPoll); clearTimeout(deadline); clearInterval(timer);
+    try { sessionStorage.removeItem(key); } catch {}
+    busyChats.delete(id);
+    chatBusy = busyChats.has(chatId);
+    if (error) {
+      boot.state = "failed";
+      boot.text = "Could not confirm readiness for " + name + ". " + error;
+    } else {
+      boot.state = "ready";
+      if (!wasReady && !observing) recordLoadTime(model, (Date.now() - started) / 1000);
+      const context = Number.isInteger(result.context_length)
+        ? " · " + result.context_length.toLocaleString() + " tokens" : "";
+      const cards = result.gpu_ids?.length ? " · GPU " + result.gpu_ids.join(", ") : "";
+      boot.text = "Hello! " + name + " is ready" + cards + context;
+      if (chatLoadInfo.has(model)) chatLoadInfo.get(model).ready = true;
+    }
+    renderBoot(id);
+    if (chatId === id && chatBoundModel === model) {
+      $("#chat-status").textContent = error ? "Check availability or retry model load." : "Ready for your message.";
+      renderModelAvailability();
+    }
+    chatOptionsAt = 0;
+    refreshChatOptions();
   }
   async function pollBoot() {
-    if (finished) return;
+    if (boot.state !== "pending") return;
     if (!document.hidden && chatId === id) {
       try {
         sample = await api("chat/load-status?profile=" + encodeURIComponent(model), undefined, 35000);
       } catch { sample = null; }
-      renderBoot();
+      if (boot.state !== "pending") return;
+      if (observing && sample?.state === "ready") { finish(sample); return; }
+      tick();
     }
-    if (!finished) nextPoll = setTimeout(pollBoot, 6000);
+    nextPoll = setTimeout(pollBoot, 6000);
   }
-  if (chatId === id) $("#chat-status").textContent = wasReady ? "Connecting to the loaded model…" :
-    "Requesting model load from Orchestration…";
-  renderBoot();
-  if (!wasReady && info && !info.rig && rigConfigured) nextPoll = setTimeout(pollBoot, 2500);
-  const timer = setInterval(renderBoot, 1000);
+  tick();
+  if (chatId === id) renderModelAvailability();
+  timer = setInterval(tick, 1000);
+  deadline = setTimeout(() => finish(null, "Check the rig before retrying."), Math.max(1, started + 900000 - Date.now()));
+  if (watch) nextPoll = setTimeout(pollBoot, observing ? 0 : 2500);
+  if (observing) return;
   try {
     const result = await api("chat/conversations/" + encodeURIComponent(id) + "/prepare", {});
-    if (result.state !== "ready") throw new Error("manager did not report ready");
-    ready = true;
-    if (!wasReady) recordLoadTime(model, (Date.now() - started) / 1000);
-    if (chatId === id) {
-      const context = Number.isInteger(result.context_length)
-        ? " · " + result.context_length.toLocaleString() + " tokens" : "";
-      const cards = result.gpu_ids?.length ? " · GPU " + result.gpu_ids.join(", ") : "";
-      const greeting = "Hello! " + name + " is ready" + cards + context;
-      $("#chat-status").textContent = greeting;
-      toast(greeting);
-    }
+    if (result.state === "ready") finish(result);
+    else if (watch && ["waiting", "loading", "queued", "starting"].includes(result.state)) observing = true;
+    else finish(null, "Orchestration did not confirm the load.");
   } catch (e) {
-    if (chatId === id) { $("#chat-status").textContent = "Model load failed: " + e.message;
-      $("#chat-retry").hidden = false; }
-    toast("Model load failed: " + e.message, "bad");
-  } finally {
-    finished = true;
-    clearTimeout(nextPoll);
-    clearInterval(timer);
-    if (chatId === id) progress.hidden = true;
-    syncChatLive();
-    busyChats.delete(id); chatBusy = busyChats.has(chatId);
-    if (chatId === id) { $("#chat-model").disabled = false; $("#chat-send").disabled = !ready; }
-    loadChat();
+    // The rig can finish a load after the HTTP request times out. Never repeat the POST.
+    if (watch && (!e.status || [408, 502, 504].includes(e.status) || /not ready|timed out/i.test(e.message))) {
+      observing = true;
+      tick();
+    } else finish(null, e.message);
   }
 }
 $("#chat-retry").onclick = () => prepareChat(chatId, chatBoundModel);
@@ -2598,11 +2661,11 @@ $("#chat-new").onclick = async () => {
       if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
       $("#chat-input").focus(); return;
     }
-    if (!selected) { toast("Choose a chat model first.", "bad"); return; }
+    if (!selected) { $("#chat-status").textContent = "Choose a chat model first."; return; }
     const loaded = (chatOptions?.loaded_models || []).filter((m) => m.id !== selected);
     if (selected !== "Claude" && loaded.length && !chatLoadInfo.get(selected)?.ready) {
       if (loaded.some((m) => !chatLoadInfo.has(m.id))) {
-        toast("A non-chat rig model is loaded. Release it from Fleet before loading another chat model.", "bad"); return;
+        $("#chat-status").textContent = "A non-chat rig model is loaded. Release it from Fleet before loading another chat model."; return;
       }
       const live = loaded.reduce((n, m) => n + (m.live_chats || 0), 0);
       if (!confirm(`Load ${selected} for a new chat?\n\nThis resets ${live} live chat context(s) on ` +
@@ -2613,7 +2676,7 @@ $("#chat-new").onclick = async () => {
     const mode = tab === "coding" ? "coding" : "chat";
     const cwd = mode === "coding" ? $("#chat-workspace").value : undefined;
     if (mode === "coding" && !cwd) { toast("No coding repository is available.", "bad"); return; }
-    if (chatLoadInfo.has(selected)) toast("Creating a new chat with " + chatLoadInfo.get(selected).model + "…");
+    if (chatLoadInfo.has(selected)) $("#chat-status").textContent = "Creating a new chat…";
     const c = await api("chat/conversations", {model: selected, mode, cwd});
     await openChat(c.id);
     if (tab === "coding" && narrowCodingLayout.matches) setMobileCodingView("chat");
@@ -2622,7 +2685,7 @@ $("#chat-new").onclick = async () => {
       $("#chat-status").textContent = "Conversation saved. The first message will request a context sized for its contents.";
     } else if (hasDashboardPermission("model-control")) prepareChat(c.id, c.model);
     else $("#chat-status").textContent = "Conversation saved. Its first message will request the selected model.";
-  } catch (e) { toast(e.message, "bad"); }
+  } catch (e) { $("#chat-status").textContent = "Could not start chat. " + e.message; }
 };
 $("#chat-delete").onclick = async () => {
   if (!chatId || busyChats.has(chatId) || !confirm("Delete this saved conversation?")) return;
@@ -2785,7 +2848,7 @@ $("#chat-form").onsubmit = async (event) => {
   }
   const cloud = isCodexChoice($("#chat-model").value);
   const steering = !!((cloud || isClaudeCode($("#chat-model").value)) && chatId && busyChats.has(chatId));
-  if (busyChats.has(chatId) && !steering) return;
+  if (bootPending(chatId) || boots.get(chatId)?.state === "failed" || (busyChats.has(chatId) && !steering)) return;
   const model = $("#chat-model").value;
   if (!chatId && tab === "coding" && !$("#chat-workspace").value) {
     toast("Choose a coding workspace before sending a message.", "bad");
@@ -2872,6 +2935,8 @@ $("#chat-form").onsubmit = async (event) => {
     for (const file of turnFiles) { const label = document.createElement("div"); label.className = "chat-image";
       label.textContent = file.name + " — attached file"; attachments.append(label); }
     pending.append(attachments); }
+  boots.delete(chatId);
+  $("#chat-boot")?.remove();
   const transcript = $("#chat-messages"); transcript.insertBefore(pending, $("#chat-live"));
   const draftKey = chatComposerKey;
   clearSentText(draftKey);
@@ -2983,7 +3048,7 @@ $("#chat-form").onsubmit = async (event) => {
     pending.after(failure);
     if (chatId === sendingId) $("#chat-status").textContent = e.message;
     restoreUnsentText(sendingId || draftKey, pendingPrompt, e);
-    toast(e.unconfirmed ? e.message : "Chat failed: " + e.message, "bad"); }
+    if (cloud || isClaudeCode(model)) toast(e.unconfirmed ? e.message : "Chat failed: " + e.message, "bad"); }
   finally { clearInterval(timer); if (!agentAccepted) busyChats.delete(sendingId); chatBusy = busyChats.has(chatId);
     if (chatId === sendingId && !agentAccepted) { progress.hidden = true; syncChatLive();
       $("#chat-send").disabled = false; $("#chat-model").disabled = false; }
@@ -3150,13 +3215,13 @@ function updateClaudeProgress(turn) {
 const localTurnRefreshes = new Set();
 async function refreshActiveLocalTurn(id) {
   if (!id || chatId !== id || isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
-  if (localTurnRefreshes.has(id)) return;
+  if (bootPending(id) || localTurnRefreshes.has(id)) return;
   localTurnRefreshes.add(id);
   try {
     const opening = chatOpening;
     const [conversation, options] = await Promise.all([fetchChatSnapshot(id),
       isClaudeCode(chatBoundModel) ? null : api("chat/options?include_providers=false")]);
-    if (opening !== chatOpening || chatId !== id || !busyChats.has(id)) return;
+    if (opening !== chatOpening || chatId !== id || bootPending(id) || !busyChats.has(id)) return;
     if (options) chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
       if ((isClaudeCode(chatBoundModel) || conversation.last_turn.activity?.length) && chatSnapshotChanged(currentChatSnapshot, conversation)) {
@@ -4416,7 +4481,7 @@ async function refreshSideChat(opening = false) {
     const c = await fetchChatSnapshot(id);
     if (sideRequest !== request || id !== sideId || c.mode !== "coding") return;
     const running = c.last_turn?.state === "running";
-    if (running) busyChats.add(id); else busyChats.delete(id);
+    if (running || bootPending(id)) busyChats.add(id); else busyChats.delete(id);
     rememberChatSnapshot(c);
     if (opening) void refreshChatAnchor(c);
     if (chatSnapshotChanged(sideSnapshot, c) || $("#side-status").textContent === "Reconnecting…" ||
