@@ -1,0 +1,39 @@
+name: Harness catalog compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bigbertharig/llm-harness
+          ref: main
+          path: harness-reference
+          persist-credentials: false
+          sparse-checkout: tools/dashboard_tool_catalog.json
+          sparse-checkout-cone-mode: false
+      - name: Validate published data and prepare a reviewable update
+        id: compare
+        run: |
+          git -C harness-reference rev-parse HEAD
+          python3 tools/sync_harness_tools.py --source harness-reference/tools/dashboard_tool_catalog.json sync
+          git diff -- src/llm_gateway/dashboard/tool_catalog.json > catalog.patch
+          if test -s catalog.patch; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v4
+        if: steps.compare.outputs.changed == 'true'
+        with:
+          name: harness-catalog-diff
+          path: catalog.patch
+      - name: Require matching reviewed catalog
+        run: git diff --exit-code --stat -- src/llm_gateway/dashboard/tool_catalog.json

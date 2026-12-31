@@ -151,13 +151,14 @@ function toggleChatTools(side) {
 $("#chat-toggle-tools").onclick = () => toggleChatTools(false);
 $("#side-toggle-tools").onclick = () => toggleChatTools(true);
 function watchCodexEvents(id) {
-  if (codexEventChat === id && codexEventSource) return;
+  if (codexEventChat === id && codexEventSource && codexEventSource.readyState !== EventSource.CLOSED) return;
   if (codexEventSource) codexEventSource.close();
   codexEventSource = null; codexEventChat = "";
   if (!id) return;
   const source = new EventSource(dashboardApiUrl("chat/conversations/" + encodeURIComponent(id) + "/agent/events"));
   codexEventSource = source; codexEventChat = id;
   source.onmessage = () => {
+    if (source !== codexEventSource) return;
     if (!document.hidden && chatId === id && isCodexChoice(chatBoundModel)) refreshCodexApprovals(id);
   };
   source.onerror = () => { if (codexEventSource === source) nextRecovery = 0; };
@@ -2804,6 +2805,7 @@ async function steerClaude(id, turn, message) {
 }
 async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
   let steer = preferSteer;
+  const previousId = chatSnapshots.get(id)?.last_turn?.id;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (steer && (turnBody.images?.length || turnBody.image_transfers?.length || turnBody.transfers?.length))
       throw new Error("The active turn cannot accept attachments. They remain attached; send them when it finishes.");
@@ -2811,8 +2813,18 @@ async function deliverCodexAtNextBoundary(id, turnBody, preferSteer) {
       const path = "chat/conversations/" + encodeURIComponent(id) +
         (steer ? "/agent/steer" : "/turn");
       const body = steer ? {message: turnBody.message, compact_response: true} : turnBody;
-      return {delivery: steer ? "steer" : "turn", result: await api(path, body)};
+      const result = await api(path, body, 30000);
+      if (!result?.turn_id && !result?.codex_turn_id && !result?.accepted && !result?.conversation)
+        throw new Error("Missing acknowledgement");
+      return {delivery: steer ? "steer" : "turn", result};
     } catch (error) {
+      if (!error.status || error.status >= 500) {
+        scheduleChatReconnect();
+        const uncertain = new Error("Delivery unconfirmed. Check the saved chat before resending.");
+        uncertain.unconfirmed = true;
+        uncertain.previousId = previousId;
+        throw uncertain;
+      }
       // Only a local turn starting or ending permits switching delivery modes.
       // Model or history conflicts must reach the user unchanged.
       const boundary = steer
@@ -2860,6 +2872,7 @@ function localAgentPrompt(prompt, output) {
 $("#chat-form").onsubmit = async (event) => {
   event.preventDefault();
   const input = $("#chat-input"); let prompt = input.value.trim();
+  if (navigator.onLine === false) { toast("Offline. Your message is still in the composer.", "bad"); return; }
   if (!checkChatLength(prompt)) return;
   if (pendingChatAttachments.has(chatComposerKey)) {
     toast("Wait for your attachments to finish before sending.", "bad");
@@ -2917,7 +2930,7 @@ $("#chat-form").onsubmit = async (event) => {
       await syncAcceptedChat(id);
       return;
     }
-    input.value = "";
+    clearSentText(id);
     const pending = document.createElement("div");
     pending.className = "chat-message user";
     pending.textContent = prompt;
@@ -2934,8 +2947,7 @@ $("#chat-form").onsubmit = async (event) => {
       toast(delivered.delivery === "steer" ? "Steered the active turn." : "Started the next turn.");
     } catch (e) {
       pending.remove();
-      if (chatId === id && !input.value) input.value = prompt;
-      else chatDrafts.set(id, prompt);
+      restoreUnsentText(id, prompt, e);
       toast("Could not steer Codex: " + e.message, "bad");
       await refreshCodexApprovals(id);
     }
@@ -3165,7 +3177,7 @@ async function updateCodexAgent(id) {
     const state = await api("chat/conversations/" + encodeURIComponent(id) + "/agent", undefined, 12000);
     if (request !== agentRefresh) return;
     if (id !== chatId || opening !== chatOpening || !["chat", "coding"].includes(tab)) return;
-    if (state.thread_id && codexEventChat !== id) watchCodexEvents(id);
+    if (state.thread_id) watchCodexEvents(id);
     const finishedCompaction = pendingCodexCompaction?.id === id && (state.events || []).some((event) =>
       event.method === "thread/compacted" &&
       (Date.parse(event.received_at) || 0) >= pendingCodexCompaction.startedAt);
@@ -3235,15 +3247,17 @@ function updateClaudeProgress(turn) {
   const elapsed = Number.isFinite(start) ? " - " + loadDuration((Date.now() - start) / 1000) + " elapsed" : "";
   $("#chat-progress").textContent = "Claude Code is working" + elapsed;
 }
-const localTurnRefreshes = new Set();
+const localTurnRefreshes = new Map();
 async function refreshActiveLocalTurn(id) {
   if (!id || chatId !== id || isCodexChoice(chatBoundModel) || !busyChats.has(id)) return;
   if (bootPending(id) || localTurnRefreshes.has(id)) return;
-  localTurnRefreshes.add(id);
+  const token = {};
+  localTurnRefreshes.set(id, token);
   try {
     const opening = chatOpening;
     const [conversation, options] = await Promise.all([fetchChatSnapshot(id),
-      isClaudeCode(chatBoundModel) ? null : api("chat/options?include_providers=false")]);
+      isClaudeCode(chatBoundModel) ? null : api("chat/options?include_providers=false", undefined, 10000).catch(() => null)]);
+    if (localTurnRefreshes.get(id) !== token) return;
     if (opening !== chatOpening || chatId !== id || bootPending(id) || !busyChats.has(id)) return;
     if (options) chatPlacements = options.chat_placements || [];
     if (conversation.last_turn?.state === "running") {
@@ -3265,15 +3279,20 @@ async function refreshActiveLocalTurn(id) {
   } catch (e) {
     if (id === chatId && busyChats.has(id) && isClaudeCode(chatBoundModel))
       $("#chat-status").textContent = "Message accepted. Reconnecting to Claude Code...";
-  } finally { localTurnRefreshes.delete(id); }
+  } finally { if (localTurnRefreshes.get(id) === token) localTurnRefreshes.delete(id); }
 }
 function recoverChat(resume = false) {
   if (!chatId || (tab !== "chat" && tab !== "coding") || document.hidden) return;
-  if (resume && currentChatSnapshot?.id === chatId) {
+  if (resume) {
+    localTurnRefreshes.delete(chatId);
     agentRefresh = null;
     watchCodexEvents("");
-    if (currentChatSnapshot?.thread_id && isCodexChoice(chatBoundModel)) watchCodexEvents(chatId);
-    if (currentChatSnapshot.anchor_state === "linked") void refreshChatAnchor(currentChatSnapshot);
+    if (currentChatSnapshot?.id === chatId) {
+      if (currentChatSnapshot.thread_id && isCodexChoice(chatBoundModel)) watchCodexEvents(chatId);
+      if (currentChatSnapshot.anchor_state === "linked") void refreshChatAnchor(currentChatSnapshot);
+    }
+    if (isCodexChoice(chatBoundModel) || !busyChats.has(chatId))
+      void catchUpTranscript(chatId, chatOpening, currentChatSnapshot, reconnectEpoch);
   }
   if (isCodexChoice(chatBoundModel)) refreshCodexApprovals(chatId);
   else if (!busyChats.has(chatId)) return;
@@ -3285,12 +3304,48 @@ setInterval(() => {
   if (Date.now() < nextRecovery && (lightweight || !(busyChats.has(chatId) && (isCodexChoice(chatBoundModel) || isClaudeCode(chatBoundModel))))) return;
   // A connected stream already signals changes. Keep a slower idle safety poll.
   const streaming = codexEventChat === chatId && codexEventSource?.readyState === EventSource.OPEN;
-  nextRecovery = Date.now() + (streaming && (lightweight || !busyChats.has(chatId)) ? 30000 : 10000);
+  nextRecovery = Date.now() + (streaming && !busyChats.has(chatId) ? 30000 : 10000);
   recoverChat();
 }, 2500);
-document.addEventListener("visibilitychange", () => recoverChat(true));
-window.addEventListener("online", () => recoverChat(true));
-window.addEventListener("pageshow", (event) => { if (event.persisted) recoverChat(true); });
+// A Wi-Fi/cellular handoff can leave navigator.onLine true and the old
+// stream apparently OPEN. Re-read durable state without replaying a send.
+let reconnectTimer, reconnectEpoch = 0;
+async function catchUpTranscript(id, opening, prior, epoch, attempt = 0) {
+  const current = () => epoch === reconnectEpoch && id === chatId && opening === chatOpening &&
+    prior === currentChatSnapshot && !document.hidden && ["chat", "coding"].includes(tab);
+  if (!current() || bootPending(id)) return;
+  try {
+    const snapshot = await fetchChatSnapshot(id);
+    if (!current() || bootPending(id) || (snapshot.mode || "chat") !== tab) return;
+    if (chatSnapshotChanged(prior, snapshot)) {
+      rememberChatSnapshot(snapshot);
+      showChatSnapshot(snapshot, true);
+    }
+  } catch (error) {
+    if (current() && attempt < 2 && (!error.status || error.status >= 500))
+      setTimeout(() => catchUpTranscript(id, opening, prior, epoch, attempt + 1), 2000 * (attempt + 1));
+  }
+}
+function scheduleChatReconnect() {
+  clearTimeout(reconnectTimer);
+  ++reconnectEpoch;
+  if (document.hidden || navigator.onLine === false) return;
+  reconnectTimer = setTimeout(() => {
+    if (document.hidden || navigator.onLine === false || !["chat", "coding"].includes(tab)) return;
+    nextRecovery = Date.now() + 5000;
+    recoverChat(true);
+    if (sideId && tab === "coding") {
+      sideRequest = null;
+      sideRefreshAt = 0;
+      void refreshSideChat();
+    }
+  }, 250);
+}
+document.addEventListener("visibilitychange", scheduleChatReconnect);
+window.addEventListener("online", scheduleChatReconnect);
+window.addEventListener("focus", scheduleChatReconnect);
+navigator.connection?.addEventListener?.("change", scheduleChatReconnect);
+window.addEventListener("pageshow", event => { if (event.persisted) scheduleChatReconnect(); });
 
 let codingChatId = "";
 let codingFile = null, pendingCodingFiles = null;
@@ -4530,7 +4585,7 @@ setInterval(() => {
   if (!document.hidden) document.querySelectorAll("[data-task-start]").forEach(updateTaskTimer);
   if (sideId && Date.now() >= sideRefreshAt) refreshSideChat();
 }, 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSideChat(); });
+
 $("#side-chat-expand").onclick = () => movePaneTab("chat:" + sideId, false);
 $("#side-input").oninput = (event) => {
   renderCodexSlashMenu(true);
@@ -4585,6 +4640,7 @@ $("#side-input").onpaste = (event) => {
 };
 $("#side-form").onsubmit = async (event) => {
   event.preventDefault();
+  if (navigator.onLine === false) { toast("Offline. Your message is still in the composer.", "bad"); return; }
   const id = sideId, c = sideSnapshot, input = $("#side-input");
   if (!id || c?.id !== id || sidePending.has(id) || !hasDashboardPermission("continue")) return;
   if (sideSettingsSaving.has(id)) return toast("Wait for settings to save.", "bad");

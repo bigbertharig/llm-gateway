@@ -901,11 +901,12 @@ def test_codex_delivery_only_switches_on_local_turn_boundaries():
     helper = js[js.index("async function deliverCodexAtNextBoundary"):js.index("function scrollChatToEnd")]
     subprocess.run(["node", "-e", helper + """
 const assert = require("node:assert/strict");
+const chatSnapshots = new Map();
 let calls = [], conflict;
 async function api(path) {
   calls.push(path);
   if (calls.length === 1) throw Object.assign(new Error(conflict), {status: 409});
-  return {};
+  return {accepted:true};
 }
 (async () => {
   for (conflict of ["Could not confirm the handoff with the linked Gateway.", "The linked Gateway is running a turn", "conversation changed"]) {
@@ -963,4 +964,58 @@ const assert = require("node:assert/strict");
   assert.match(status.textContent, /offline/);
   assert.equal(button.disabled, false);
 })().catch(error => { console.error(error); process.exit(1); });
+"""], check=True)
+
+
+def test_chat_handoff_reopens_stream_and_reads_without_reposting():
+    import subprocess
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "src/llm_gateway/dashboard/static/dashboard-chat.js").read_text(encoding="utf8")
+    recovery = js[js.index("function recoverChat("):js.index("let codingChatId =")]
+    delivery = js[js.index("async function deliverCodexAtNextBoundary"):js.index("function scrollChatToEnd")]
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const listeners = {}, timers = new Map(), streams = [], reads = [], displayed = [];
+const window = {addEventListener(name, fn) {listeners[name] = fn;}};
+const document = {...window, hidden:false};
+const navigator = {onLine:true, connection:window};
+const setInterval = () => {}, clearTimeout = id => timers.delete(id);
+const setTimeout = fn => {timers.set(fn, fn); return fn};
+function tick() {for (const fn of [...timers.keys()]) {timers.delete(fn); fn();}}
+let chatId="A", chatOpening=1, tab="coding", chatBoundModel="Codex", sideId="B";
+let currentChatSnapshot={id:"A",thread_id:"thread",last_turn:{id:"old"}};
+const chatSnapshots = new Map([["A",currentChatSnapshot]]);
+const busyChats=new Set(), localTurnRefreshes=new Map(), lightweight=true;
+let agentRefresh={}, sideRequest={}, sideRefreshAt=1, sides=0, posts=0;
+const bootPending=()=>false, isCodexChoice=()=>true, watchCodexEvents=id=>streams.push(id);
+const refreshCodexApprovals=()=>{}, refreshSideChat=()=>sides++;
+const fetchChatSnapshot=id=>new Promise(resolve=>reads.push(resolve));
+const chatSnapshotChanged=()=>true, rememberChatSnapshot=()=>{}, showChatSnapshot=c=>displayed.push(c);
+async function api(path,body,timeout) { posts++; assert.equal(timeout,30000); throw new TypeError("Failed to fetch"); }
+""" + recovery + delivery + r"""
+(async()=>{
+  listeners.change(); listeners.focus(); listeners.online();
+  assert.equal(timers.size,1);
+  tick();
+  assert.deepEqual(streams,["","A"]);
+  assert.equal(sides,1);
+  assert.equal(sideRequest,null);
+  listeners.change(); tick();
+  reads[1]({mode:"coding",id:"A",answer:"new"});
+  reads[0]({mode:"coding",id:"A",answer:"stale"});
+  await Promise.resolve();
+  assert.deepEqual(displayed.map(x=>x.answer),["new"]);
+  listeners.focus(); tick(); chatOpening++;
+  reads[2]({mode:"coding",id:"A",answer:"previous tab"});
+  await Promise.resolve();
+  assert.equal(displayed.length,1);
+  await assert.rejects(deliverCodexAtNextBoundary("A",{message:"one"},false),
+    e=>e.unconfirmed && e.previousId==="old");
+  tick();
+  assert.equal(posts,1);
+  assert.equal(reads.length,4);
+  document.hidden=true; listeners.visibilitychange(); tick();
+  assert.equal(reads.length,4);
+})().catch(e=>{console.error(e);process.exit(1)});
 """], check=True)
