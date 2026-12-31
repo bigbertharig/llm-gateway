@@ -120,6 +120,7 @@ account and authenticated, encrypted dashboard access.
 - [Getting started and deployment choices](docs/GETTING_STARTED.md)
 - [Optional private deployment note](docs/DEPLOYMENT_NOTES.md)
 - [Portable profile and second-Gateway setup](docs/DESKTOP_ACCESS.md)
+- [Permissions plan for people, Gateways and model tools](docs/PERMISSIONS_PLAN.md) (draft)
 - [Device roles and passive-recipient boundary](docs/DEVICE_ROLES.md)
 - [Remote recipient acceptance](docs/RECIPIENT_ACCEPTANCE.md)
 - [Sync one Codex conversation between trusted LAN Gateways](docs/CHAT_ANCHORS.md)
